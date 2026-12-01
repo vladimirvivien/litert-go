@@ -7,6 +7,8 @@
 
 Generative `.litertlm` LLM orchestration lives separately in [litertlm-go](https://github.com/vladimirvivien/litertlm-go).
 
+**Documentation:** [vladimirvivien.github.io/litert-go](https://vladimirvivien.github.io/litert-go/)
+
 ## Installation
 
 Requires Go `1.26.2+`. Add the module (or `.../pkg/litert`) and tidy after adding package imports:
@@ -162,6 +164,17 @@ go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
 LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -race -v ./pkg/litert/...
 LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/...
 ```
+
+## Documentation
+
+* [Getting Started](https://vladimirvivien.github.io/litert-go/getting-started/) — Module installation, automatic runtime fetching, and model inspection
+* [Tutorials](https://vladimirvivien.github.io/litert-go/tutorials/) — End-to-end walkthroughs for vision, video frames, audio DSP, and embeddings
+* [Engine & Runner](https://vladimirvivien.github.io/litert-go/engine-and-runner/) — `Engine.Run`, zero-allocation `Runner`, zero-copy host buffers, and cancellation
+* [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
+* [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
+* [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 8 CLI programs and committed `.tflite` test fixtures
+* [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License
 

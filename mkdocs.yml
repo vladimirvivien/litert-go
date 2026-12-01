@@ -1,0 +1,100 @@
+site_name: litert-go
+site_description: Run local .tflite vision, video, audio, and embedding models directly in Go with Google's LiteRT runtime.
+site_url: https://vladimirvivien.github.io/litert-go/
+repo_url: https://github.com/vladimirvivien/litert-go
+repo_name: vladimirvivien/litert-go
+edit_uri: edit/main/docs/
+copyright: Apache-2.0 License · litert-go
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+  font:
+    text: Plus Jakarta Sans
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - navigation.instant.progress
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/vladimirvivien/litert-go
+      name: litert-go on GitHub
+    - icon: fontawesome/brands/golang
+      link: https://pkg.go.dev/github.com/vladimirvivien/litert-go/pkg/litert
+      name: Go API Reference on pkg.go.dev
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+# Keep source markdown flat under docs/ while grouping logically via nav.
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Tutorials:
+      - Overview: tutorials.md
+      - Image Classification: tutorial-image-classification.md
+      - Object Detection & Video: tutorial-object-detection.md
+      - Audio DSP & Log-Mel: tutorial-audio-dsp.md
+      - Vector Embeddings: tutorial-embeddings.md
+  - Guides:
+      - Engine & Runner: engine-and-runner.md
+      - Vision, Audio & Tensor: vision-audio-tensor.md
+      - Accelerators & Performance: accelerators-and-performance.md
+      - Low-Level API: low-level.md
+  - Examples: examples.md
+  - Troubleshooting: troubleshooting.md
