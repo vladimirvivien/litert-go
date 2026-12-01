@@ -24,7 +24,7 @@ hide:
 
 [Get Started](getting-started.md){ .md-button .lrt-btn-primary }
 [Follow a Tutorial](tutorials.md){ .md-button .lrt-btn-secondary }
-[Browse 8 Examples](examples.md){ .md-button }
+[Browse 12 Examples](examples.md){ .md-button }
 
 </div>
 
@@ -81,6 +81,8 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     }
     ```
 
+    Full CLI program: [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go)
+
 === "Zero-Alloc Video Loop"
 
     ```go
@@ -110,6 +112,8 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     }
     ```
 
+    Full CLI program: [`examples/video-frames/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/main.go)
+
 === "Audio Spectrogram"
 
     ```go
@@ -123,7 +127,7 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     if err != nil { log.Fatal(err) }
     melFeatures, _ := ext.Extract(mono)
 
-    eng, err := litert.Open(ctx, "yamnet.tflite",
+    eng, err := litert.Open(ctx, "audio_spectrogram.tflite",
         litert.WithAutoFetch(),
         litert.WithAccelerator(litert.AccelCPU),
     )
@@ -141,6 +145,8 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
         fmt.Printf("%s: %.3f\n", top.Label, top.Score)
     }
     ```
+
+    Full CLI program: [`examples/classify-audio/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go)
 
 === "Vector Embeddings"
 
@@ -167,6 +173,8 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
 
     fmt.Printf("cosine similarity: %.4f\n", sim)
     ```
+
+    Full CLI programs: [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) · [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)
 
 ---
 
@@ -288,7 +296,7 @@ Choose the path that matches your goal.
 
     ---
 
-    Run all 8 CLI tools in `examples/` covering library fetching, inspection, classification, detection, video, audio, embeddings, and benchmarking.
+    Run all 12 CLI tools in `examples/` covering quickstart, fetching, inspection, classification, detection, video, audio, embeddings, zero-copy, low-level APIs, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 

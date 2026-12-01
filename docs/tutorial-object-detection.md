@@ -13,7 +13,7 @@ Build both single-image object detectors and steady-state video frame pipelines 
 
 ## Part 1 — Letterbox Object Detection on Images
 
-Object detectors perform best when source images keep their aspect ratio inside a padded canvas (`vision.ResizeLetterbox`). Both `vision.PreprocessUint8`, `vision.PreprocessInt8`, and `vision.PreprocessFloat32` return a `vision.LetterboxInfo` struct describing the applied scale and border padding (`PadX`, `PadY`).
+Object detectors perform best when source images keep their aspect ratio inside a padded canvas (`vision.ResizeLetterbox`). Both `vision.PreprocessUint8`, `vision.PreprocessInt8`, and `vision.PreprocessFloat32` return a `vision.LetterboxInfo` struct describing the applied scale and border padding (`PadX`, `PadY`). See the complete runnable program in [`examples/detect-objects/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/detect-objects/main.go).
 
 ```go
 cfg := vision.Config{
@@ -72,7 +72,7 @@ for _, d := range dets {
 }
 ```
 
-Run the complete CLI implementation in [`examples/detect-objects`](https://github.com/vladimirvivien/litert-go/tree/main/examples/detect-objects):
+Run the complete CLI implementation in [`examples/detect-objects`](https://github.com/vladimirvivien/litert-go/blob/main/examples/detect-objects/main.go):
 
 ```bash
 go run ./examples/detect-objects -model path/to/ssd.tflite -image path/to/scene.jpg -labels path/to/labels.txt -threshold 0.45 -iou 0.50
@@ -82,7 +82,7 @@ go run ./examples/detect-objects -model path/to/ssd.tflite -image path/to/scene.
 
 ## Part 2 — Continuous Video Frame Pipelines with `Runner`
 
-One-shot `eng.Run` allocates temporary input and output `TensorBuffer` handles on every call. When processing live video frames from a camera, decoder, or V4L2 capture stream, allocate buffers once with `eng.NewRunner()` and reuse them across every frame.
+One-shot `eng.Run` allocates temporary input and output `TensorBuffer` handles on every call. When processing live video frames from a camera, decoder, or V4L2 capture stream, allocate buffers once with `eng.NewRunner()` and reuse them across every frame. See the complete runnable program in [`examples/video-frames/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/main.go).
 
 ### Adapt Raw Camera Planes
 
@@ -140,13 +140,13 @@ for _, rawRGB := range frameStream {
 
 `runner.Run(ctx)` pins its FFI argument slots at construction, executing repeated invocations with zero heap allocations on `context.Background()`. See [Zero-Copy Host Buffers](engine-and-runner.md#zero-copy-host-buffers) to eliminate the input/output memcpy altogether using 64-byte aligned Go slices.
 
-Run [`examples/video-frames`](https://github.com/vladimirvivien/litert-go/tree/main/examples/video-frames) to benchmark synthetic RGB frame throughput on any 4D NHWC vision model:
+Run [`examples/video-frames`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/main.go) to measure synthetic RGB frame throughput on any 4D NHWC vision model:
 
 ```bash
 go run ./examples/video-frames -model path/to/mobilenet_v2.tflite -width 640 -height 480 -frames 120
 ```
 
-*(Host-specific frame rates differ.)*
+*(Sample format; host-specific frame rates differ by CPU and model.)*
 
 ```text
 Processed 120 frames in 1.482s (81.0 FPS)

@@ -155,14 +155,19 @@ The `litert.Element` constraint permits `float32`, `float64`, `int8`, `uint8`, `
 
 ## Zero-Copy Host Buffers
 
-When processing large frames or running latency-critical loops, skip copying between Go slices and managed runtime buffers by wrapping 64-byte aligned Go slices directly in `TensorBuffer` handles:
+When processing large frames or running latency-critical loops, skip copying between Go slices and managed runtime buffers by wrapping 64-byte aligned Go slices directly in `TensorBuffer` handles. See the full runnable example in [`examples/zerocopy/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/zerocopy/main.go):
 
 ```go
 sig := eng.DefaultSignature()
 inSpec, outSpec := sig.Inputs()[0], sig.Outputs()[0]
 
-inBytes := litert.AllocAlignedBytes(768 * 4)
-outBytes := litert.AllocAlignedBytes(768 * 4)
+inElems, _ := inSpec.Type.NumElements()
+inByteLen, _ := inSpec.Type.ByteSize()
+outElems, _ := outSpec.Type.NumElements()
+outByteLen, _ := outSpec.Type.ByteSize()
+
+inBytes := litert.AllocAlignedBytes(int(inByteLen))
+outBytes := litert.AllocAlignedBytes(int(outByteLen))
 
 inBuf, err := litert.NewHostBuffer(inSpec.Type, inBytes)
 if err != nil {
@@ -187,15 +192,26 @@ if err != nil {
 }
 defer func() { _ = runner.Close() }()
 
-// Write directly into inBytes as []float32, call runner.Run(ctx), and read outBytes.
-inFloats := unsafe.Slice((*float32)(unsafe.Pointer(&inBytes[0])), 768)
-outFloats := unsafe.Slice((*float32)(unsafe.Pointer(&outBytes[0])), 768)
-inFloats[0] = 1.0
+inFloats := unsafe.Slice((*float32)(unsafe.Pointer(&inBytes[0])), inElems)
+outFloats := unsafe.Slice((*float32)(unsafe.Pointer(&outBytes[0])), outElems)
+for i := range inFloats {
+	inFloats[i] = 1.0
+}
 
 if err := runner.Run(ctx); err != nil {
 	return err
 }
-_ = outFloats[0]
+fmt.Printf("Zero-copy output %q len=%d first=%.6f\n", outSpec.Name, len(outFloats), outFloats[0])
+```
+
+Run it directly against `testdata/simple_l2_norm.tflite`:
+
+```bash
+go run ./examples/zerocopy
+```
+
+```text
+Zero-copy output "tfl.l2_normalization" len=768 first=0.036084
 ```
 
 `NewHostBuffer` checks `HostMemoryAlignment` (64 bytes) and pins the backing Go slice with `runtime.Pinner` until the buffer (and any `.Duplicate()` clones) close. Always allocate the slice with `litert.AllocAlignedBytes`.

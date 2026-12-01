@@ -1,6 +1,6 @@
 # Classify Images with LiteRT and Go
 
-Run quantized or float32 image classification models directly inside a Go binary without external inference services or Python runtimes. You decode a JPEG or PNG image with `pkg/vision`, inspect model tensor specs from `eng.DefaultSignature()`, run inference with `eng.Run`, and rank Top-K predictions.
+Run quantized or float32 image classification models directly inside a Go binary without external inference services or Python runtimes. You decode a JPEG or PNG image with `pkg/vision`, inspect model tensor specs from `eng.DefaultSignature()`, run inference with `eng.Run`, and rank Top-K predictions. The complete runnable CLI lives in [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~5 min</span>
@@ -26,7 +26,7 @@ go get github.com/vladimirvivien/litert-go@latest
 
 ## Step 2 — Decode the Image and Open the Engine
 
-Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Open your `.tflite` model with `litert.Open`, passing `litert.WithAutoFetch()` so `libLiteRt` downloads automatically if not already present.
+Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Open your `.tflite` model with `litert.Open`, passing `litert.WithAutoFetch()` (or `litert.WithLibDir`) so `libLiteRt` downloads automatically if not already present.
 
 ```go
 package main
@@ -36,7 +36,6 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	"log"
 	"os"
 	"strings"
 
@@ -46,29 +45,49 @@ import (
 )
 
 func main() {
-	modelPath := flag.String("model", "mobilenet_v2.tflite", "path to classification .tflite model")
-	imagePath := flag.String("image", "photo.jpg", "path to PNG or JPEG image")
-	labelsPath := flag.String("labels", "", "optional path to newline-separated labels")
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "classify-image: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	modelPath := flag.String("model", "", "path to image classification .tflite model")
+	imagePath := flag.String("image", "", "path to PNG or JPEG image")
+	labelsPath := flag.String("labels", "", "optional path to newline-separated label file")
+	topK := flag.Int("topk", 5, "number of top predictions to display")
+	threads := flag.Int("threads", 4, "CPU thread count")
+	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
 	flag.Parse()
 
+	if *modelPath == "" || *imagePath == "" {
+		return fmt.Errorf("usage: classify-image -model model.tflite -image photo.jpg [-labels labels.txt]")
+	}
+
+	labels := loadLabels(*labelsPath)
 	rawImg, err := os.ReadFile(*imagePath)
 	if err != nil {
-		log.Fatalf("read image: %v", err)
+		return err
 	}
 	img, err := vision.DecodeBytes(rawImg)
 	if err != nil {
-		log.Fatalf("decode image: %v", err)
+		return err
+	}
+
+	opts := []litert.OpenOption{
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
+		litert.WithLogSeverity(litert.LogWarning),
+	}
+	if *libDir != "" {
+		opts = append(opts, litert.WithLibDir(*libDir))
+	} else {
+		opts = append(opts, litert.WithAutoFetch())
 	}
 
 	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath,
-		litert.WithAutoFetch(),
-		litert.WithAccelerator(litert.AccelCPU),
-		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
-		litert.WithLogSeverity(litert.LogWarning),
-	)
+	eng, err := litert.Open(ctx, *modelPath, opts...)
 	if err != nil {
-		log.Fatalf("open engine: %v", err)
+		return err
 	}
 	defer func() { _ = eng.Close() }()
 ```
@@ -77,34 +96,44 @@ func main() {
 
 ## Step 3 — Match Input Shape and Quantization Type
 
-Image classifiers use either `uint8`, `int8`, or `float32` NHWC inputs (`[1, height, width, 3]`). Read `sig.Inputs()[0]` from `eng.DefaultSignature()` so one helper adapts automatically to any model variant:
+Image classifiers use either `uint8`, `int8`, or `float32` NHWC inputs (`[1, height, width, 3]`). Read `sig.Inputs()[0]` from `eng.DefaultSignature()` so `preprocessInput` adapts automatically to any model variant:
 
 ```go
 	sig := eng.DefaultSignature()
 	inSpec := sig.Inputs()[0]
-	outSpec := sig.Outputs()[0]
-
+	if len(inSpec.Type.Shape) < 4 {
+		return fmt.Errorf("expected NHWC 4D input shape, got %v", inSpec.Type.Shape)
+	}
 	height, width := int(inSpec.Type.Shape[1]), int(inSpec.Type.Shape[2])
+	inVal, err := preprocessInput(img, width, height, inSpec)
+	if err != nil {
+		return err
+	}
+```
+
+Define `preprocessInput` to dispatch center-crop resizing across `uint8`, `int8`, and `float32`:
+
+```go
+func preprocessInput(img image.Image, w, h int, sp litert.TensorSpec) (any, error) {
 	cfg := vision.Config{
-		Width:      width,
-		Height:     height,
+		Width:      w,
+		Height:     h,
 		ResizeMode: vision.ResizeCenterCrop,
 	}
-
-	var inputVal any
-	switch inSpec.Type.ElementType {
+	switch sp.Type.ElementType {
 	case litert.ElementUInt8:
-		inputVal, _, err = vision.PreprocessUint8(img, cfg)
+		data, _, err := vision.PreprocessUint8(img, cfg)
+		return data, err
 	case litert.ElementInt8:
-		inputVal, _, err = vision.PreprocessInt8(img, cfg)
+		data, _, err := vision.PreprocessInt8(img, cfg)
+		return data, err
 	case litert.ElementFloat32:
-		inputVal, _, err = vision.PreprocessFloat32(img, cfg)
+		data, _, err := vision.PreprocessFloat32(img, cfg)
+		return data, err
 	default:
-		log.Fatalf("unsupported input element type %s", inSpec.Type.ElementType)
+		return nil, fmt.Errorf("unsupported input element type %s", sp.Type.ElementType)
 	}
-	if err != nil {
-		log.Fatalf("preprocess: %v", err)
-	}
+}
 ```
 
 `vision.PreprocessFloat32` defaults `Std` to `{255, 255, 255}` when zero-valued, scaling pixels into `[0, 1]`. For ImageNet models expecting `[-1, 1]`, set `Mean: [3]float32{127.5, 127.5, 127.5}` and `Std: [3]float32{127.5, 127.5, 127.5}`.
@@ -116,27 +145,24 @@ Image classifiers use either `uint8`, `int8`, or `float32` NHWC inputs (`[1, hei
 Execute `eng.Run` with `litert.NamedInputs`, convert quantized integer outputs back to probabilities using `tensor.DequantizeUint8` or `tensor.DequantizeInt8`, and rank classes with `vision.ClassifyTopK`:
 
 ```go
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inputVal})
+	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
 	if err != nil {
-		log.Fatalf("run: %v", err)
+		return err
 	}
 
-	scores, err := toProbabilities(outputs[outSpec.Name], outSpec)
+	outSpec := sig.Outputs()[0]
+	scores, err := decodeScores(outputs[outSpec.Name], outSpec)
 	if err != nil {
-		log.Fatalf("decode output: %v", err)
+		return err
 	}
-
-	labels := loadLabels(*labelsPath)
-	for _, cls := range vision.ClassifyTopK(scores, labels, 5) {
-		fmt.Printf("[%d] %-28s %.4f\n", cls.Index, cls.Label, cls.Score)
+	for _, cls := range vision.ClassifyTopK(scores, labels, *topK) {
+		fmt.Printf("[%d] %-30s %.4f\n", cls.Index, cls.Label, cls.Score)
 	}
+	return nil
 }
 
-func toProbabilities(raw any, sp litert.TensorSpec) ([]float32, error) {
-	q := tensor.QuantParams{
-		Scale:     sp.Quantization.Scale,
-		ZeroPoint: sp.Quantization.ZeroPoint,
-	}
+func decodeScores(raw any, sp litert.TensorSpec) ([]float32, error) {
+	q := tensor.QuantParams{Scale: sp.Quantization.Scale, ZeroPoint: sp.Quantization.ZeroPoint}
 	switch v := raw.(type) {
 	case []float32:
 		return tensor.Softmax(v), nil
@@ -177,30 +203,26 @@ func loadLabels(path string) []string {
 	}
 	return lines
 }
-
-var _ image.Image // imported via vision.DecodeBytes
 ```
-
-*(Note: remove the unused `image` import if you omit `var _ image.Image`.)*
 
 ---
 
 ## Run the Repository Example
 
-Test this workflow directly against any `.tflite` classifier using [`examples/classify-image`](https://github.com/vladimirvivien/litert-go/tree/main/examples/classify-image):
+Run [`examples/classify-image`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go) directly against any `.tflite` classifier:
 
 ```bash
 go run ./examples/classify-image -model path/to/mobilenet_v2.tflite -image path/to/photo.jpg -labels path/to/labels.txt -topk 5
 ```
 
-*(Host-specific scores and paths differ.)*
+*(Sample illustration; scores and labels depend on your model and image.)*
 
 ```text
-[282] tiger cat                    0.6841
-[285] Egyptian cat                 0.1932
-[281] tabby                        0.0947
-[287] lynx                         0.0114
-[283] Persian cat                  0.0052
+[282] tiger cat                      0.6841
+[285] Egyptian cat                   0.1932
+[281] tabby                          0.0947
+[287] lynx                           0.0114
+[283] Persian cat                    0.0052
 ```
 
 ## Next Steps

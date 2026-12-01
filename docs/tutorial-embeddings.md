@@ -1,6 +1,6 @@
 # Generate Embeddings & Similarity Search
 
-Embed `.tflite` models directly inside your Go binary using `//go:embed`, compute dense feature vectors across repeated `Runner` calls, L2-normalize outputs, and rank matches with cosine similarity.
+Load `.tflite` models into memory via `litert.OpenBytes`, compute dense feature vectors across repeated `Runner` calls, L2-normalize outputs, and rank matches with cosine similarity. The complete runnable program lives in [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) (paired with the minimal pair-comparison example in [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~8 min</span>
@@ -11,72 +11,96 @@ Embed `.tflite` models directly inside your Go binary using `//go:embed`, comput
 
 ---
 
-## Step 1 — Load a Model from Disk or `//go:embed`
+## Step 1 — Load Model Bytes with `litert.OpenBytes`
 
-Ship single-binary AI tools by bundling a `.tflite` model with Go's `embed` package and loading it via `litert.OpenBytes`. While the `Engine` stays open, treat the backing `[]byte` slice as read-only because LiteRT pins it in place without copying the flatbuffer weights.
+Read a `.tflite` model file into memory (or bundle it inside a standalone binary using Go's `//go:embed`) and pass the byte slice to `litert.OpenBytes`. While the `Engine` stays open, treat `modelBytes` as read-only because LiteRT pins the slice in place without copying weights.
 
 ```go
 package main
 
 import (
 	"context"
-	_ "embed"
+	"flag"
 	"fmt"
-	"log"
 	"math"
+	"os"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
-//go:embed testdata/simple_l2_norm.tflite
-var modelBytes []byte
-
 func main() {
-	ctx := context.Background()
-	eng, err := litert.OpenBytes(ctx, modelBytes,
-		litert.WithAutoFetch(),
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "embed-search: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 embedding .tflite model")
+	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
+	flag.Parse()
+
+	modelBytes, err := os.ReadFile(*modelPath)
+	if err != nil {
+		return err
+	}
+
+	opts := []litert.OpenOption{
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithLogSeverity(litert.LogWarning),
-	)
+	}
+	if *libDir != "" {
+		opts = append(opts, litert.WithLibDir(*libDir))
+	} else {
+		opts = append(opts, litert.WithAutoFetch())
+	}
+
+	ctx := context.Background()
+	eng, err := litert.OpenBytes(ctx, modelBytes, opts...)
 	if err != nil {
-		log.Fatalf("OpenBytes: %v", err)
+		return err
 	}
 	defer func() { _ = eng.Close() }()
 ```
 
-*(When running outside the repository root, replace `testdata/simple_l2_norm.tflite` with the path to your embedded `.tflite` model file or call `litert.Open` with a filesystem path.)*
+!!! tip "Embedding weights in a single binary"
+
+    In an application outside the repository, replace `os.ReadFile(*modelPath)` with `//go:embed model.tflite` and pass that `[]byte` directly to `litert.OpenBytes(ctx, modelBytes, ...)`.
 
 ---
 
 ## Step 2 — Reuse a Pre-Allocated `Runner` Across Inputs
 
-Allocate input and output `TensorBuffer` handles once with `eng.NewRunner()`, then compute unit-normalized embeddings for a slice of inputs:
+Allocate input and output `TensorBuffer` handles once with `eng.NewRunner()`, then compute unit-normalized embeddings for every item:
 
 ```go
 	runner, err := eng.NewRunner()
 	if err != nil {
-		log.Fatalf("NewRunner: %v", err)
+		return err
 	}
 	defer func() { _ = runner.Close() }()
 
 	sig := eng.DefaultSignature()
 	inCount, ok := sig.Inputs()[0].Type.NumElements()
 	if !ok || inCount == 0 {
-		log.Fatal("expected statically sized input tensor")
+		return fmt.Errorf("expected statically sized input tensor, got %v", sig.Inputs()[0].Type.Shape)
 	}
-	outCount, _ := sig.Outputs()[0].Type.NumElements()
+	outCount, ok := sig.Outputs()[0].Type.NumElements()
+	if !ok || outCount == 0 {
+		return fmt.Errorf("expected statically sized output tensor, got %v", sig.Outputs()[0].Type.Shape)
+	}
 
 	rawOut := make([]float32, outCount)
 	encode := func(vec []float32) ([]float32, error) {
-		if err := litert.WriteSlice(runner.Input(0), vec); err != nil {
-			return nil, err
+		if wErr := litert.WriteSlice(runner.Input(0), vec); wErr != nil {
+			return nil, wErr
 		}
-		if err := runner.Run(ctx); err != nil {
-			return nil, err
+		if rErr := runner.Run(ctx); rErr != nil {
+			return nil, rErr
 		}
-		if err := litert.ReadSliceInto(runner.Output(0), rawOut); err != nil {
-			return nil, err
+		if rdErr := litert.ReadSliceInto(runner.Output(0), rawOut); rdErr != nil {
+			return nil, rdErr
 		}
 		return tensor.L2Normalize(rawOut), nil
 	}
@@ -102,23 +126,24 @@ Compare normalized embeddings with `tensor.CosineSimilarity` to build local imag
 		Name string
 		Emb  []float32
 	}
-	var index []indexed
+	index := make([]indexed, 0, len(items))
 	for _, it := range items {
-		emb, err := encode(it.Vec)
-		if err != nil {
-			log.Fatalf("encode %s: %v", it.Name, err)
+		emb, encErr := encode(it.Vec)
+		if encErr != nil {
+			return fmt.Errorf("encode %s: %w", it.Name, encErr)
 		}
 		index = append(index, indexed{Name: it.Name, Emb: emb})
 	}
 
 	query := index[0].Emb
 	for _, entry := range index[1:] {
-		sim, err := tensor.CosineSimilarity(query, entry.Emb)
-		if err != nil {
-			log.Fatalf("similarity: %v", err)
+		sim, simErr := tensor.CosineSimilarity(query, entry.Emb)
+		if simErr != nil {
+			return simErr
 		}
 		fmt.Printf("CosineSimilarity(baseline, %-10s) = %.6f\n", entry.Name, sim)
 	}
+	return nil
 }
 
 func makePattern(n int, a, b float32) []float32 {
@@ -136,16 +161,27 @@ func makePattern(n int, a, b float32) []float32 {
 
 ---
 
-## Run the Repository Example
+## Run the Repository Examples
 
-Run [`examples/embed`](https://github.com/vladimirvivien/litert-go/tree/main/examples/embed) immediately with the included `testdata/simple_l2_norm.tflite` model fixture:
+Run [`examples/embed-search`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) directly against the included `testdata/simple_l2_norm.tflite` fixture:
+
+```bash
+go run ./examples/embed-search
+```
+
+```text
+CosineSimilarity(baseline, similar   ) = 0.998758
+CosineSimilarity(baseline, orthogonal) = 0.004908
+```
+
+Or run the minimal two-vector comparison in [`examples/embed`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go):
 
 ```bash
 go run ./examples/embed -model testdata/simple_l2_norm.tflite
 ```
 
 ```text
-Embedding dim=768, CosineSimilarity(A, B) = 0.725275
+Embedding dim=768, CosineSimilarity(A, B) = 0.659991
 ```
 
 ## Next Steps

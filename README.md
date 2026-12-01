@@ -140,6 +140,7 @@ All sample programs compile with `go build ./...`:
 
 | Command | Description |
 | :--- | :--- |
+| [`examples/quickstart`](./examples/quickstart/main.go) | Opens `testdata/simple_l2_norm.tflite` with `WithAutoFetch` and runs one-shot inference |
 | [`examples/libfetch`](./examples/libfetch/main.go) | Downloads verified LiteRT shared libraries for the current or target platform |
 | [`examples/inspect`](./examples/inspect/main.go) | Prints runtime ABI version, signatures, tensor specs, quantization, and metadata |
 | [`examples/classify-image`](./examples/classify-image/main.go) | Preprocesses a JPEG/PNG image and outputs Top-K predictions |
@@ -147,6 +148,9 @@ All sample programs compile with `go build ./...`:
 | [`examples/video-frames`](./examples/video-frames/main.go) | Demonstrates repeated streaming inference from raw RGB frames |
 | [`examples/classify-audio`](./examples/classify-audio/main.go) | Decodes WAV audio, computes log-mel spectrograms, and classifies events |
 | [`examples/embed`](./examples/embed/main.go) | Runs an embedding model twice and computes L2-normalized cosine similarity |
+| [`examples/embed-search`](./examples/embed-search/main.go) | Loads model bytes with `OpenBytes`, reuses `Runner`, and ranks vectors by cosine similarity |
+| [`examples/zerocopy`](./examples/zerocopy/main.go) | Binds 64-byte aligned host slices via `NewHostBuffer` directly to `litert.NewRunner` |
+| [`examples/low-level`](./examples/low-level/main.go) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `Lock`, and `RunAsync` |
 | [`examples/benchmark`](./examples/benchmark/main.go) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
 
 ## Verification & Benchmarks
@@ -173,7 +177,7 @@ LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
 * [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 8 CLI programs and committed `.tflite` test fixtures
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 12 CLI programs and committed `.tflite` test fixtures
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License

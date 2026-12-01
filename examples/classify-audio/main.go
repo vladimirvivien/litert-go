@@ -46,7 +46,11 @@ func run() error {
 	}
 	mono := audio.PreparePCM(pcm, *sampleRate)
 
-	opts := []litert.OpenOption{litert.WithLogSeverity(litert.LogWarning)}
+	opts := []litert.OpenOption{
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
+		litert.WithLogSeverity(litert.LogWarning),
+	}
 	if *libDir != "" {
 		opts = append(opts, litert.WithLibDir(*libDir))
 	} else {
@@ -65,10 +69,11 @@ func run() error {
 
 	var features []float32
 	if len(inSpec.Type.Shape) >= 2 && inSpec.Type.Shape[len(inSpec.Type.Shape)-1] == 64 {
-		feats, _, melErr := audio.MelSpectrogram(mono, audio.DefaultYAMNetConfig())
+		ext, melErr := audio.NewMelExtractor(audio.DefaultYAMNetConfig())
 		if melErr != nil {
 			return melErr
 		}
+		feats, _ := ext.Extract(mono)
 		features = feats
 	} else {
 		features = mono

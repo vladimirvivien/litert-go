@@ -1,6 +1,6 @@
 # Low-Level API
 
-Use the low-level types in `pkg/litert` (`Environment`, `Model`, `Options`, `CompiledModel`, `TensorBuffer`, `Event`, and `Profiler`) directly when you need shared environments across multiple models, custom opaque options, explicit dynamic resizing, alignment-matched buffers, or asynchronous execution.
+Use the low-level types in `pkg/litert` (`Environment`, `Model`, `Options`, `CompiledModel`, `TensorBuffer`, `Event`, and `Profiler`) directly when you need shared environments across multiple models, custom opaque options, explicit dynamic resizing, alignment-matched buffers, or asynchronous execution. See the complete runnable program in [`examples/low-level/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go).
 
 ---
 
@@ -99,6 +99,9 @@ if err != nil {
 	return err
 }
 inLayout, err := cm.InputLayout(sig.Index(), 0)
+if err != nil {
+	return err
+}
 fmt.Printf("in=%v out=%v\n", inLayout.Dimensions, outLayouts[0].Dimensions)
 ```
 
@@ -167,4 +170,20 @@ if err == nil && msg != "" {
 	log.Printf("LiteRT error buffer: %s", msg)
 	_ = cm.ClearErrors()
 }
+```
+
+---
+
+## Run the Repository Example
+
+Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `NewBufferFromRequirements`, `Lock`/`Unlock`, and `RunAsync`:
+
+```bash
+go run ./examples/low-level
+```
+
+```text
+Resolved shapes: in=[2 3] out=[2 3]
+RunAsync (async=false) output=[30 32 34 36 38 40]
+DelegatedNodes: total=1 accelerators=1
 ```

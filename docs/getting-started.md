@@ -4,7 +4,7 @@
 
 !!! tip "Prefer a task-focused walkthrough?"
 
-    Follow the [Tutorials](tutorials.md) to build image classifiers, object detectors, audio taggers, or embedding pipelines, or browse all 8 CLI programs in the [Examples Gallery](examples.md).
+    Follow the [Tutorials](tutorials.md) to build image classifiers, object detectors, audio taggers, or embedding pipelines, or browse all 12 CLI programs in the [Examples Gallery](examples.md).
 
 ---
 
@@ -25,30 +25,47 @@ go get github.com/vladimirvivien/litert-go@latest
 
 Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your application starts. On the first run, `pkg/libfetch` downloads the official LiteRT `2.4.1` binaries for your OS and architecture into your user cache directory, verifies their MD5 and SHA-256 hashes, and loads them in-process.
 
-### Example Program (`main.go`)
+### Example Program ([`examples/quickstart/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/main.go))
 
 ```go
 package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
-	"log"
+	"os"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 )
 
 func main() {
-	ctx := context.Background()
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "quickstart: %v\n", err)
+		os.Exit(1)
+	}
+}
 
-	eng, err := litert.Open(ctx, "testdata/simple_l2_norm.tflite",
-		litert.WithAutoFetch(),
+func run() error {
+	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 .tflite model")
+	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
+	flag.Parse()
+
+	opts := []litert.OpenOption{
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
 		litert.WithLogSeverity(litert.LogWarning),
-	)
+	}
+	if *libDir != "" {
+		opts = append(opts, litert.WithLibDir(*libDir))
+	} else {
+		opts = append(opts, litert.WithAutoFetch())
+	}
+
+	ctx := context.Background()
+	eng, err := litert.Open(ctx, *modelPath, opts...)
 	if err != nil {
-		log.Fatalf("Open failed: %v", err)
+		return err
 	}
 	defer func() { _ = eng.Close() }()
 
@@ -60,7 +77,10 @@ func main() {
 	inSpec := sig.Inputs()[0]
 	outSpec := sig.Outputs()[0]
 
-	n, _ := inSpec.Type.NumElements()
+	n, ok := inSpec.Type.NumElements()
+	if !ok || n == 0 {
+		return fmt.Errorf("expected statically sized input tensor, got %v", inSpec.Type.Shape)
+	}
 	inData := make([]float32, n)
 	for i := range inData {
 		inData[i] = 2.0
@@ -68,25 +88,29 @@ func main() {
 
 	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inData})
 	if err != nil {
-		log.Fatalf("Run failed: %v", err)
+		return err
 	}
 
-	res := outputs[outSpec.Name].([]float32)
+	res, ok := outputs[outSpec.Name].([]float32)
+	if !ok || len(res) == 0 {
+		return fmt.Errorf("unexpected output %q type %T", outSpec.Name, outputs[outSpec.Name])
+	}
 	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
+	return nil
 }
 ```
 
-Run the program from a clone of `litert-go` (or substitute your own `.tflite` file):
+Run the program directly from a clone of `litert-go` (or pass `-model path/to/model.tflite`):
 
 ```bash
-go run main.go
+go run ./examples/quickstart
 ```
 
-*(Host-specific timings differ.)*
+*(Host-specific ABI details and timings differ.)*
 
 ```text
-LiteRT ABI: 2.4.1
-Output "tfl.l2_normalize" len=768 first=0.036084
+LiteRT ABI: 1.7.0
+Output "tfl.l2_normalization" len=768 first=0.036084
 ```
 
 ---
@@ -146,12 +170,12 @@ go run ./examples/inspect -model testdata/simple_l2_norm.tflite
 *(Host-specific ABI details and paths differ.)*
 
 ```text
-LiteRT ABI: 2.4.1
+LiteRT ABI: 1.7.0
 Model: testdata/simple_l2_norm.tflite
 
-Signature [0] "serving_default":
-  input[0] "x" dtype=f32 shape=[1 768]
-  output[0] "tfl.l2_normalize" dtype=f32 shape=[1 768]
+Signature [0] "<placeholder signature>":
+  input[0] "arg0" dtype=f32 shape=[1 768]
+  output[0] "tfl.l2_normalization" dtype=f32 shape=[1 768]
 ```
 
 ---
@@ -162,5 +186,5 @@ Signature [0] "serving_default":
 * **High-level APIs and zero-alloc loops** → [Engine & Runner Guide](engine-and-runner.md)
 * **Image, video, audio, and tensor helpers** → [Vision, Audio & Tensor Guide](vision-audio-tensor.md)
 * **Hardware delegation and caches** → [Accelerators & Performance Guide](accelerators-and-performance.md)
-* **All 8 sample programs** → [Examples Gallery](examples.md)
+* **All 12 sample programs** → [Examples Gallery](examples.md)
 * **Common setup fixes** → [Troubleshooting](troubleshooting.md)

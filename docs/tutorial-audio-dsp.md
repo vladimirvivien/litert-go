@@ -1,6 +1,6 @@
 # Process Audio & Extract Log-Mel Spectrograms
 
-Decode RIFF/WAVE audio, normalize sample rates to mono 16 kHz PCM, and extract STFT log-mel spectrograms in pure Go using `pkg/audio` before running `.tflite` audio classification or speech models.
+Decode RIFF/WAVE audio, normalize sample rates to mono 16 kHz PCM, and extract STFT log-mel spectrograms in pure Go using `pkg/audio` before running `.tflite` audio classification or speech models. The full runnable program lives in [`examples/classify-audio/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~8 min</span>
@@ -121,7 +121,7 @@ for _, cls := range vision.ClassifyTopK(scores, labels, 5) {
 
 ## Run the Repository Example
 
-Run [`examples/classify-audio`](https://github.com/vladimirvivien/litert-go/tree/main/examples/classify-audio) against any `.wav` recording and `.tflite` audio classifier:
+Run [`examples/classify-audio`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go) against any `.wav` recording and `.tflite` audio classifier:
 
 ```bash
 go run ./examples/classify-audio -model path/to/yamnet.tflite -wav path/to/sound.wav -labels path/to/yamnet_class_map.txt -topk 5
