@@ -36,6 +36,9 @@ When using `litert.OpenBytes(ctx, modelBytes, opts...)`, LiteRT pins `modelBytes
 | `WithEnvOptions(opts...)` | Appends raw `EnvOption` pairs onto the `Environment`. |
 | `WithLogSeverity(sev)` | Sets minimum native log level (`LogVerbose`, `LogInfo`, `LogWarning`, `LogError`, `LogFatal`, `LogNone`). |
 | `WithCacheDir(dir)` | Sets `EnvCompilerCacheDir` for compiled runtime caches. |
+| `WithExternalTensorBinding(sig, tensor, data)` | Binds caller-owned host bytes directly to a tensor across compilation (`Engine` and `RunnerPool`). |
+
+On Unix platforms, `litert.OpenFD(ctx, fd, offset, size, opts...)` loads a model slice directly from an open file descriptor without keeping the Go descriptor open after construction (`ErrUnsupported` on Windows).
 
 ---
 
@@ -57,23 +60,26 @@ for _, in := range sig.Inputs() {
 * `eng.Signatures()` returns every signature defined in the model.
 * `eng.Signature(key)` looks up a named signature (returning `ErrNotFound` if absent).
 * `eng.DefaultSignature()` returns signature `0` or synthesizes one from the main subgraph for classic signatureless `.tflite` models.
-* `eng.Metadata(key)` reads embedded metadata entries by key.
+* `sig.InputNames()` / `sig.OutputNames()` return ordered tensor names, `sig.Input(i)` / `sig.Output(i)` look up by index, and `sig.InputSpec(name)` / `sig.OutputSpec(name)` look up by name.
+* `sig.String()` and `sp.String()` format signatures and tensor specs concisely (e.g., `serving_default(x: f32[1, 4]) -> (sum: f32[1, 4])`).
+* `sig.ValidateInputs(inputs)` validates input keys, element types, element counts, and shapes against `sig`.
+* `eng.Metadata(key)` reads raw metadata entries; `eng.ParsedMetadata()` parses `"TFLITE_METADATA"` and hydrates ZIP trailer files; `eng.AssociatedFile(name)` extracts an embedded file by name.
 
 ### `TensorType` and `Quantization` Helpers
 
 * `tt.IsDynamic()` reports `true` when unranked or containing any negative dimension.
 * `tt.NumElements()` computes total elements when statically shaped.
 * `tt.ByteSize()` computes total packed byte size for byte-aligned static tensors.
-* `sp.Quantization.Type` identifies `QuantNone`, `QuantPerTensor` (`Scale`, `ZeroPoint`), `QuantPerChannel` (`QuantizedDim`, `Scales`, `ZeroPoints`), or `QuantBlockWise`.
+* `sp.Quantization.Type` identifies `QuantNone`, `QuantPerTensor` (`Scale`, `ZeroPoint`), `QuantPerChannel` (`QuantizedDim`, `Scales`, `ZeroPoints`), or `QuantBlockWise` (`BlockSize`, `Scales`, `ZeroPoints`).
 
 ---
 
 ## One-Shot Inference with `Engine.Run`
 
-`Engine.Run` allocates temporary buffers, copies `NamedInputs`, runs inference, and returns decoded `NamedOutputs` keyed by output tensor name:
+`Engine.Run` allocates temporary buffers, copies `litert.Inputs`, runs inference, and returns a `*litert.Outputs` bundle containing decoded slices plus resolved post-inference shapes:
 
 ```go
-outputs, err := eng.Run(ctx, litert.NamedInputs{
+outputs, err := eng.Run(ctx, litert.Inputs{
 	"x": []float32{1, 2, 3, 4},
 	"y": []float32{5, 6, 7, 8},
 }, litert.WithSignature("serving_default"))
@@ -81,12 +87,17 @@ if err != nil {
 	return err
 }
 
-sums := outputs["sum"].([]float32)
+sums, err := litert.OutputSlice[float32](outputs, "sum")
+if err != nil {
+	return err
+}
 ```
 
-Select non-default signatures using `litert.WithSignature(key)` or `litert.WithSignatureIndex(i)`.
+For single-output models, `litert.FirstSlice[T](outputs)` or `litert.FirstTensor[T](outputs)` extracts the sole output directly without specifying a tensor name. Multi-output and metadata methods include `litert.OutputTensor[T](outputs, name)`, `outputs.Strings(name)` (`ElementString`), `outputs.Bytes(name)`, `outputs.Any(name)`, `outputs.Shape(name)`, and `outputs.ElementType(name)`.
 
-**Supported `NamedInputs` / `NamedOutputs` slice types:** `[]float32`, `[]float64`, `[]uint8`, `[]int8`, `[]int16`, `[]uint16`, `[]int32`, `[]uint32`, `[]int64`, `[]uint64`, and `[]bool` (plus caller-managed `*TensorBuffer` inputs and raw `[]byte` fallback outputs for sub-byte or unmapped element types).
+Passing a `tensor.Tensor[T]` inside `litert.Inputs` validates static dimensions or triggers automatic dynamic resizing before execution. Select non-default signatures using `litert.WithSignature(key)` or `litert.WithSignatureIndex(i)`, or pass per-invocation options via `litert.WithRunOptions(opts)`.
+
+**Supported `Inputs` / `*Outputs` element types:** `float32`, `float64`, `tensor.Float16`, `tensor.BFloat16`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `bool`, `string` (`[]string`), shaped `tensor.Tensor[T]`, caller-managed `*TensorBuffer` inputs, and raw `[]byte` fallback outputs for unmapped or sub-byte types.
 
 ---
 
@@ -117,91 +128,89 @@ for _, inputVec := range batches {
 
 ### Selecting Signatures & Dynamic Shapes
 
-Configure `Engine.NewRunner(opts...)` with `RunnerOption` values:
+Configure `Engine.NewRunner(opts...)` with unified `RunnerOption` values:
 
 | Option | Effect |
 |---|---|
-| `WithRunnerSignature(key)` | Binds the runner to named signature `key`. |
-| `WithRunnerSignatureIndex(i)` | Binds the runner to zero-based signature index `i`. |
-| `WithInputShapes(map[string][]int32)` | Resizes named input tensors before allocating buffers and propagates output shapes. |
+| `WithSignature(key)` | Binds the runner to named signature `key`. |
+| `WithSignatureIndex(i)` | Binds the runner to zero-based signature index `i`. |
+| `WithInputShapes(map[string]tensor.Shape)` | Resizes named input tensors before allocating buffers and propagates output shapes. |
 
 ```go
-runner, err := dynEng.NewRunner(litert.WithInputShapes(map[string][]int32{
+runner, err := dynEng.NewRunner(litert.WithInputShapes(map[string]tensor.Shape{
 	"arg0": {2, 3},
 	"arg1": {2, 3},
 }))
 ```
 
-Access bound buffers by position (`runner.Input(i)`, `runner.Output(i)`, `runner.NumInputs()`, `runner.NumOutputs()`) or by tensor name (`runner.InputByName(name)`, `runner.OutputByName(name)`).
+Access bound buffers by position (`runner.Input(i)`, `runner.Output(i)`, `runner.NumInputs()`, `runner.NumOutputs()`) or by tensor name (`runner.InputByName(name)`, `runner.OutputByName(name)`). To pass per-invocation options without allocating, call `runner.RunWithOptions(ctx, opts)` or `runner.RunAsyncWithOptions(ctx, opts)`.
 
-### Typed Slice I/O (`pkg/litert`)
+### Typed Slice, Shaped Tensor & In-Place View I/O
 
-`WriteSlice`, `ReadSlice`, and `ReadSliceInto` validate at runtime that the Go element type `T` matches the buffer's `ElementType` and fits within `PackedSize()`:
+`WriteSlice`, `ReadSlice`, `ReadSliceInto`, `WriteTensor`, `ReadTensor`, `ViewWrite`, and `ViewRead` validate at runtime that Go element type `T` matches the buffer's `ElementType` and size:
 
 ```go
 // Copy a typed Go slice into an input TensorBuffer.
 err := litert.WriteSlice(runner.Input(0), []float32{1, 2, 3})
 
+// Or map native buffer memory directly without copying via a scoped view.
+err = litert.ViewWrite(runner.Input(0), func(dst []float32) error {
+	dst[0], dst[1], dst[2] = 1, 2, 3
+	return nil
+})
+
 // Copy results into an existing pre-allocated Go slice.
 err = litert.ReadSliceInto(runner.Output(0), dst)
 
-// Or allocate a new Go slice matching the buffer's element count.
-outSlice, err := litert.ReadSlice[float32](runner.Output(0))
+// Or allocate a shaped tensor.Tensor[T] with resolved runtime dimensions.
+ten, err := litert.ReadTensor[float32](runner.Output(0))
 ```
 
-The `litert.Element` constraint permits `float32`, `float64`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, and `bool`.
+The `litert.Element` (`tensor.Scalar`) constraint permits `float32`, `float64`, `tensor.Float16`, `tensor.BFloat16`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, and `bool`. String tensors use `WriteStrings` and `ReadStrings`.
 
 ---
 
 ## Zero-Copy Host Buffers
 
-When processing large frames or running latency-critical loops, skip copying between Go slices and managed runtime buffers by wrapping 64-byte aligned Go slices directly in `TensorBuffer` handles. See the full runnable example in [`examples/zerocopy/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/zerocopy/main.go):
+When processing large frames or running latency-critical loops, allocate 64-byte-aligned Go memory paired with a typed slice view via `litert.AllocHostBuffer[T]`, skipping copies into managed runtime memory and requiring no `unsafe` in application code. See [`examples/zerocopy/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/zerocopy/main.go):
 
 ```go
 sig := eng.DefaultSignature()
-inSpec, outSpec := sig.Inputs()[0], sig.Outputs()[0]
+inSpec, _ := sig.Input(0)
+outSpec, _ := sig.Output(0)
 
-inElems, _ := inSpec.Type.NumElements()
-inByteLen, _ := inSpec.Type.ByteSize()
-outElems, _ := outSpec.Type.NumElements()
-outByteLen, _ := outSpec.Type.ByteSize()
-
-inBytes := litert.AllocAlignedBytes(int(inByteLen))
-outBytes := litert.AllocAlignedBytes(int(outByteLen))
-
-inBuf, err := litert.NewHostBuffer(inSpec.Type, inBytes)
+inHost, err := litert.AllocHostBuffer[float32](inSpec.Type.Shape...)
 if err != nil {
 	return err
 }
-defer func() { _ = inBuf.Close() }()
+defer func() { _ = inHost.Close() }()
 
-outBuf, err := litert.NewHostBuffer(outSpec.Type, outBytes)
+outHost, err := litert.AllocHostBuffer[float32](outSpec.Type.Shape...)
 if err != nil {
 	return err
 }
-defer func() { _ = outBuf.Close() }()
+defer func() { _ = outHost.Close() }()
 
 runner, err := litert.NewRunner(
 	eng.CompiledModel(),
 	sig.Index(),
-	[]*litert.TensorBuffer{inBuf},
-	[]*litert.TensorBuffer{outBuf},
+	[]*litert.TensorBuffer{inHost.Buffer()},
+	[]*litert.TensorBuffer{outHost.Buffer()},
 )
 if err != nil {
 	return err
 }
 defer func() { _ = runner.Close() }()
 
-inFloats := unsafe.Slice((*float32)(unsafe.Pointer(&inBytes[0])), inElems)
-outFloats := unsafe.Slice((*float32)(unsafe.Pointer(&outBytes[0])), outElems)
-for i := range inFloats {
-	inFloats[i] = 1.0
+for i := range inHost.Data() {
+	inHost.Data()[i] = 1.0
 }
 
 if err := runner.Run(ctx); err != nil {
 	return err
 }
-fmt.Printf("Zero-copy output %q len=%d first=%.6f\n", outSpec.Name, len(outFloats), outFloats[0])
+fmt.Printf("Zero-copy output %q len=%d first=%.6f\n",
+	outSpec.Name, len(outHost.Data()), outHost.Data()[0])
 ```
 
 Run it directly against `testdata/simple_l2_norm.tflite`:
@@ -214,15 +223,70 @@ go run ./examples/zerocopy
 Zero-copy output "tfl.l2_normalization" len=768 first=0.036084
 ```
 
-`NewHostBuffer` checks `HostMemoryAlignment` (64 bytes) and pins the backing Go slice with `runtime.Pinner` until the buffer (and any `.Duplicate()` clones) close. Always allocate the slice with `litert.AllocAlignedBytes`.
+`AllocHostBuffer[T]` also exposes `.Tensor()` returning a zero-copy `tensor.Tensor[T]` aliasing `Data()`. For custom byte layouts, allocate manually with `litert.AllocAlignedBytes` and wrap with `litert.NewHostBuffer(tensorType, raw)` (which enforces 64-byte `HostMemoryAlignment` and pins backing memory until the buffer and any `.Duplicate()` clones close).
 
 ---
 
-## Context Cancellation
+## Concurrent Inference with `RunnerPool`
 
-Both `Engine.Run`, `CompiledModel.Run`, `CompiledModel.RunAsync`, `Runner.Run`, and `Runner.RunAsync` accept `context.Context`. When `ctx.Done()` is non-nil, `litert` wires cancellation through `context.AfterFunc` into LiteRT's native `LiteRtSetCompiledModelCancellationFunction` callback. When `ctx.Err()` is already cancelled or cancels mid-inference, the call returns an error wrapping `ErrCancelled` (and `context.Canceled`).
+A single `Runner` or `CompiledModel` owns mutable native interpreter state and should only execute on one goroutine at a time. For concurrent request serving, call `eng.NewRunnerPool(size, opts...)` to build a fixed-size pool of independent `CompiledModel` and `Runner` slots that share the parent `Engine`'s `Model` weights and `Environment`:
+
+```go
+pool, err := eng.NewRunnerPool(4,
+	litert.WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2})),
+)
+if err != nil {
+	return err
+}
+defer func() { _ = pool.Close() }()
+
+// Lease a pre-bound Runner safely inside a scoped closure:
+err = pool.Do(ctx, func(r *litert.Runner) error {
+	if err := litert.WriteSlice(r.Input(0), inputVec); err != nil {
+		return err
+	}
+	return r.Run(ctx)
+})
+
+// Or run thread-safe named inference (automatically adapting to dynamic shapes):
+outputs, err := pool.Run(ctx, litert.Inputs{"x": shapedInput})
+```
+
+* Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution.
+* When setting per-slot CPU thread counts via `WithPoolCompileOptions`, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+* Calling `eng.Close()` cleanly drains and closes all active `RunnerPool` instances derived from `eng`.
+
+---
+
+## Embedded Metadata & Associated Files
+
+Read embedded TFLite metadata (`"TFLITE_METADATA"`) and trailing ZIP archive entries without external dependencies:
+
+```go
+meta, err := eng.ParsedMetadata()
+if err == nil {
+	fmt.Printf("Model %s (%s)\n", meta.Name, meta.Version)
+	for _, out := range meta.Outputs {
+		for _, af := range out.AssociatedFiles {
+			fmt.Printf("File %s [%s]: %d bytes\n", af.Name, af.Type, len(af.Data))
+		}
+	}
+}
+
+labels, err := litert.ReadLabels("classifier.tflite", "labels.txt")
+```
+
+Package-level helpers `ReadAssociatedFiles(path)`, `ReadAssociatedFilesBytes(data)`, `ReadLabels(path, name)`, and `ParseModelMetadata(flatbuf)` work without compiling an `Engine`, returning errors matching `ErrNotFound` when no ZIP trailer is present and `ErrInvalidFlatbuffer` on corrupt metadata buffers.
+
+---
+
+## Context Cancellation & Leak Profiling
+
+Both `Engine.Run`, `RunnerPool.Run`, `CompiledModel.Run`, `CompiledModel.RunAsync`, `Runner.Run`, and `Runner.RunAsync` accept `context.Context`. When `ctx.Done()` is non-nil, `litert` wires cancellation through `context.AfterFunc` into LiteRT's native `LiteRtSetCompiledModelCancellationFunction` callback. When `ctx.Err()` is already cancelled or cancels mid-inference, the call returns an error wrapping `ErrCancelled` (and `context.Canceled`).
 
 Calling `runner.Run(context.Background())` skips callback registration and introduces zero allocations.
+
+Build or test with `-tags litertprofile` to enable `litert.HandleProfile()`, a `*pprof.Profile` tracking every live native handle (`Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Runner`, `RunnerPool`, `Options`, `Event`) with allocation stack traces for leak detection (zero overhead in default builds).
 
 ---
 

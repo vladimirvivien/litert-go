@@ -151,9 +151,12 @@ Run [`examples/benchmark`](https://github.com/vladimirvivien/litert-go/tree/main
 go run ./examples/benchmark -model path/to/mobilenet_v2.tflite -warmup 5 -iters 100 -threads 4 [-gpu]
 ```
 
-Run the Go microbenchmark suite against a staged LiteRT `2.4.1` runtime to measure `Runner.Run` FFI overhead and compare `Managed` vs `HostZeroCopy` buffers:
+Run the Go microbenchmark suite and optional leak profiler against a staged LiteRT `2.4.1` runtime to measure `Runner.Run`, `Runner.RunWithOptions`, `RunnerPool`, `ViewRead`/`ViewWrite`, and compare `Managed` vs `HostBuffer` (`HostZeroCopy`) buffers:
 
 ```bash
 go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -tags litertprofile -race ./...
 LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/...
 ```
+
+When sizing a concurrent `eng.NewRunnerPool(size)` for CPU execution, set `WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: k}))` such that `size * k <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.

@@ -43,18 +43,27 @@ if err != nil {
 Standard TFLite SSD detection signatures emit four tensors: `[boxes, classes, scores, count]`. Pass those float32 slices to `vision.DecodeDetections`, filter overlapping predictions with `tensor.NMS`, and map each kept box back into the source image coordinate space with `vision.UnletterboxBox`:
 
 ```go
-outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 if err != nil {
 	log.Fatal(err)
 }
 
 outSpecs := sig.Outputs()
-boxes := outputs[outSpecs[0].Name].([]float32)
-classes := outputs[outSpecs[1].Name].([]float32)
-scores := outputs[outSpecs[2].Name].([]float32)
+boxes, err := litert.OutputSlice[float32](outputs, outSpecs[0].Name)
+if err != nil {
+	log.Fatal(err)
+}
+classes, err := litert.OutputSlice[float32](outputs, outSpecs[1].Name)
+if err != nil {
+	log.Fatal(err)
+}
+scores, err := litert.OutputSlice[float32](outputs, outSpecs[2].Name)
+if err != nil {
+	log.Fatal(err)
+}
 numDet := len(scores)
 if len(outSpecs) >= 4 {
-	if cnt, ok := outputs[outSpecs[3].Name].([]float32); ok && len(cnt) > 0 {
+	if cnt, cErr := litert.OutputSlice[float32](outputs, outSpecs[3].Name); cErr == nil && len(cnt) > 0 {
 		numDet = min(numDet, int(cnt[0]))
 	}
 }

@@ -38,11 +38,11 @@ Run these 7 programs directly from the repository root with zero external downlo
 | Example | API Surface Demonstrated | Command |
 |---|---|---|
 | [`quickstart`](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/main.go) | `litert.Open`, `WithAutoFetch`, `RuntimeABIVersion`, and `Engine.Run` | `go run ./examples/quickstart` |
-| [`inspect`](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/main.go) | Print runtime ABI version, signatures, tensor specs, quantization, and metadata (`-model`, `-meta`, `-lib`) | `go run ./examples/inspect -model testdata/simple_l2_norm.tflite` |
+| [`inspect`](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/main.go) | Print runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA`, and associated files (`-model`, `-meta`, `-lib`) | `go run ./examples/inspect -model testdata/simple_l2_norm.tflite` |
 | [`embed`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go) | Run an embedding model twice and compute `L2Normalize` + `CosineSimilarity` | `go run ./examples/embed -model testdata/simple_l2_norm.tflite` |
 | [`embed-search`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) | In-memory loading via `OpenBytes`, reusable `Runner`, `L2Normalize`, and `CosineSimilarity` ranking | `go run ./examples/embed-search` |
-| [`zerocopy`](https://github.com/vladimirvivien/litert-go/blob/main/examples/zerocopy/main.go) | 64-byte aligned `AllocAlignedBytes` + `NewHostBuffer` bound directly to `litert.NewRunner` | `go run ./examples/zerocopy` |
-| [`low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `NewBufferFromRequirements`, `Lock`, and `RunAsync` | `go run ./examples/low-level` |
+| [`zerocopy`](https://github.com/vladimirvivien/litert-go/blob/main/examples/zerocopy/main.go) | 64-byte aligned `AllocHostBuffer[float32]` bound directly to `litert.NewRunner` without `unsafe` | `go run ./examples/zerocopy` |
+| [`low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `CreateInputBuffers`/`CreateOutputBuffers`, `ViewRead`/`ViewWrite`, and `RunAsync` | `go run ./examples/low-level` |
 | [`benchmark`](https://github.com/vladimirvivien/litert-go/blob/main/examples/benchmark/main.go) | Measure warm-up and steady-state latency (`min`/`p50`/`mean`/`p95`/`max`) + `DelegationMetrics` | `go run ./examples/benchmark -model testdata/simple_l2_norm.tflite -warmup 5 -iters 1000` |
 
 ---

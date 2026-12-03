@@ -25,7 +25,7 @@ Runtime shared libraries can be resolved automatically with `litert.WithAutoFetc
 
 ## Quickstart
 
-`litert.Open` loads the shared runtime, creates an `Environment`, opens and compiles a `.tflite` model, and exposes both one-shot named inference (`Engine.Run`) and reusable pre-allocated execution (`Engine.NewRunner`).
+`litert.Open` loads the shared runtime, creates an `Environment`, opens and compiles a `.tflite` model, and exposes one-shot named inference (`Engine.Run`), reusable zero-allocation runners (`Engine.NewRunner`), and concurrent worker pools (`Engine.NewRunnerPool`).
 
 ### One-Shot Classification
 
@@ -75,12 +75,16 @@ func classify(ctx context.Context, modelPath, imagePath string) error {
 		return err
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: pixels})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: pixels})
 	if err != nil {
 		return err
 	}
 
-	probs, err := tensor.DequantizeUint8(outputs[outSpec.Name].([]uint8), tensor.QuantParams{
+	rawProbs, err := litert.FirstSlice[uint8](outputs)
+	if err != nil {
+		return err
+	}
+	probs, err := tensor.DequantizeUint8(rawProbs, tensor.QuantParams{
 		Scale:     outSpec.Quantization.Scale,
 		ZeroPoint: outSpec.Quantization.ZeroPoint,
 	})
@@ -120,7 +124,9 @@ for _, frame := range frames {
 }
 ```
 
-For zero-copy host buffers without copying into managed runtime memory, allocate 64-byte-aligned backing storage with `litert.AllocAlignedBytes`, wrap it in `litert.NewHostBuffer`, and bind those buffers directly with `litert.NewRunner`.
+For zero-copy host buffers without copying into managed runtime memory, allocate 64-byte-aligned backing storage with `litert.AllocHostBuffer[T]` and bind `h.Buffer()` directly to `litert.NewRunner`, or map managed buffers in-place with `litert.ViewRead` / `litert.ViewWrite`. For concurrent server workloads, `eng.NewRunnerPool(size)` manages isolated per-slot interpreters.
+
+Built-in `.tflite` metadata and trailing ZIP archives can be inspected directly via `eng.ParsedMetadata()`, `eng.AssociatedFile(name)`, `litert.ReadAssociatedFiles(path)`, and `litert.ReadLabels(path, name)`.
 
 ## Package Map
 
@@ -129,8 +135,8 @@ For zero-copy host buffers without copying into managed runtime memory, allocate
 | `internal/capi` | Lazy FFI symbol binding, ABI layout codecs, memory pinning helpers |
 | `pkg/loader` | Cross-platform shared library discovery (`LITERT_LIB`) and Windows DLL path configuration |
 | `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT `2.4.1` prebuilt runtimes and DXC |
-| `pkg/litert` | `Engine`, `Environment`, `Options`, `Model`, `CompiledModel`, `TensorBuffer`, `Runner`, typed slices |
-| `pkg/tensor` | Shape/stride checks, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `L2Normalize`, `CosineSimilarity`, `NMS` |
+| `pkg/litert` | `Engine`, `Runner`, `RunnerPool`, `HostBuffer[T]`, `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Outputs`, metadata |
+| `pkg/tensor` | `Shape` descriptors, `Float16`/`BFloat16`, shaped `Tensor[T]`, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `L2Normalize`, `CosineSimilarity`, `NMS` |
 | `pkg/vision` | JPEG/PNG decode, raw RGB/RGBA/YCbCr420 video adapters, resize/letterbox/center-crop, Top-K/detection/mask helpers |
 | `pkg/audio` | RIFF/WAVE decoding (PCM8/16/24/32 and float32), mono downmix, linear resampling, configurable STFT + log-mel extraction |
 
@@ -142,15 +148,15 @@ All sample programs compile with `go build ./...`:
 | :--- | :--- |
 | [`examples/quickstart`](./examples/quickstart/main.go) | Opens `testdata/simple_l2_norm.tflite` with `WithAutoFetch` and runs one-shot inference |
 | [`examples/libfetch`](./examples/libfetch/main.go) | Downloads verified LiteRT shared libraries for the current or target platform |
-| [`examples/inspect`](./examples/inspect/main.go) | Prints runtime ABI version, signatures, tensor specs, quantization, and metadata |
+| [`examples/inspect`](./examples/inspect/main.go) | Prints runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA`, and associated files |
 | [`examples/classify-image`](./examples/classify-image/main.go) | Preprocesses a JPEG/PNG image and outputs Top-K predictions |
 | [`examples/detect-objects`](./examples/detect-objects/main.go) | Runs letterboxed object detection with NMS and unletterboxed bounding boxes |
 | [`examples/video-frames`](./examples/video-frames/main.go) | Demonstrates repeated streaming inference from raw RGB frames |
 | [`examples/classify-audio`](./examples/classify-audio/main.go) | Decodes WAV audio, computes log-mel spectrograms, and classifies events |
 | [`examples/embed`](./examples/embed/main.go) | Runs an embedding model twice and computes L2-normalized cosine similarity |
 | [`examples/embed-search`](./examples/embed-search/main.go) | Loads model bytes with `OpenBytes`, reuses `Runner`, and ranks vectors by cosine similarity |
-| [`examples/zerocopy`](./examples/zerocopy/main.go) | Binds 64-byte aligned host slices via `NewHostBuffer` directly to `litert.NewRunner` |
-| [`examples/low-level`](./examples/low-level/main.go) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `Lock`, and `RunAsync` |
+| [`examples/zerocopy`](./examples/zerocopy/main.go) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
+| [`examples/low-level`](./examples/low-level/main.go) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
 | [`examples/benchmark`](./examples/benchmark/main.go) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
 
 ## Verification & Benchmarks
@@ -165,7 +171,8 @@ Download LiteRT `2.4.1` shared libraries into a local directory and execute the 
 
 ```sh
 go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -race -v ./pkg/litert/...
+LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -race ./...
+LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -tags litertprofile -race ./...
 LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/...
 ```
 

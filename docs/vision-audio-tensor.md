@@ -93,13 +93,13 @@ features, numFrames := ext.Extract(mono16k)
 
 ## Tensor Math and Quantization
 
-`pkg/tensor` provides shape utilities, affine quantization codecs, classification math, vector scoring, and non-maximum suppression.
+`pkg/tensor` provides typed N-dimensional tensors (`Tensor[T]`), shape descriptors (`Shape`), IEEE-754 `Float16`/`BFloat16` scalars, affine quantization codecs, classification math, vector scoring, and non-maximum suppression.
 
-### Shape & Stride Helpers
+### Shapes & `Tensor[T]`
 
-* `tensor.NumElements(shape []int32)` — returns total scalar elements for non-negative dimensions with overflow checks (`[]int32{}` yields `1`).
-* `tensor.Strides(shape []int32)` — returns row-major element strides for `shape`.
-* `tensor.ValidateShape(actualLen int, shape []int32)` — verifies `actualLen` equals `NumElements(shape)`.
+* `tensor.Shape` (`[]int32`) — methods `Rank()`, `IsScalar()`, `IsDynamic()`, `Dim(axis)` (supports negative axes), `NumElements()`, `Strides()`, `ValidateLen(n)`, `Offset(indices...)`, `Equal(other)`, `Match(expected...)` (`-1` wildcard), `Clone()`, and `String()`. Pass to `tensor.CheckDims(v, expected...)` for any `tensor.HasShape`.
+* `tensor.Tensor[T]` — pairs row-major `Data []T` with `Shape` (`T` satisfies `tensor.Element`: any `Scalar` or `string`), constructed via `tensor.New(data, dims...)`, `tensor.Zeros[T](dims...)`, or `From1D`/`From2D`/`From3D`/`From4D` with zero-copy `At`, `Set`, `Reshape`, `Slice`, `SliceRange`, and `Clone`. Passing a `tensor.Tensor[T]` into `litert.Inputs` automatically checks or triggers dynamic shape resizing.
+* Half-precision types `tensor.Float16` and `tensor.BFloat16` — `FromBits`, `FromFloat32`, `.Bits()`, `.Float32()`, `.IsNaN()`, `.IsInf(sign)`, and batch converters (`Float32ToFloat16[Into]`, `Float16ToFloat32[Into]`, `Float32ToBFloat16[Into]`, `BFloat16ToFloat32[Into]`).
 
 ### Quantization (`uint8` and `int8`)
 

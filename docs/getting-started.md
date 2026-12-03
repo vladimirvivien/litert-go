@@ -86,14 +86,14 @@ func run() error {
 		inData[i] = 2.0
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inData})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inData})
 	if err != nil {
 		return err
 	}
 
-	res, ok := outputs[outSpec.Name].([]float32)
-	if !ok || len(res) == 0 {
-		return fmt.Errorf("unexpected output %q type %T", outSpec.Name, outputs[outSpec.Name])
+	res, err := litert.FirstSlice[float32](outputs)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
 	return nil
@@ -173,9 +173,9 @@ go run ./examples/inspect -model testdata/simple_l2_norm.tflite
 LiteRT ABI: 1.7.0
 Model: testdata/simple_l2_norm.tflite
 
-Signature [0] "<placeholder signature>":
-  input[0] "arg0" dtype=f32 shape=[1 768]
-  output[0] "tfl.l2_normalization" dtype=f32 shape=[1 768]
+Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalization: f32[1, 768]):
+  input[0] "arg0" dtype=f32 shape=[1, 768]
+  output[0] "tfl.l2_normalization" dtype=f32 shape=[1, 768]
 ```
 
 ---

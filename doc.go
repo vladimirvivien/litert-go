@@ -4,10 +4,10 @@
 //
 // Core runtime, loader, and helper packages live under pkg/:
 //
-//   - pkg/litert: Engine, Environment, Options, Model, CompiledModel, TensorBuffer, Runner
+//   - pkg/litert: Engine, Runner, RunnerPool, HostBuffer[T], Environment, Model, CompiledModel, TensorBuffer, Outputs, and embedded metadata/ZIP readers
 //   - pkg/libfetch: Checksum-verified downloader for LiteRT prebuilt shared libraries
 //   - pkg/loader: Dynamic shared-library discovery and OS DLL path setup
-//   - pkg/tensor: Shape/stride helpers, quantization, Softmax, TopK, L2Normalize, NMS
+//   - pkg/tensor: Shape descriptors, Float16/BFloat16 scalars, Tensor[T], quantization, Softmax, TopK, L2Normalize, NMS
 //   - pkg/vision: Image and raw video-frame preprocessing and postprocessing helpers
 //   - pkg/audio: RIFF/WAVE decoding, resampling, and configurable log-mel spectrograms
 //

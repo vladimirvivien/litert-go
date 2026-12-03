@@ -106,12 +106,16 @@ if want, ok := inSpec.Type.NumElements(); ok && len(input) != want {
 	input = padded
 }
 
-outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: input})
+outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: input})
 if err != nil {
 	log.Fatalf("run: %v", err)
 }
 
-scores := tensor.Softmax(outputs[outSpec.Name].([]float32))
+rawScores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
+if err != nil {
+	log.Fatalf("output: %v", err)
+}
+scores := tensor.Softmax(rawScores)
 for _, cls := range vision.ClassifyTopK(scores, labels, 5) {
 	fmt.Printf("[%d] %-28s %.4f\n", cls.Index, cls.Label, cls.Score)
 }

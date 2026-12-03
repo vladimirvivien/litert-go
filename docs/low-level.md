@@ -10,10 +10,12 @@ Use the low-level types in `pkg/litert` (`Environment`, `Model`, `Options`, `Com
 |---|---|
 | `litert.Open(ctx, path, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromFile` + `NewOptions` + `Compile` |
 | `litert.OpenBytes(ctx, data, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromBuffer` + `NewOptions` + `Compile` |
+| `litert.OpenFD(ctx, fd, off, sz, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromFD` + `NewOptions` + `Compile` (Unix) |
 | `eng.DefaultSignature()` / `eng.Signatures()` | `model.DefaultSignature()` / `model.Signatures()` / `model.Subgraph(i)` |
-| `eng.Metadata(key)` | `model.Metadata(key)` |
-| `eng.Run(ctx, inputs, opts...)` | `cm.CreateInputBuffer` + `cm.CreateOutputBuffer` + `cm.Run` + `Close` |
-| `eng.NewRunner(opts...)` | `cm.ResizeInputNonStrict` + `cm.OutputLayouts` + `Create*Buffer` + `NewRunner` |
+| `eng.Metadata(key)` / `eng.ParsedMetadata()` | `model.Metadata(key)` / `model.ParsedMetadata()` |
+| `eng.Run(ctx, inputs, opts...)` | `cm.CreateInputBuffers` + `cm.CreateOutputBuffers` + `cm.Run` / `RunWithOptions` + `Close` |
+| `eng.NewRunner(opts...)` | `cm.ResizeInputNonStrict` + `cm.OutputLayouts` + `cm.Create*Buffers` + `NewRunner` |
+| `eng.NewInputBuffer(name, opts...)` | `cm.CreateInputBufferByName(sigKey, name)` (with `WithSignature` / `WithShape`) |
 
 ---
 
@@ -25,9 +27,9 @@ Every handle owns native memory or pinned Go buffers and exposes `Close()`. Clos
 Runner -> TensorBuffer -> CompiledModel -> Options -> Model -> Environment
 ```
 
-* `Options` can close immediately after `Compile(env, model, opts)` returns.
+* `Options` can close immediately after `Compile(env, model, opts)` returns; any external tensor bindings registered via `opts.AddExternalTensorBinding(sig, tensor, data)` automatically keep their host memory pinned until `CompiledModel.Close()`.
 * `OpenModelFromBuffer(env, data)` pins `data` via `runtime.Pinner` until `model.Close()`. Do not mutate `data` while the model is open.
-* `NewHostBuffer(tensorType, data)` pins `data` until the buffer and all handles returned by `buf.Duplicate()` are closed.
+* `NewHostBuffer(tensorType, data)` and `AllocHostBuffer[T](dims...)` pin backing Go memory until the buffer and all handles returned by `buf.Duplicate()` are closed.
 * `buf.Event()` returns a borrowed `*Event` owned by `buf`; do not close it independently.
 
 ---
@@ -87,7 +89,7 @@ if err != nil {
 	return err
 }
 
-dims := []int32{2, 3}
+dims := tensor.Shape{2, 3}
 for i := range sig.Inputs() {
 	if err := cm.ResizeInputNonStrict(sig.Index(), i, dims); err != nil {
 		return err
@@ -107,9 +109,9 @@ fmt.Printf("in=%v out=%v\n", inLayout.Dimensions, outLayouts[0].Dimensions)
 
 ---
 
-## Buffer Requirements & Direct `Lock` / `Unlock`
+## Buffer Allocation, Requirements & Direct `ViewWrite` / `Lock`
 
-Query hardware buffer size, alignment, and supported storage types before allocating managed or host buffers:
+Allocate optimal buffers resolved to active post-resize dimensions directly from `CompiledModel` (`cm.CreateInputBuffers`, `cm.CreateOutputBuffers`, `cm.CreateInputBuffer`, `cm.CreateOutputBuffer`, `cm.CreateInputBufferByName`, `cm.CreateOutputBufferByName`), or query hardware requirements explicitly before calling `litert.NewBufferFromRequirements`:
 
 ```go
 reqs, err := cm.InputBufferRequirements(sig.Index(), 0)
@@ -117,23 +119,23 @@ if err != nil {
 	return err
 }
 
-tt := litert.TensorType{ElementType: litert.ElementFloat32, Shape: []int32{2, 3}}
+tt := litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{2, 3}}
 buf, err := litert.NewBufferFromRequirements(env, tt, reqs)
 if err != nil {
 	return err
 }
 defer func() { _ = buf.Close() }()
 
-addr, err := buf.Lock(litert.LockWrite)
-if err != nil {
-	return err
-}
-slice := unsafe.Slice((*float32)(addr), 6)
-slice[0] = 1.5
-if err := buf.Unlock(); err != nil {
+// Write directly into mapped memory without unsafe:
+if err := litert.ViewWrite(buf, func(dst []float32) error {
+	dst[0] = 1.5
+	return nil
+}); err != nil {
 	return err
 }
 ```
+
+Use `buf.Lock(mode)` / `buf.Unlock()` directly when interoperating with raw byte pointers. Note that `-tags litertprofile` enables `litert.HandleProfile()` to detect any leaked native handles before process exit.
 
 ---
 
@@ -158,6 +160,16 @@ if async {
 
 Check completion without blocking via `has, err := ob.HasEvent()` and `ev, err := ob.Event(); signaled, err := ev.IsSignaled()`. Clear stale events manually with `ob.ClearEvent()`.
 
+To attach per-invocation runtime options without recompiling, pass an optional `*litert.Options` handle to `cm.RunWithOptions(ctx, sigIdx, inBufs, outBufs, runOpts)` or `cm.RunAsyncWithOptions(ctx, sigIdx, inBufs, outBufs, runOpts)`.
+
+---
+
+## File Descriptor Loading & External Tensor Bindings
+
+On Unix platforms, load models directly from an open POSIX descriptor via `litert.OpenModelFromFD(env, fd, offset, size)` (returns `ErrUnsupported` on Windows); LiteRT duplicates the descriptor internally, so you can close the Go `fd` right after construction.
+
+To bind caller-owned constant tensors or external host weights during compilation, register slices via `opts.AddExternalTensorBinding(sigName, tensorName, hostData)` before calling `litert.Compile(env, model, opts)`: `CompiledModel` retains the memory pin until `cm.Close()`, even if `opts.Close()` runs immediately after compilation.
+
 ---
 
 ## Buffered Runtime Diagnostics
@@ -176,7 +188,7 @@ if err == nil && msg != "" {
 
 ## Run the Repository Example
 
-Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `NewBufferFromRequirements`, `Lock`/`Unlock`, and `RunAsync`:
+Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `CreateInputBuffers`/`CreateOutputBuffers`, `ViewWrite`/`ViewRead`, and `RunAsync`:
 
 ```bash
 go run ./examples/low-level

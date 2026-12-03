@@ -23,9 +23,11 @@ Common runtime, build, and accelerator errors with their causes and resolutions.
 
 **Cause.** Standard Go slices (`make([]byte, n)`) do not guarantee 64-byte alignment required by `LiteRtCreateTensorBufferFromHostMemory`.
 
-**Fix.** Allocate host buffer backing slices using `litert.AllocAlignedBytes(n)`:
+**Fix.** Allocate typed host buffers with `litert.AllocHostBuffer[T](dims...)` (recommended), or allocate raw 64-byte-aligned backing slices using `litert.AllocAlignedBytes(n)`:
 
 ```go
+hb, err := litert.AllocHostBuffer[float32](1, 768)
+// Or manually:
 buf := litert.AllocAlignedBytes(elemCount * 4)
 tb, err := litert.NewHostBuffer(tensorType, buf)
 ```
@@ -51,7 +53,7 @@ tb, err := litert.NewHostBuffer(tensorType, buf)
 **Fix.** Supply concrete shapes to `Engine.NewRunner` with `litert.WithInputShapes`:
 
 ```go
-runner, err := eng.NewRunner(litert.WithInputShapes(map[string][]int32{
+runner, err := eng.NewRunner(litert.WithInputShapes(map[string]tensor.Shape{
 	"input": {1, 224, 224, 3},
 }))
 ```

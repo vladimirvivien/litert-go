@@ -142,16 +142,20 @@ func preprocessInput(img image.Image, w, h int, sp litert.TensorSpec) (any, erro
 
 ## Step 4 — Run Inference and Rank Top-K Labels
 
-Execute `eng.Run` with `litert.NamedInputs`, convert quantized integer outputs back to probabilities using `tensor.DequantizeUint8` or `tensor.DequantizeInt8`, and rank classes with `vision.ClassifyTopK`:
+Execute `eng.Run` with `litert.Inputs`, convert quantized integer outputs back to probabilities using `tensor.DequantizeUint8` or `tensor.DequantizeInt8`, and rank classes with `vision.ClassifyTopK`:
 
 ```go
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 	if err != nil {
 		return err
 	}
 
 	outSpec := sig.Outputs()[0]
-	scores, err := decodeScores(outputs[outSpec.Name], outSpec)
+	rawOut, err := outputs.Any(outSpec.Name)
+	if err != nil {
+		return err
+	}
+	scores, err := decodeScores(rawOut, outSpec)
 	if err != nil {
 		return err
 	}

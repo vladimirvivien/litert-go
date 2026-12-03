@@ -68,10 +68,12 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     })
     if err != nil { log.Fatal(err) }
 
-    outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: pixels})
+    outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: pixels})
     if err != nil { log.Fatal(err) }
 
-    probs, err := tensor.DequantizeUint8(outputs[outSpec.Name].([]uint8), tensor.QuantParams{
+    rawProbs, err := litert.FirstSlice[uint8](outputs)
+    if err != nil { log.Fatal(err) }
+    probs, err := tensor.DequantizeUint8(rawProbs, tensor.QuantParams{
         Scale: outSpec.Quantization.Scale, ZeroPoint: outSpec.Quantization.ZeroPoint,
     })
     if err != nil { log.Fatal(err) }
@@ -135,12 +137,14 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     defer func() { _ = eng.Close() }()
 
     sig := eng.DefaultSignature()
-    outputs, err := eng.Run(ctx, litert.NamedInputs{
+    outputs, err := eng.Run(ctx, litert.Inputs{
         sig.Inputs()[0].Name: melFeatures,
     })
     if err != nil { log.Fatal(err) }
 
-    scores := tensor.Softmax(outputs[sig.Outputs()[0].Name].([]float32))
+    rawScores, err := litert.OutputSlice[float32](outputs, sig.Outputs()[0].Name)
+    if err != nil { log.Fatal(err) }
+    scores := tensor.Softmax(rawScores)
     for _, top := range vision.ClassifyTopK(scores, labels, 3) {
         fmt.Printf("%s: %.3f\n", top.Label, top.Score)
     }
@@ -159,15 +163,19 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     defer func() { _ = eng.Close() }()
 
     sig := eng.DefaultSignature()
-    inName, outName := sig.Inputs()[0].Name, sig.Outputs()[0].Name
+    inName := eng.DefaultSignature().Inputs()[0].Name
 
-    outA, err := eng.Run(ctx, litert.NamedInputs{inName: vecA})
+    outA, err := eng.Run(ctx, litert.Inputs{inName: vecA})
     if err != nil { log.Fatal(err) }
-    outB, err := eng.Run(ctx, litert.NamedInputs{inName: vecB})
+    outB, err := eng.Run(ctx, litert.Inputs{inName: vecB})
     if err != nil { log.Fatal(err) }
 
-    embA := tensor.L2Normalize(outA[outName].([]float32))
-    embB := tensor.L2Normalize(outB[outName].([]float32))
+    rawA, err := litert.FirstSlice[float32](outA)
+    if err != nil { log.Fatal(err) }
+    rawB, err := litert.FirstSlice[float32](outB)
+    if err != nil { log.Fatal(err) }
+    embA := tensor.L2Normalize(rawA)
+    embB := tensor.L2Normalize(rawB)
     sim, err := tensor.CosineSimilarity(embA, embB)
     if err != nil { log.Fatal(err) }
 
@@ -200,13 +208,13 @@ Ship standalone Go CLIs, edge microservices, and desktop media tools powered by 
 
     [:octicons-arrow-right-24: Engine & Runner](engine-and-runner.md)
 
--   :material-memory:{ .lg .middle } __64-Byte Aligned Zero-Copy Host Buffers__
+-   :material-memory:{ .lg .middle } __64-Byte Aligned Zero-Copy Host Buffers & Worker Pools__
 
     ---
 
-    Allocate aligned host slices with `litert.AllocAlignedBytes` and bind them directly via `litert.NewHostBuffer` without intermediate tensor copies.
+    Allocate typed aligned host memory with `litert.AllocHostBuffer[T]`, map native buffers in place with `litert.ViewRead`/`ViewWrite`, and scale concurrently with `eng.NewRunnerPool(size)`.
 
-    [:octicons-arrow-right-24: Zero-copy buffers](engine-and-runner.md#zero-copy-host-buffers)
+    [:octicons-arrow-right-24: Zero-copy buffers & pools](engine-and-runner.md#zero-copy-host-buffers)
 
 -   :material-image-filter-center-focus:{ .lg .middle } __Computer Vision & Video Frames__
 
@@ -224,11 +232,11 @@ Ship standalone Go CLIs, edge microservices, and desktop media tools powered by 
 
     [:octicons-arrow-right-24: Audio DSP tutorial](tutorial-audio-dsp.md)
 
--   :material-matrix:{ .lg .middle } __Quantized Ops, NMS & Vector Math__
+-   :material-matrix:{ .lg .middle } __Shaped Tensors, Float16/BFloat16 & Vector Math__
 
     ---
 
-    Quantize and dequantize `uint8`/`int8` tensors, run `Softmax`, `Argmax`, and `TopK`, filter bounding boxes with `IoU` and `NMS`, and score vectors with `L2Normalize` and `CosineSimilarity`.
+    Work with `tensor.Shape` descriptors, `Float16`/`BFloat16`, shaped `tensor.Tensor[T]`, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `NMS`, and `CosineSimilarity`.
 
     [:octicons-arrow-right-24: Tensor utilities](vision-audio-tensor.md#tensor-math-and-quantization)
 
@@ -258,7 +266,7 @@ Your Go binary loads the official `libLiteRt` shared library in-process via `pur
 
 ```mermaid
 flowchart LR
-    App["Your Go Application"] --> HL["High-Level API: Engine · Runner · Typed Slices"]
+    App["Your Go Application"] --> HL["High-Level API: Engine · Runner · RunnerPool · Outputs"]
     App --> Helpers["Domain Helpers: pkg/vision · pkg/audio · pkg/tensor"]
     App --> LL["Low-Level API: Environment · Model · CompiledModel · TensorBuffer"]
     HL --> Bind["In-Process FFI: purego + jupiterrider/ffi"]
