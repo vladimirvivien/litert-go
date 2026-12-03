@@ -234,3 +234,75 @@ func TestPostprocessHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestPreprocessBilinearGradientAndSameSizeFastPath(t *testing.T) {
+	// Horizontal red gradient across 8x4 -> bilinear downscale 4x2 (both RGB & BGR).
+	src := image.NewRGBA(image.Rect(0, 0, 8, 4))
+	for y := range 4 {
+		for x := range 8 {
+			src.SetRGBA(x, y, color.RGBA{
+				R: uint8(x * 32),
+				G: uint8(y * 60),
+				B: uint8(255 - x*32),
+				A: 255,
+			})
+		}
+	}
+
+	u8, _, err := vision.PreprocessUint8(src, vision.Config{
+		Width:        4,
+		Height:       2,
+		ResizeMode:   vision.ResizeStretch,
+		ChannelOrder: vision.OrderRGB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Row 0 interpolates vertically near y=0.5 (G ~ 30), moving left->right increases R and decreases B smoothly.
+	for x := range 3 {
+		curR := u8[x*3]
+		nextR := u8[(x+1)*3]
+		curB := u8[x*3+2]
+		nextB := u8[(x+1)*3+2]
+		if curR >= nextR || curB <= nextB {
+			t.Fatalf("expected smooth bilinear gradient at col %d: cur=(%d,%d) next=(%d,%d)", x, curR, curB, nextR, nextB)
+		}
+	}
+	if u8[1] < 20 || u8[1] > 40 {
+		t.Fatalf("unexpected row-0 interpolated G=%d", u8[1])
+	}
+
+	// Same-size fast path (8x4 -> 8x4) must preserve exact pixel values in BGR too.
+	bgr, _, err := vision.PreprocessUint8(src, vision.Config{
+		Width:        8,
+		Height:       4,
+		ResizeMode:   vision.ResizeStretch,
+		ChannelOrder: vision.OrderBGR,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := (2*8 + 3) * 3
+	want := src.RGBAAt(3, 2)
+	if bgr[idx] != want.B || bgr[idx+1] != want.G || bgr[idx+2] != want.R {
+		t.Fatalf("same-size BGR pixel(3,2) = %v, want (%d,%d,%d)", bgr[idx:idx+3], want.B, want.G, want.R)
+	}
+}
+
+func BenchmarkPreprocessFloat32(b *testing.B) {
+	src := makeCheckerboard(640, 480)
+	cfg := vision.Config{
+		Width:         224,
+		Height:        224,
+		ResizeMode:    vision.ResizeStretch,
+		Interpolation: vision.InterpBilinear,
+		ChannelOrder:  vision.OrderRGB,
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		out, _, err := vision.PreprocessFloat32(src, cfg)
+		if err != nil || len(out) != 224*224*3 {
+			b.Fatalf("PreprocessFloat32 failed: len=%d err=%v", len(out), err)
+		}
+	}
+}

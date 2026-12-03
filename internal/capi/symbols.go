@@ -22,10 +22,12 @@ type Symbols struct {
 	AddOpaqueOptions               *LazyFun
 	CreateOpaqueOptions            *LazyFun
 	DestroyOpaqueOptions           *LazyFun
+	AddExternalTensorBinding       *LazyFun
 
 	// Model, Signature, Subgraph, Tensor, Metadata
 	CreateModelFromFile             *LazyFun
 	CreateModelFromBuffer           *LazyFun
+	CreateModelFromFd               *LazyFun
 	DestroyModel                    *LazyFun
 	GetModelMetadata                *LazyFun
 	GetNumModelSignatures           *LazyFun
@@ -54,6 +56,9 @@ type Symbols struct {
 	GetQuantizationTypeId           *LazyFun
 	GetPerTensorQuantization        *LazyFun
 	GetPerChannelQuantization       *LazyFun
+	GetBlockWiseQuantization        *LazyFun
+	GetTensorWeights                *LazyFun
+	GetWeightsBytes                 *LazyFun
 
 	// CompiledModel & Diagnostics & DelegationMetrics
 	CreateCompiledModel                           *LazyFun
@@ -66,6 +71,8 @@ type Symbols struct {
 	CompiledModelResizeInputTensorNonStrict       *LazyFun
 	RunCompiledModel                              *LazyFun
 	RunCompiledModelAsync                         *LazyFun
+	RunCompiledModelWithOptions                   *LazyFun
+	RunCompiledModelAsyncWithOptions              *LazyFun
 	SetCompiledModelCancellationFunction          *LazyFun
 	GetCompiledModelLastInferenceDuration         *LazyFun
 	CompiledModelIsFullyAccelerated               *LazyFun
@@ -147,9 +154,11 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		AddOpaqueOptions:               fn("LiteRtAddOpaqueOptions", s32, ptr, ptr),
 		CreateOpaqueOptions:            fn("LiteRtCreateOpaqueOptions", s32, ptr, ptr, ptr, ptr),
 		DestroyOpaqueOptions:           fn("LiteRtDestroyOpaqueOptions", void, ptr),
+		AddExternalTensorBinding:       fn("LiteRtAddExternalTensorBinding", s32, ptr, ptr, ptr, ptr, s32),
 
 		CreateModelFromFile:             fn("LiteRtCreateModelFromFile", s32, ptr, ptr, ptr),
 		CreateModelFromBuffer:           fn("LiteRtCreateModelFromBuffer", s32, ptr, ptr, u64, ptr),
+		CreateModelFromFd:               fn("LiteRtCreateModelFromFd", s32, ptr, s32, u64, u64, ptr),
 		DestroyModel:                    fn("LiteRtDestroyModel", void, ptr),
 		GetModelMetadata:                fn("LiteRtGetModelMetadata", s32, ptr, ptr, ptr, ptr),
 		GetNumModelSignatures:           fn("LiteRtGetNumModelSignatures", s32, ptr, ptr),
@@ -178,6 +187,9 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		GetQuantizationTypeId:           fn("LiteRtGetQuantizationTypeId", s32, ptr, ptr),
 		GetPerTensorQuantization:        fn("LiteRtGetPerTensorQuantization", s32, ptr, ptr),
 		GetPerChannelQuantization:       fn("LiteRtGetPerChannelQuantization", s32, ptr, ptr),
+		GetBlockWiseQuantization:        fn("LiteRtGetBlockWiseQuantization", s32, ptr, ptr),
+		GetTensorWeights:                fn("LiteRtGetTensorWeights", s32, ptr, ptr),
+		GetWeightsBytes:                 fn("LiteRtGetWeightsBytes", s32, ptr, ptr, ptr),
 
 		CreateCompiledModel:                           fn("LiteRtCreateCompiledModel", s32, ptr, ptr, ptr, ptr),
 		DestroyCompiledModel:                          fn("LiteRtDestroyCompiledModel", void, ptr),
@@ -189,6 +201,8 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		CompiledModelResizeInputTensorNonStrict:       fn("LiteRtCompiledModelResizeInputTensorNonStrict", s32, ptr, u64, u64, ptr, u64),
 		RunCompiledModel:                              fn("LiteRtRunCompiledModel", s32, ptr, u64, u64, ptr, u64, ptr),
 		RunCompiledModelAsync:                         fn("LiteRtRunCompiledModelAsync", s32, ptr, u64, u64, ptr, u64, ptr, ptr),
+		RunCompiledModelWithOptions:                   fn("LiteRtRunCompiledModelWithOptions", s32, ptr, u64, u64, ptr, u64, ptr, ptr),
+		RunCompiledModelAsyncWithOptions:              fn("LiteRtRunCompiledModelAsyncWithOptions", s32, ptr, u64, u64, ptr, u64, ptr, ptr, ptr),
 		SetCompiledModelCancellationFunction:          fn("LiteRtSetCompiledModelCancellationFunction", s32, ptr, ptr, ptr),
 		GetCompiledModelLastInferenceDuration:         fn("LiteRtGetCompiledModelLastInferenceDuration", s32, ptr, ptr),
 		CompiledModelIsFullyAccelerated:               fn("LiteRtCompiledModelIsFullyAccelerated", s32, ptr, ptr),

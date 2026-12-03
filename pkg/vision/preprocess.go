@@ -205,13 +205,22 @@ func PreprocessFloat32(img image.Image, cfg Config) ([]float32, LetterboxInfo, e
 		return nil, LetterboxInfo{}, err
 	}
 
+	rOff, bOff := channelOffsets(cfg.ChannelOrder)
 	inv0, inv1, inv2 := 1.0/std[0], 1.0/std[1], 1.0/std[2]
-	out := make([]float32, cfg.Width*cfg.Height*3)
-	writePixels(rgba, cfg.Width, cfg.Height, cfg.ChannelOrder, func(idx int, c0, c1, c2 uint8) {
-		out[idx] = (float32(c0) - cfg.Mean[0]) * inv0
-		out[idx+1] = (float32(c1) - cfg.Mean[1]) * inv1
-		out[idx+2] = (float32(c2) - cfg.Mean[2]) * inv2
-	})
+	mean0, mean1, mean2 := cfg.Mean[0], cfg.Mean[1], cfg.Mean[2]
+	w := cfg.Width
+	out := make([]float32, w*cfg.Height*3)
+	for y := range cfg.Height {
+		row := rgba.Pix[y*rgba.Stride:]
+		dstIdx := y * w * 3
+		for x := range w {
+			p := row[x*4 : x*4+4 : x*4+4]
+			out[dstIdx] = (float32(p[rOff]) - mean0) * inv0
+			out[dstIdx+1] = (float32(p[1]) - mean1) * inv1
+			out[dstIdx+2] = (float32(p[bOff]) - mean2) * inv2
+			dstIdx += 3
+		}
+	}
 	return out, info, nil
 }
 
@@ -222,12 +231,20 @@ func PreprocessUint8(img image.Image, cfg Config) ([]uint8, LetterboxInfo, error
 		return nil, LetterboxInfo{}, err
 	}
 
-	out := make([]uint8, cfg.Width*cfg.Height*3)
-	writePixels(rgba, cfg.Width, cfg.Height, cfg.ChannelOrder, func(idx int, c0, c1, c2 uint8) {
-		out[idx] = c0
-		out[idx+1] = c1
-		out[idx+2] = c2
-	})
+	rOff, bOff := channelOffsets(cfg.ChannelOrder)
+	w := cfg.Width
+	out := make([]uint8, w*cfg.Height*3)
+	for y := range cfg.Height {
+		row := rgba.Pix[y*rgba.Stride:]
+		dstIdx := y * w * 3
+		for x := range w {
+			p := row[x*4 : x*4+4 : x*4+4]
+			out[dstIdx] = p[rOff]
+			out[dstIdx+1] = p[1]
+			out[dstIdx+2] = p[bOff]
+			dstIdx += 3
+		}
+	}
 	return out, info, nil
 }
 
@@ -239,28 +256,28 @@ func PreprocessInt8(img image.Image, cfg Config) ([]int8, LetterboxInfo, error) 
 		return nil, LetterboxInfo{}, err
 	}
 
-	out := make([]int8, cfg.Width*cfg.Height*3)
-	writePixels(rgba, cfg.Width, cfg.Height, cfg.ChannelOrder, func(idx int, c0, c1, c2 uint8) {
-		out[idx] = int8(int(c0) - 128)
-		out[idx+1] = int8(int(c1) - 128)
-		out[idx+2] = int8(int(c2) - 128)
-	})
+	rOff, bOff := channelOffsets(cfg.ChannelOrder)
+	w := cfg.Width
+	out := make([]int8, w*cfg.Height*3)
+	for y := range cfg.Height {
+		row := rgba.Pix[y*rgba.Stride:]
+		dstIdx := y * w * 3
+		for x := range w {
+			p := row[x*4 : x*4+4 : x*4+4]
+			out[dstIdx] = int8(int(p[rOff]) - 128)
+			out[dstIdx+1] = int8(int(p[1]) - 128)
+			out[dstIdx+2] = int8(int(p[bOff]) - 128)
+			dstIdx += 3
+		}
+	}
 	return out, info, nil
 }
 
-func writePixels(rgba *image.RGBA, width, height int, order ChannelOrder, emit func(idx int, c0, c1, c2 uint8)) {
-	for y := range height {
-		row := rgba.Pix[y*rgba.Stride:]
-		rowIdx := y * width * 3
-		for x := range width {
-			p := row[x*4:]
-			r, g, b := p[0], p[1], p[2]
-			if order == OrderBGR {
-				r, b = b, r
-			}
-			emit(rowIdx+x*3, r, g, b)
-		}
+func channelOffsets(order ChannelOrder) (rOff, bOff int) {
+	if order == OrderBGR {
+		return 2, 0
 	}
+	return 0, 2
 }
 
 func prepareCanvas(img image.Image, cfg Config) (*image.RGBA, LetterboxInfo, error) {
@@ -284,8 +301,11 @@ func prepareCanvas(img image.Image, cfg Config) (*image.RGBA, LetterboxInfo, err
 		Scale:     1,
 	}
 
-	dst := image.NewRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
 	srcRGBA := ensureRGBA(img, bounds)
+	if cfg.ResizeMode == ResizeStretch && cfg.Scaler == nil && srcW == cfg.Width && srcH == cfg.Height {
+		return srcRGBA, info, nil
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
 
 	switch cfg.ResizeMode {
 	case ResizeStretch:
@@ -352,16 +372,26 @@ func fillRGBA(dst *image.RGBA, c color.RGBA) {
 		return
 	}
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()
-	for y := range h {
-		row := dst.Pix[y*dst.Stride:]
-		for x := range w {
-			p := row[x*4:]
-			p[0] = c.R
-			p[1] = c.G
-			p[2] = c.B
-			p[3] = c.A
-		}
+	if w <= 0 || h <= 0 {
+		return
 	}
+	rowBytes := w * 4
+	firstRow := dst.Pix[:rowBytes:rowBytes]
+	for x := range w {
+		p := firstRow[x*4 : x*4+4 : x*4+4]
+		p[0] = c.R
+		p[1] = c.G
+		p[2] = c.B
+		p[3] = c.A
+	}
+	for y := 1; y < h; y++ {
+		copy(dst.Pix[y*dst.Stride:y*dst.Stride+rowBytes], firstRow)
+	}
+}
+
+type interpTap struct {
+	i0, i1 int
+	w0, w1 float64
 }
 
 func scaleInto(dst, src *image.RGBA, interp Interpolation, scaler Scaler) {
@@ -387,6 +417,24 @@ func scaleInto(dst, src *image.RGBA, interp Interpolation, scaler Scaler) {
 
 	xRatio := float64(srcW) / float64(dstW)
 	yRatio := float64(srcH) / float64(dstH)
+	xTaps := make([]interpTap, dstW)
+	for x := range dstW {
+		fx := (float64(x)+0.5)*xRatio - 0.5
+		if fx < 0 {
+			fx = 0
+		}
+		x0 := int(fx)
+		wx := fx - float64(x0)
+		x1 := min(x0+1, srcW-1)
+		x0 = min(x0, srcW-1)
+		xTaps[x] = interpTap{
+			i0: x0 * 4,
+			i1: x1 * 4,
+			w0: 1.0 - wx,
+			w1: wx,
+		}
+	}
+
 	for y := range dstH {
 		fy := (float64(y)+0.5)*yRatio - 0.5
 		if fy < 0 {
@@ -402,32 +450,23 @@ func scaleInto(dst, src *image.RGBA, interp Interpolation, scaler Scaler) {
 		dstRow := dst.Pix[y*dst.Stride:]
 		iy0 := 1.0 - wy
 
-		for x := range dstW {
-			fx := (float64(x)+0.5)*xRatio - 0.5
-			if fx < 0 {
-				fx = 0
-			}
-			x0 := int(fx)
-			wx := fx - float64(x0)
-			x1 := min(x0+1, srcW-1)
-			x0 = min(x0, srcW-1)
-			ix0 := 1.0 - wx
+		for x, xt := range xTaps {
+			w00 := xt.w0 * iy0
+			w10 := xt.w1 * iy0
+			w01 := xt.w0 * wy
+			w11 := xt.w1 * wy
 
-			w00 := ix0 * iy0
-			w10 := wx * iy0
-			w01 := ix0 * wy
-			w11 := wx * wy
+			p00 := row0[xt.i0 : xt.i0+4 : xt.i0+4]
+			p10 := row0[xt.i1 : xt.i1+4 : xt.i1+4]
+			p01 := row1[xt.i0 : xt.i0+4 : xt.i0+4]
+			p11 := row1[xt.i1 : xt.i1+4 : xt.i1+4]
 
-			p00 := row0[x0*4:]
-			p10 := row0[x1*4:]
-			p01 := row1[x0*4:]
-			p11 := row1[x1*4:]
-
-			d := dstRow[x*4:]
-			for c := range 4 {
-				val := float64(p00[c])*w00 + float64(p10[c])*w10 + float64(p01[c])*w01 + float64(p11[c])*w11
-				d[c] = uint8(math.Round(val))
-			}
+			dx := x * 4
+			d := dstRow[dx : dx+4 : dx+4]
+			d[0] = uint8(float64(p00[0])*w00 + float64(p10[0])*w10 + float64(p01[0])*w01 + float64(p11[0])*w11 + 0.5)
+			d[1] = uint8(float64(p00[1])*w00 + float64(p10[1])*w10 + float64(p01[1])*w01 + float64(p11[1])*w11 + 0.5)
+			d[2] = uint8(float64(p00[2])*w00 + float64(p10[2])*w10 + float64(p01[2])*w01 + float64(p11[2])*w11 + 0.5)
+			d[3] = uint8(float64(p00[3])*w00 + float64(p10[3])*w10 + float64(p01[3])*w01 + float64(p11[3])*w11 + 0.5)
 		}
 	}
 }

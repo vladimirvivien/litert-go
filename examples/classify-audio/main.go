@@ -85,27 +85,72 @@ func run() error {
 		features = padded
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: features})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: features})
 	if err != nil {
 		return err
 	}
 
 	outSpec := sig.Outputs()[0]
-	scores, _ := outputs[outSpec.Name].([]float32)
-	labels := loadLabels(*labelsPath)
+	scores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
+	if err != nil {
+		return err
+	}
+	labels := loadModelLabels(eng, *labelsPath)
 	for _, cls := range vision.ClassifyTopK(tensor.Softmax(scores), labels, *topK) {
 		fmt.Printf("[%d] %-30s %.4f\n", cls.Index, cls.Label, cls.Score)
 	}
 	return nil
 }
 
-func loadLabels(path string) []string {
-	if path == "" {
-		return nil
+func loadModelLabels(eng *litert.Engine, path string) []string {
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		return splitLabels(raw)
 	}
-	raw, err := os.ReadFile(path)
+	meta, err := eng.ParsedMetadata()
 	if err != nil {
 		return nil
 	}
-	return strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if raw := findLabelBytes(eng, meta); len(raw) > 0 {
+		return splitLabels(raw)
+	}
+	return nil
+}
+
+func findLabelBytes(eng *litert.Engine, meta *litert.ModelMetadata) []byte {
+	tryFiles := func(files []litert.AssociatedFile) []byte {
+		for _, af := range files {
+			if af.Type != "TENSOR_AXIS_LABELS" && af.Type != "TENSOR_VALUE_LABELS" {
+				continue
+			}
+			if len(af.Data) > 0 {
+				return af.Data
+			}
+			if raw, err := eng.AssociatedFile(af.Name); err == nil {
+				return raw
+			}
+		}
+		return nil
+	}
+	for _, out := range meta.Outputs {
+		if b := tryFiles(out.AssociatedFiles); len(b) > 0 {
+			return b
+		}
+	}
+	return tryFiles(meta.AssociatedFiles)
+}
+
+func splitLabels(raw []byte) []string {
+	s := strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if s == "" {
+		return nil
+	}
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
 }

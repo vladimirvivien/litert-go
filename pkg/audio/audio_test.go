@@ -160,3 +160,24 @@ func TestMelSpectrogramPeakAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func BenchmarkMelExtract(b *testing.B) {
+	cfg := audio.DefaultYAMNetConfig()
+	ex, err := audio.NewMelExtractor(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	// 1 second of 440 Hz PCM at 16 kHz.
+	samples := make([]float32, 16000)
+	for i := range samples {
+		samples[i] = float32(math.Sin(2.0 * math.Pi * 440.0 * float64(i) / float64(cfg.SampleRate)))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		feats, frames := ex.Extract(samples)
+		if frames == 0 || len(feats) != frames*cfg.NumMelBins {
+			b.Fatalf("unexpected Extract result: frames=%d len=%d", frames, len(feats))
+		}
+	}
+}

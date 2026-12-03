@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -12,6 +13,7 @@ import (
 // synchronous calls run with zero heap allocations.
 type Runner struct {
 	cm         *CompiledModel
+	slot       *poolSlot
 	inBufs     []*TensorBuffer
 	outBufs    []*TensorBuffer
 	inIndex    map[string]int
@@ -21,12 +23,14 @@ type Runner struct {
 	outHandles []uintptr
 	asyncFlag  byte
 
-	syncArgs  []uintptr
-	asyncArgs []uintptr
+	syncArgs      [6]uintptr
+	asyncArgs     [7]uintptr
+	syncOptsArgs  [7]uintptr
+	asyncOptsArgs [8]uintptr
 
 	pin       runtime.Pinner
 	usedAsync bool
-	closed    bool
+	closed    atomic.Bool
 }
 
 // NewRunner creates a Runner binding cm signature sig to inputs and outputs.
@@ -77,7 +81,7 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 	r.pin.Pin(&r.asyncFlag)
 	asyncAddr := uintptr(unsafe.Pointer(&r.asyncFlag))
 
-	r.syncArgs = []uintptr{
+	r.syncArgs = [6]uintptr{
 		cm.handle,
 		uintptr(sig),
 		uintptr(len(inputs)),
@@ -85,7 +89,7 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 		uintptr(len(outputs)),
 		outAddr,
 	}
-	r.asyncArgs = []uintptr{
+	r.asyncArgs = [7]uintptr{
 		cm.handle,
 		uintptr(sig),
 		uintptr(len(inputs)),
@@ -94,57 +98,146 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 		outAddr,
 		asyncAddr,
 	}
+	r.syncOptsArgs = [7]uintptr{
+		cm.handle,
+		uintptr(sig),
+		uintptr(len(inputs)),
+		inAddr,
+		uintptr(len(outputs)),
+		outAddr,
+		0,
+	}
+	r.asyncOptsArgs = [8]uintptr{
+		cm.handle,
+		uintptr(sig),
+		uintptr(len(inputs)),
+		inAddr,
+		uintptr(len(outputs)),
+		outAddr,
+		asyncAddr,
+		0,
+	}
+	trackHandle(r)
 	return r, nil
+}
+
+func (r *Runner) prepareSyncRun(ctx context.Context, opts *Options, withOpts bool) (uintptr, func() bool, error) {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return 0, nil, ErrClosed
+	}
+	var optHandle uintptr
+	if withOpts && opts != nil {
+		if !opts.valid() {
+			return 0, nil, ErrClosed
+		}
+		optHandle = opts.handle
+	}
+	stop, err := r.cm.armCancel(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if r.usedAsync {
+		for _, b := range r.outBufs {
+			if clearErr := b.ClearEvent(); clearErr != nil {
+				if stop != nil {
+					_ = stop()
+				}
+				return 0, nil, clearErr
+			}
+		}
+		r.usedAsync = false
+	}
+	return optHandle, stop, nil
+}
+
+func (r *Runner) prepareAsyncRun(ctx context.Context, opts *Options, withOpts bool) (uintptr, func() bool, error) {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return 0, nil, ErrClosed
+	}
+	var optHandle uintptr
+	if withOpts && opts != nil {
+		if !opts.valid() {
+			return 0, nil, ErrClosed
+		}
+		optHandle = opts.handle
+	}
+	stop, err := r.cm.armCancel(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, b := range r.outBufs {
+		if clearErr := b.ClearEvent(); clearErr != nil {
+			if stop != nil {
+				_ = stop()
+			}
+			return 0, nil, clearErr
+		}
+	}
+	r.asyncFlag = 0
+	return optHandle, stop, nil
 }
 
 // Run executes the bound signature synchronously using pre-pinned slots.
 func (r *Runner) Run(ctx context.Context) error {
-	if r == nil || r.closed || !r.cm.valid() {
-		return ErrClosed
-	}
-	stop, err := r.cm.armCancel(ctx)
+	_, stop, err := r.prepareSyncRun(ctx, nil, false)
 	if err != nil {
 		return err
 	}
 	if stop != nil {
 		defer func() { _ = stop() }()
 	}
-
-	if r.usedAsync {
-		for _, b := range r.outBufs {
-			if clearErr := b.ClearEvent(); clearErr != nil {
-				return clearErr
-			}
-		}
-		r.usedAsync = false
-	}
-
-	st, callErr := r.cm.syms.RunCompiledModel.CallStatusSyscall(r.syncArgs)
+	st, callErr := r.cm.syms.RunCompiledModel.CallStatusSyscall(r.syncArgs[:])
 	return statusErr("LiteRtRunCompiledModel", st, callErr)
+}
+
+// RunWithOptions executes the bound signature synchronously with per-run
+// LiteRtOptions (or nil for default options) and zero steady-state allocations.
+func (r *Runner) RunWithOptions(ctx context.Context, opts *Options) error {
+	optHandle, stop, err := r.prepareSyncRun(ctx, opts, true)
+	if err != nil {
+		return err
+	}
+	if stop != nil {
+		defer func() { _ = stop() }()
+	}
+	r.syncOptsArgs[6] = optHandle
+	st, callErr := r.cm.syms.RunCompiledModelWithOptions.CallStatusSyscall(r.syncOptsArgs[:])
+	runtime.KeepAlive(opts)
+	return statusErr("LiteRtRunCompiledModelWithOptions", st, callErr)
 }
 
 // RunAsync executes the bound signature asynchronously when supported by the
 // backend, clearing stale output events from prior asynchronous runs first.
 func (r *Runner) RunAsync(ctx context.Context) (bool, error) {
-	if r == nil || r.closed || !r.cm.valid() {
-		return false, ErrClosed
-	}
-	stop, err := r.cm.armCancel(ctx)
+	_, stop, err := r.prepareAsyncRun(ctx, nil, false)
 	if err != nil {
 		return false, err
 	}
 	if stop != nil {
 		defer func() { _ = stop() }()
 	}
-
-	for _, b := range r.outBufs {
-		if clearErr := b.ClearEvent(); clearErr != nil {
-			return false, clearErr
-		}
-	}
-	r.asyncFlag = 0
-	st, callErr := r.cm.syms.RunCompiledModelAsync.CallStatusSyscall(r.asyncArgs)
+	st, callErr := r.cm.syms.RunCompiledModelAsync.CallStatusSyscall(r.asyncArgs[:])
 	if err := statusErr("LiteRtRunCompiledModelAsync", st, callErr); err != nil {
+		return false, err
+	}
+	r.usedAsync = r.asyncFlag != 0
+	return r.usedAsync, nil
+}
+
+// RunAsyncWithOptions executes the bound signature asynchronously with per-run
+// LiteRtOptions (or nil for default options).
+func (r *Runner) RunAsyncWithOptions(ctx context.Context, opts *Options) (bool, error) {
+	optHandle, stop, err := r.prepareAsyncRun(ctx, opts, true)
+	if err != nil {
+		return false, err
+	}
+	if stop != nil {
+		defer func() { _ = stop() }()
+	}
+	r.asyncOptsArgs[7] = optHandle
+	st, callErr := r.cm.syms.RunCompiledModelAsyncWithOptions.CallStatusSyscall(r.asyncOptsArgs[:])
+	runtime.KeepAlive(opts)
+	if err := statusErr("LiteRtRunCompiledModelAsyncWithOptions", st, callErr); err != nil {
 		return false, err
 	}
 	r.usedAsync = r.asyncFlag != 0
@@ -217,11 +310,27 @@ func (r *Runner) NumInputs() int { return len(r.inBufs) }
 func (r *Runner) NumOutputs() int { return len(r.outBufs) }
 
 // Close unpins the runner's argument slots (and closes buffers if owned).
+// Pooled Runners owned by a RunnerPool cannot be closed directly and return
+// ErrInvalidArgument; return them with RunnerPool.Release instead.
 func (r *Runner) Close() error {
-	if r == nil || r.closed {
+	if r == nil {
 		return nil
 	}
-	r.closed = true
+	if r.slot != nil {
+		return &Error{
+			Op:       "Runner.Close",
+			Sentinel: ErrInvalidArgument,
+			Msg:      "cannot close pooled Runner directly; return it via RunnerPool.Release or close the RunnerPool",
+		}
+	}
+	return r.closeInternal()
+}
+
+func (r *Runner) closeInternal() error {
+	if r == nil || r.closed.Swap(true) {
+		return nil
+	}
+	untrackHandle(r)
 	r.pin.Unpin()
 	if r.ownedBufs {
 		for _, b := range r.inBufs {

@@ -123,6 +123,14 @@ func TestQuantizationDecoders(t *testing.T) {
 	if got := unsafe.Sizeof(RawPerChannelQuantization{}); got != QuantizationPerChannelSize {
 		t.Fatalf("sizeof(RawPerChannelQuantization) = %d, want %d", got, QuantizationPerChannelSize)
 	}
+	if got := unsafe.Sizeof(RawBlockWiseQuantization{}); got != QuantizationBlockWiseSize {
+		t.Fatalf("sizeof(RawBlockWiseQuantization) = %d, want %d", got, QuantizationBlockWiseSize)
+	}
+	var bw RawBlockWiseQuantization
+	if unsafe.Offsetof(bw.Scales) != 0 || unsafe.Offsetof(bw.ZeroPoints) != 8 || unsafe.Offsetof(bw.BlockSize) != 16 {
+		t.Fatalf("unexpected RawBlockWiseQuantization field offsets: scales=%d zp=%d block=%d",
+			unsafe.Offsetof(bw.Scales), unsafe.Offsetof(bw.ZeroPoints), unsafe.Offsetof(bw.BlockSize))
+	}
 	raw := make([]byte, QuantizationPerTensorSize)
 	binary.LittleEndian.PutUint32(raw[0:4], math.Float32bits(0.125))
 	binary.LittleEndian.PutUint64(raw[8:16], uint64(128))

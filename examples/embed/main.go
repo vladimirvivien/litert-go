@@ -44,7 +44,6 @@ func run() error {
 
 	sig := eng.DefaultSignature()
 	inSpec := sig.Inputs()[0]
-	outSpec := sig.Outputs()[0]
 	n, ok := inSpec.Type.NumElements()
 	if !ok || n == 0 {
 		return fmt.Errorf("expected static float32 input shape, got %v", inSpec.Type.Shape)
@@ -57,17 +56,25 @@ func run() error {
 		vecB[i] = float32((n-i)%13) * 0.1
 	}
 
-	outA, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: vecA})
+	outA, err := eng.Run(ctx, litert.Inputs{inSpec.Name: vecA})
 	if err != nil {
 		return err
 	}
-	outB, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: vecB})
+	outB, err := eng.Run(ctx, litert.Inputs{inSpec.Name: vecB})
 	if err != nil {
 		return err
 	}
 
-	embA := tensor.L2Normalize(outA[outSpec.Name].([]float32))
-	embB := tensor.L2Normalize(outB[outSpec.Name].([]float32))
+	rawA, err := litert.FirstSlice[float32](outA)
+	if err != nil {
+		return err
+	}
+	rawB, err := litert.FirstSlice[float32](outB)
+	if err != nil {
+		return err
+	}
+	embA := tensor.L2Normalize(rawA)
+	embB := tensor.L2Normalize(rawB)
 	sim, err := tensor.CosineSimilarity(embA, embB)
 	if err != nil {
 		return err

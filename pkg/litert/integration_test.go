@@ -12,6 +12,7 @@ import (
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 	"github.com/vladimirvivien/litert-go/pkg/loader"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 func requireLiveRuntime(t *testing.T) {
@@ -143,15 +144,14 @@ func TestLiveBufferLoadAndGCChurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	inSpec := sig.Inputs()[0]
-	outSpec := sig.Outputs()[0]
 
-	inBuf, err := cm.CreateInputBuffer(sig.Index(), inSpec, 0)
+	inBuf, err := cm.CreateInputBuffer(sig.Index(), 0)
 	if err != nil {
 		t.Fatalf("CreateInputBuffer: %v", err)
 	}
 	defer func() { _ = inBuf.Close() }()
 
-	outBuf, err := cm.CreateOutputBuffer(sig.Index(), outSpec, 0)
+	outBuf, err := cm.CreateOutputBuffer(sig.Index(), 0)
 	if err != nil {
 		t.Fatalf("CreateOutputBuffer: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestLiveDynamicResizeHostBufferAndAsync(t *testing.T) {
 	// Allocate zero-copy 64-byte aligned host buffers for inputs and output.
 	n := 6
 	elemType := sig.Inputs()[0].Type.ElementType
-	tt := litert.TensorType{ElementType: elemType, Shape: dims}
+	tt := litert.TensorType{ElementType: elemType, Shape: tensor.Shape(dims)}
 	byteLen := n * 4
 
 	inBufs := make([]*litert.TensorBuffer, len(sig.Inputs()))

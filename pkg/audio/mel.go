@@ -3,6 +3,8 @@ package audio
 import (
 	"fmt"
 	"math"
+	"math/bits"
+	"sync"
 )
 
 // MelConfig configures sliding-window STFT and log-mel spectrogram extraction.
@@ -49,14 +51,29 @@ func DefaultWhisperConfig() MelConfig {
 	}
 }
 
+type melBand struct {
+	start   int
+	weights []float64
+}
+
+type melScratch struct {
+	re  []float64
+	im  []float64
+	mag []float64
+}
+
 // MelExtractor computes row-major [numFrames x NumMelBins] log-mel spectrograms
 // using a precomputed Hann window, radix-2 FFT, and triangular mel filterbank.
 // Extract is safe for concurrent use across goroutines.
 type MelExtractor struct {
-	cfg        MelConfig
-	numBins    int
-	window     []float64
-	filterbank []float64
+	cfg       MelConfig
+	numBins   int
+	window    []float64
+	bands     []melBand
+	bitRev    []int
+	twiddleRe []float64
+	twiddleIm []float64
+	scratch   sync.Pool
 }
 
 // NewMelExtractor validates cfg and precomputes the Hann window and mel filterbank.
@@ -97,14 +114,27 @@ func NewMelExtractor(cfg MelConfig) (*MelExtractor, error) {
 	}
 
 	numBins := cfg.FFTLength/2 + 1
-	filterbank := buildMelFilterbank(cfg.NumMelBins, numBins, cfg.SampleRate, cfg.MelLowHz, cfg.MelHighHz)
+	bands := buildSparseMelBands(cfg.NumMelBins, numBins, cfg.SampleRate, cfg.MelLowHz, cfg.MelHighHz)
+	bitRev := buildBitRevTable(cfg.FFTLength)
+	twiddleRe, twiddleIm := buildTwiddleTables(cfg.FFTLength)
 
-	return &MelExtractor{
-		cfg:        cfg,
-		numBins:    numBins,
-		window:     window,
-		filterbank: filterbank,
-	}, nil
+	m := &MelExtractor{
+		cfg:       cfg,
+		numBins:   numBins,
+		window:    window,
+		bands:     bands,
+		bitRev:    bitRev,
+		twiddleRe: twiddleRe,
+		twiddleIm: twiddleIm,
+	}
+	m.scratch.New = func() any {
+		return &melScratch{
+			re:  make([]float64, cfg.FFTLength),
+			im:  make([]float64, cfg.FFTLength),
+			mag: make([]float64, numBins),
+		}
+	}
+	return m, nil
 }
 
 // Config returns the normalized MelConfig used by the extractor.
@@ -119,29 +149,30 @@ func (m *MelExtractor) Extract(samples []float32) ([]float32, int) {
 	numFrames := 1 + (len(samples)-m.cfg.FrameLength)/m.cfg.HopLength
 	out := make([]float32, numFrames*m.cfg.NumMelBins)
 
-	re := make([]float64, m.cfg.FFTLength)
-	im := make([]float64, m.cfg.FFTLength)
-	mag := make([]float64, m.numBins)
+	sc := m.scratch.Get().(*melScratch)
+	defer m.scratch.Put(sc)
+	re, im, mag := sc.re, sc.im, sc.mag
 
 	for f := range numFrames {
 		start := f * m.cfg.HopLength
-		for i := range m.cfg.FrameLength {
-			re[i] = float64(samples[start+i]) * m.window[i]
-		}
-		clear(re[m.cfg.FrameLength:])
+		clear(re)
 		clear(im)
+		for i := range m.cfg.FrameLength {
+			re[m.bitRev[i]] = float64(samples[start+i]) * m.window[i]
+		}
 
-		fftRadix2(re, im)
+		m.fftRadix2(re, im)
 		for b := range m.numBins {
-			mag[b] = math.Hypot(re[b], im[b])
+			r, ii := re[b], im[b]
+			mag[b] = math.Sqrt(r*r + ii*ii)
 		}
 
 		dstFrame := out[f*m.cfg.NumMelBins:]
-		for melIdx := range m.cfg.NumMelBins {
-			fbRow := m.filterbank[melIdx*m.numBins:]
+		for melIdx, band := range m.bands {
 			var energy float64
-			for b := range m.numBins {
-				energy += fbRow[b] * mag[b]
+			magSlice := mag[band.start:]
+			for k, w := range band.weights {
+				energy += w * magSlice[k]
 			}
 			dstFrame[melIdx] = float32(math.Log(energy + m.cfg.LogFloor))
 		}
@@ -167,7 +198,18 @@ func melToHz(mel float64) float64 {
 	return 700.0 * (math.Pow(10.0, mel/2595.0) - 1.0)
 }
 
-func buildMelFilterbank(numMels, numBins, sampleRate int, lowHz, highHz float64) []float64 {
+func melWeight(f, left, center, right float64) float64 {
+	switch {
+	case f >= left && f <= center && center > left:
+		return (f - left) / (center - left)
+	case f > center && f <= right && right > center:
+		return (right - f) / (right - center)
+	default:
+		return 0
+	}
+}
+
+func buildSparseMelBands(numMels, numBins, sampleRate int, lowHz, highHz float64) []melBand {
 	lowMel := hzToMel(lowHz)
 	highMel := hzToMel(highHz)
 	edgeHz := make([]float64, numMels+2)
@@ -179,45 +221,94 @@ func buildMelFilterbank(numMels, numBins, sampleRate int, lowHz, highHz float64)
 	fftLen := (numBins - 1) * 2
 	binHz := float64(sampleRate) / float64(fftLen)
 
-	fb := make([]float64, numMels*numBins)
+	// Collect sparse weights into one contiguous buffer to minimize allocations
+	// and keep active filter coefficients cache-local during Extract.
+	bands := make([]melBand, numMels)
+	starts := make([]int, numMels)
+	ends := make([]int, numMels)
+	totalNZ := 0
 	for m := range numMels {
 		left, center, right := edgeHz[m], edgeHz[m+1], edgeHz[m+2]
-		row := fb[m*numBins:]
+		first, last := numBins, -1
 		for b := range numBins {
-			f := float64(b) * binHz
-			switch {
-			case f >= left && f <= center && center > left:
-				row[b] = (f - left) / (center - left)
-			case f > center && f <= right && right > center:
-				row[b] = (right - f) / (right - center)
+			if melWeight(float64(b)*binHz, left, center, right) != 0 {
+				if b < first {
+					first = b
+				}
+				last = b
 			}
 		}
+		if last >= first {
+			starts[m] = first
+			ends[m] = last + 1
+			totalNZ += ends[m] - first
+		}
 	}
-	return fb
+
+	packed := make([]float64, 0, totalNZ)
+	for m := range numMels {
+		first, end := starts[m], ends[m]
+		if end <= first {
+			continue
+		}
+		left, center, right := edgeHz[m], edgeHz[m+1], edgeHz[m+2]
+		off := len(packed)
+		for b := first; b < end; b++ {
+			packed = append(packed, melWeight(float64(b)*binHz, left, center, right))
+		}
+		bands[m] = melBand{
+			start:   first,
+			weights: packed[off:len(packed):len(packed)],
+		}
+	}
+	return bands
 }
 
-func fftRadix2(re, im []float64) {
-	n := len(re)
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
+func buildBitRevTable(n int) []int {
+	logN := bits.TrailingZeros(uint(n))
+	bitRev := make([]int, n)
+	for i := range n {
+		j := 0
+		for b := range logN {
+			if (i & (1 << b)) != 0 {
+				j |= 1 << (logN - 1 - b)
+			}
 		}
-		j ^= bit
-		if i < j {
-			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
-		}
+		bitRev[i] = j
 	}
+	return bitRev
+}
 
+func buildTwiddleTables(n int) (re, im []float64) {
+	if n < 2 {
+		return nil, nil
+	}
+	re = make([]float64, n-1)
+	im = make([]float64, n-1)
 	for stageLen := 2; stageLen <= n; stageLen <<= 1 {
 		half := stageLen >> 1
-		angle := -2.0 * math.Pi / float64(stageLen)
-		wStepRe := math.Cos(angle)
-		wStepIm := math.Sin(angle)
+		off := half - 1
+		angleStep := -2.0 * math.Pi / float64(stageLen)
+		for k := range half {
+			angle := float64(k) * angleStep
+			re[off+k] = math.Cos(angle)
+			im[off+k] = math.Sin(angle)
+		}
+	}
+	return re, im
+}
+
+func (m *MelExtractor) fftRadix2(re, im []float64) {
+	n := len(re)
+	for stageLen := 2; stageLen <= n; stageLen <<= 1 {
+		half := stageLen >> 1
+		off := half - 1
+		twRe := m.twiddleRe[off : off+half : off+half]
+		twIm := m.twiddleIm[off : off+half : off+half]
 		for base := 0; base < n; base += stageLen {
-			wRe, wIm := 1.0, 0.0
 			for k := range half {
+				wRe := twRe[k]
+				wIm := twIm[k]
 				even := base + k
 				odd := even + half
 				tr := wRe*re[odd] - wIm*im[odd]
@@ -227,8 +318,6 @@ func fftRadix2(re, im []float64) {
 				im[odd] = im[even] - ti
 				re[even] += tr
 				im[even] += ti
-
-				wRe, wIm = wRe*wStepRe-wIm*wStepIm, wRe*wStepIm+wIm*wStepRe
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package capi
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"unsafe"
 )
 
@@ -20,6 +21,8 @@ const (
 	QuantizationPerTensorSize = 16
 	// QuantizationPerChannelSize is sizeof(LiteRtQuantizationPerChannel) in bytes.
 	QuantizationPerChannelSize = 32
+	// QuantizationBlockWiseSize is sizeof(LiteRtQuantizationBlockWise) in bytes.
+	QuantizationBlockWiseSize = 24
 )
 
 // LiteRtAnyType discriminators from litert_any.h.
@@ -163,8 +166,7 @@ func DecodePerTensorQuantization(raw []byte) (scale float32, zeroPoint int64, er
 	if len(raw) < QuantizationPerTensorSize {
 		return 0, 0, fmt.Errorf("capi: per-tensor quantization buffer too short (%d < %d)", len(raw), QuantizationPerTensorSize)
 	}
-	scaleBits := binary.LittleEndian.Uint32(raw[0:4])
-	scale = *(*float32)(unsafe.Pointer(&scaleBits))
+	scale = math.Float32frombits(binary.LittleEndian.Uint32(raw[0:4]))
 	zeroPoint = int64(binary.LittleEndian.Uint64(raw[8:16]))
 	return scale, zeroPoint, nil
 }
@@ -195,4 +197,13 @@ func CopyPerChannelQuantization(raw RawPerChannelQuantization) (dim int32, scale
 		copy(zeroPoints, unsafe.Slice((*int64)(raw.ZeroPoints), n))
 	}
 	return raw.QuantizedDimension, scales, zeroPoints
+}
+
+// RawBlockWiseQuantization matches the C ABI layout of
+// LiteRtQuantizationBlockWise (24 bytes on 64-bit targets).
+type RawBlockWiseQuantization struct {
+	Scales     uintptr
+	ZeroPoints uintptr
+	BlockSize  int32
+	_          int32
 }

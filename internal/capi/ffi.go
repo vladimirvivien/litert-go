@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -40,9 +41,10 @@ type LazyFun struct {
 	args []*ffi.Type
 	prep PrepFunc
 
-	once sync.Once
-	fun  ffi.Fun
-	err  error
+	resolved atomic.Bool
+	once     sync.Once
+	fun      ffi.Fun
+	err      error
 }
 
 // NewLazyFun declares a lazily resolved C function using prep.
@@ -55,18 +57,31 @@ func NewLazyFun(prep PrepFunc, name string, ret *ffi.Type, args ...*ffi.Type) *L
 	}
 }
 
-func (l *LazyFun) resolve() error {
+func (l *LazyFun) resolveSlow() {
 	l.once.Do(func() {
 		if l.prep == nil {
 			l.err = errors.New("symbol resolver not configured")
-			return
+		} else {
+			l.fun, l.err = l.prep(l.name, l.ret, l.args...)
 		}
-		l.fun, l.err = l.prep(l.name, l.ret, l.args...)
+		l.resolved.Store(true)
 	})
+}
+
+func (l *LazyFun) resolve() error {
+	if !l.resolved.Load() {
+		l.resolveSlow()
+	}
 	if l.err != nil {
 		return &MissingSymbolError{Symbol: l.name, Cause: l.err}
 	}
 	return nil
+}
+
+// CanSyscall reports whether l resolved to a valid native entry point usable
+// with CallStatusSyscall.
+func (l *LazyFun) CanSyscall() bool {
+	return l != nil && l.resolve() == nil && l.fun.Addr != 0
 }
 
 // CallErr resolves the symbol on first call and invokes it. Sub-8-byte integral

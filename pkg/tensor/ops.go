@@ -76,20 +76,66 @@ func TopK(v []float32, k int) []ScoredIndex {
 	if k <= 0 || len(v) == 0 {
 		return nil
 	}
-	if k > len(v) {
-		k = len(v)
-	}
-	items := make([]ScoredIndex, len(v))
-	for i, s := range v {
-		items[i] = ScoredIndex{Index: i, Score: s}
-	}
-	slices.SortFunc(items, func(a, b ScoredIndex) int {
-		if a.Score != b.Score {
-			return cmp.Compare(b.Score, a.Score)
+	if k >= len(v) {
+		items := make([]ScoredIndex, len(v))
+		for i, s := range v {
+			items[i] = ScoredIndex{Index: i, Score: s}
 		}
-		return cmp.Compare(a.Index, b.Index)
-	})
-	return items[:k]
+		slices.SortFunc(items, compareScoredDesc)
+		return items
+	}
+
+	// Maintain a min-heap of size k where heap[0] is the worst element in the
+	// current top-k, keeping heap backing capacity strictly bounded to k.
+	heap := make([]ScoredIndex, k)
+	for i := range k {
+		heap[i] = ScoredIndex{Index: i, Score: v[i]}
+	}
+	for i := k/2 - 1; i >= 0; i-- {
+		siftDownWorst(heap, i)
+	}
+	for i := k; i < len(v); i++ {
+		cand := ScoredIndex{Index: i, Score: v[i]}
+		if betterScore(cand, heap[0]) {
+			heap[0] = cand
+			siftDownWorst(heap, 0)
+		}
+	}
+	slices.SortFunc(heap, compareScoredDesc)
+	return heap
+}
+
+func compareScoredDesc(a, b ScoredIndex) int {
+	if c := cmp.Compare(b.Score, a.Score); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Index, b.Index)
+}
+
+func betterScore(a, b ScoredIndex) bool {
+	if c := cmp.Compare(b.Score, a.Score); c != 0 {
+		return c < 0
+	}
+	return a.Index < b.Index
+}
+
+func siftDownWorst(heap []ScoredIndex, root int) {
+	n := len(heap)
+	for {
+		left := 2*root + 1
+		if left >= n {
+			return
+		}
+		worst := left
+		if right := left + 1; right < n && betterScore(heap[left], heap[right]) {
+			worst = right
+		}
+		if !betterScore(heap[root], heap[worst]) {
+			return
+		}
+		heap[root], heap[worst] = heap[worst], heap[root]
+		root = worst
+	}
 }
 
 // L2Normalize returns a unit-L2-normalized copy of v (or zeroes if v has zero norm).

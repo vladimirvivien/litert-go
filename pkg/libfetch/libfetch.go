@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -145,14 +146,22 @@ func Platform() (string, error) {
 	}
 }
 
-func defaultHTTPClient() *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-			IdleConnTimeout:       60 * time.Second,
-		},
-	}
+var (
+	defaultClientOnce sync.Once
+	defaultClient     *http.Client
+)
+
+func sharedHTTPClient() *http.Client {
+	defaultClientOnce.Do(func() {
+		defaultClient = &http.Client{
+			Transport: &http.Transport{
+				TLSHandshakeTimeout:   15 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
+				IdleConnTimeout:       60 * time.Second,
+			},
+		}
+	})
+	return defaultClient
 }
 
 // Fetch downloads and verifies the LiteRT shared libraries into c.dir (or the
@@ -168,10 +177,12 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 		logf:           func(string, ...any) {},
 	}
 	for _, o := range opts {
-		o(&c)
+		if o != nil {
+			o(&c)
+		}
 	}
 	if c.client == nil {
-		c.client = defaultHTTPClient()
+		c.client = sharedHTTPClient()
 	}
 	if c.platform == "" {
 		p, err := Platform()
@@ -421,7 +432,7 @@ func fileSHA256Matches(path string, want []byte) (bool, error) {
 	return fileHashMatches(path, sha256.New(), want)
 }
 
-func fileHashMatches(path string, h io.Writer, want []byte) (bool, error) {
+func fileHashMatches(path string, h hash.Hash, want []byte) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err
@@ -431,11 +442,10 @@ func fileHashMatches(path string, h io.Writer, want []byte) (bool, error) {
 	if _, err := io.Copy(h, f); err != nil {
 		return false, err
 	}
-	sum := h.(interface{ Sum([]byte) []byte }).Sum(nil)
-	return bytes.Equal(sum, want), nil
+	return bytes.Equal(h.Sum(nil), want), nil
 }
 
-func streamToAtomicFile(dir, dst string, src io.Reader, h io.Writer, mode os.FileMode) ([]byte, error) {
+func streamToAtomicFile(dir, dst string, src io.Reader, h hash.Hash, mode os.FileMode) ([]byte, error) {
 	tmp, err := os.CreateTemp(dir, ".litert-fetch-*.tmp")
 	if err != nil {
 		return nil, err
@@ -463,5 +473,5 @@ func streamToAtomicFile(dir, dst string, src io.Reader, h io.Writer, mode os.Fil
 		return nil, err
 	}
 	renamed = true
-	return h.(interface{ Sum([]byte) []byte }).Sum(nil), nil
+	return h.Sum(nil), nil
 }

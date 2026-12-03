@@ -11,6 +11,7 @@ import (
 	"github.com/jupiterrider/ffi"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 func TestClosedAndZeroValueGuards(t *testing.T) {
@@ -48,6 +49,12 @@ func TestClosedAndZeroValueGuards(t *testing.T) {
 	if _, err := (&TensorBuffer{}).PackedSize(); !errors.Is(err, ErrClosed) {
 		t.Fatalf("expected ErrClosed, got %v", err)
 	}
+	if err := buf.WriteBytes(nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil WriteBytes(nil): expected ErrClosed, got %v", err)
+	}
+	if err := (&TensorBuffer{}).ReadBytes(nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed ReadBytes(nil): expected ErrClosed, got %v", err)
+	}
 
 	var cm *CompiledModel
 	if err := cm.Close(); err != nil {
@@ -78,6 +85,49 @@ func TestClosedAndZeroValueGuards(t *testing.T) {
 	}
 	if err := (&Runner{}).Run(context.Background()); !errors.Is(err, ErrClosed) {
 		t.Fatalf("expected ErrClosed, got %v", err)
+	}
+
+	// Closed guards for v0.3 buffer views, tensors, and by-name constructors.
+	if err := ViewRead(buf, func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil ViewRead: expected ErrClosed, got %v", err)
+	}
+	if err := ViewWrite(buf, func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil ViewWrite: expected ErrClosed, got %v", err)
+	}
+	if err := buf.ViewBytesRead(func([]byte) error { return nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil ViewBytesRead: expected ErrClosed, got %v", err)
+	}
+	if err := (&TensorBuffer{}).ViewBytesWrite(nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed ViewBytesWrite: expected ErrClosed, got %v", err)
+	}
+	if err := WriteTensor(buf, tensor.From1D([]float32{1})); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil WriteTensor: expected ErrClosed, got %v", err)
+	}
+	if _, err := ReadTensor[float32](buf); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil ReadTensor: expected ErrClosed, got %v", err)
+	}
+	if _, err := (&CompiledModel{}).CreateInputBuffer(0, 0); !errors.Is(err, ErrClosed) {
+		t.Fatalf("CreateInputBuffer closed: %v", err)
+	}
+	if _, err := (&CompiledModel{}).CreateOutputBuffers(0); !errors.Is(err, ErrClosed) {
+		t.Fatalf("CreateOutputBuffers closed: %v", err)
+	}
+	if _, err := (&CompiledModel{}).CreateInputBufferByName("", "x"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("CreateInputBufferByName closed: %v", err)
+	}
+	if _, err := (&CompiledModel{}).Signature("x"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Signature closed: %v", err)
+	}
+
+	// AllocHostBuffer validation guards.
+	if _, err := AllocHostBuffer[float32](0); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("AllocHostBuffer(0): expected ErrInvalidArgument, got %v", err)
+	}
+	if _, err := AllocHostBuffer[float32](-1, 4); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("AllocHostBuffer(-1, 4): expected ErrInvalidArgument, got %v", err)
+	}
+	if _, err := AllocHostBuffer[float32](1<<30, 1<<30, 2); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("AllocHostBuffer overflow: expected ErrInvalidArgument, got %v", err)
 	}
 }
 
@@ -158,7 +208,7 @@ func TestHostBufferAlignmentValidation(t *testing.T) {
 		off = 2
 	}
 	unaligned := raw[off:]
-	_, err := newHostBufferWithSymbols(syms, TensorType{ElementType: ElementFloat32, Shape: []int32{4}}, unaligned)
+	_, err := newHostBufferWithSymbols(syms, TensorType{ElementType: ElementFloat32, Shape: tensor.Shape{4}}, unaligned)
 	if !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument for unaligned host buffer, got %v", err)
 	}

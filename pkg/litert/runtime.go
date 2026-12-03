@@ -3,6 +3,7 @@ package litert
 import (
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
@@ -13,7 +14,7 @@ var (
 	runtimeMu     sync.Mutex
 	runtimeSyms   *capi.Symbols
 	runtimeDir    string
-	runtimeInited bool
+	runtimeInited atomic.Bool
 )
 
 // Init loads the LiteRT shared library from dir (or LITERT_LIB when dir is
@@ -25,10 +26,13 @@ func Init(dir string) error {
 }
 
 func ensureInit(dir string) (*capi.Symbols, error) {
+	if runtimeInited.Load() {
+		return runtimeSyms, nil
+	}
 	runtimeMu.Lock()
 	defer runtimeMu.Unlock()
 
-	if runtimeInited {
+	if runtimeInited.Load() {
 		return runtimeSyms, nil
 	}
 	lib, resolvedDir, err := loader.Load(dir)
@@ -38,15 +42,16 @@ func ensureInit(dir string) (*capi.Symbols, error) {
 	syms := capi.NewLibrarySymbols(lib)
 	runtimeSyms = syms
 	runtimeDir = resolvedDir
-	runtimeInited = true
+	runtimeInited.Store(true)
 	return syms, nil
 }
 
 // LoadedDir returns the directory from which libLiteRt was loaded, or empty
 // if Init has not been called yet.
 func LoadedDir() string {
-	runtimeMu.Lock()
-	defer runtimeMu.Unlock()
+	if !runtimeInited.Load() {
+		return ""
+	}
 	return runtimeDir
 }
 

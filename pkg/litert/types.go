@@ -1,6 +1,10 @@
 package litert
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
+)
 
 // Accelerator selects target hardware execution delegates (LiteRtHwAccelerators).
 type Accelerator int32
@@ -181,23 +185,18 @@ func (e ElementType) ByteSize() (int, bool) {
 // TensorType describes an element type, shape, and optional explicit strides.
 type TensorType struct {
 	ElementType ElementType
-	Shape       []int32
+	Shape       tensor.Shape
 	HasStrides  bool
 	Strides     []uint32
 	Unranked    bool
 }
 
+// TensorShape implements tensor.HasShape.
+func (tt TensorType) TensorShape() tensor.Shape { return tt.Shape }
+
 // IsDynamic reports whether the tensor is unranked or contains any dimension < 0.
 func (tt TensorType) IsDynamic() bool {
-	if tt.Unranked {
-		return true
-	}
-	for _, d := range tt.Shape {
-		if d < 0 {
-			return true
-		}
-	}
-	return false
+	return tt.Unranked || tt.Shape.IsDynamic()
 }
 
 // NumElements computes the total scalar element count when all dimensions are static (>= 0).
@@ -205,18 +204,9 @@ func (tt TensorType) NumElements() (int, bool) {
 	if tt.Unranked {
 		return 0, false
 	}
-	n := 1
-	for _, d := range tt.Shape {
-		if d < 0 {
-			return 0, false
-		}
-		if d == 0 {
-			return 0, true
-		}
-		if n > (1<<62)/int(d) {
-			return 0, false
-		}
-		n *= int(d)
+	n, err := tt.Shape.NumElements()
+	if err != nil {
+		return 0, false
 	}
 	return n, true
 }
@@ -235,6 +225,14 @@ func (tt TensorType) ByteSize() (uint64, bool) {
 	return uint64(n) * uint64(elemBytes), true
 }
 
+// String formats tt compactly (for example "f32[1, 224, 224, 3]" or "f32[*]").
+func (tt TensorType) String() string {
+	if tt.Unranked {
+		return fmt.Sprintf("%s[*]", tt.ElementType.String())
+	}
+	return fmt.Sprintf("%s%s", tt.ElementType.String(), tt.Shape.String())
+}
+
 // QuantizationType identifies a LiteRtQuantizationTypeId scheme.
 type QuantizationType int32
 
@@ -245,12 +243,13 @@ const (
 	QuantBlockWise  QuantizationType = 3
 )
 
-// Quantization holds per-tensor or per-channel affine quantization parameters.
+// Quantization holds per-tensor, per-channel, or block-wise affine quantization parameters.
 type Quantization struct {
 	Type         QuantizationType
 	Scale        float32
 	ZeroPoint    int64
 	QuantizedDim int32
+	BlockSize    int32
 	Scales       []float32
 	ZeroPoints   []int64
 }
@@ -260,6 +259,17 @@ type TensorSpec struct {
 	Name         string
 	Type         TensorType
 	Quantization Quantization
+}
+
+// TensorShape implements tensor.HasShape.
+func (sp TensorSpec) TensorShape() tensor.Shape { return sp.Type.Shape }
+
+// String formats sp as "<name>: <type>".
+func (sp TensorSpec) String() string {
+	if sp.Name == "" {
+		return sp.Type.String()
+	}
+	return fmt.Sprintf("%s: %s", sp.Name, sp.Type.String())
 }
 
 // BufferRequirements describes the size, alignment, and supported storage types

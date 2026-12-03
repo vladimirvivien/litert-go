@@ -58,14 +58,14 @@ func run() error {
 		inData[i] = 2.0
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inData})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inData})
 	if err != nil {
 		return err
 	}
 
-	res, ok := outputs[outSpec.Name].([]float32)
-	if !ok || len(res) == 0 {
-		return fmt.Errorf("unexpected output %q type %T", outSpec.Name, outputs[outSpec.Name])
+	res, err := litert.FirstSlice[float32](outputs)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
 	return nil

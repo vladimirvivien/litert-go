@@ -1,5 +1,5 @@
-// Command zerocopy binds 64-byte-aligned Go slices directly to a litert.Runner
-// via NewHostBuffer to run inference without copying into managed runtime memory.
+// Command zerocopy binds 64-byte-aligned Go memory directly to a litert.Runner
+// via AllocHostBuffer to run inference without copying into managed runtime memory.
 package main
 
 import (
@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 )
@@ -42,48 +41,42 @@ func run() error {
 	defer func() { _ = eng.Close() }()
 
 	sig := eng.DefaultSignature()
-	inSpec := sig.Inputs()[0]
-	outSpec := sig.Outputs()[0]
+	inSpec, err := sig.Input(0)
+	if err != nil {
+		return err
+	}
+	outSpec, err := sig.Output(0)
+	if err != nil {
+		return err
+	}
 	if inSpec.Type.ElementType != litert.ElementFloat32 || outSpec.Type.ElementType != litert.ElementFloat32 {
 		return fmt.Errorf("expected float32 I/O tensors, got in=%s out=%s", inSpec.Type.ElementType, outSpec.Type.ElementType)
 	}
 
-	inElems, okIn := inSpec.Type.NumElements()
-	inByteLen, okInBytes := inSpec.Type.ByteSize()
-	outElems, okOut := outSpec.Type.NumElements()
-	outByteLen, okOutBytes := outSpec.Type.ByteSize()
-	if !okIn || !okInBytes || !okOut || !okOutBytes || inElems == 0 || outElems == 0 {
-		return fmt.Errorf("expected statically sized tensors")
-	}
-
-	inBytes := litert.AllocAlignedBytes(int(inByteLen))
-	outBytes := litert.AllocAlignedBytes(int(outByteLen))
-
-	inBuf, err := litert.NewHostBuffer(inSpec.Type, inBytes)
+	inHost, err := litert.AllocHostBuffer[float32](inSpec.Type.Shape...)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = inBuf.Close() }()
+	defer func() { _ = inHost.Close() }()
 
-	outBuf, err := litert.NewHostBuffer(outSpec.Type, outBytes)
+	outHost, err := litert.AllocHostBuffer[float32](outSpec.Type.Shape...)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = outBuf.Close() }()
+	defer func() { _ = outHost.Close() }()
 
 	runner, err := litert.NewRunner(
 		eng.CompiledModel(),
 		sig.Index(),
-		[]*litert.TensorBuffer{inBuf},
-		[]*litert.TensorBuffer{outBuf},
+		[]*litert.TensorBuffer{inHost.Buffer()},
+		[]*litert.TensorBuffer{outHost.Buffer()},
 	)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = runner.Close() }()
 
-	inFloats := unsafe.Slice((*float32)(unsafe.Pointer(&inBytes[0])), inElems)
-	outFloats := unsafe.Slice((*float32)(unsafe.Pointer(&outBytes[0])), outElems)
+	inFloats := inHost.Data()
 	for i := range inFloats {
 		inFloats[i] = 1.0
 	}
@@ -91,6 +84,7 @@ func run() error {
 	if err := runner.Run(ctx); err != nil {
 		return err
 	}
+	outFloats := outHost.Data()
 	fmt.Printf("Zero-copy output %q len=%d first=%.6f\n", outSpec.Name, len(outFloats), outFloats[0])
 	return nil
 }

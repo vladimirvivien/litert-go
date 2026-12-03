@@ -78,6 +78,21 @@ func TestGPUOptionsTOML(t *testing.T) {
 	if _, err := (GPUOptions{KernelBatchSize: new(-1)}).ToTOML(); err == nil {
 		t.Fatal("expected error for negative KernelBatchSize")
 	}
+	if _, err := (GPUOptions{Priority: new(GPUPriority(99))}).ToTOML(); err == nil {
+		t.Fatal("expected error for invalid Priority")
+	}
+	if _, err := (GPUOptions{WaitType: new(GPUWaitType(-1))}).ToTOML(); err == nil {
+		t.Fatal("expected error for invalid WaitType")
+	}
+	if _, err := (GPUOptions{BufferStorageType: new(GPUBufferStorageType(99))}).ToTOML(); err == nil {
+		t.Fatal("expected error for invalid BufferStorageType")
+	}
+	if _, err := (GPUOptions{NumThreadsToUpload: new(-1)}).ToTOML(); err == nil {
+		t.Fatal("expected error for negative NumThreadsToUpload")
+	}
+	if _, err := (GPUOptions{NumThreadsToCompile: new(-1)}).ToTOML(); err == nil {
+		t.Fatal("expected error for negative NumThreadsToCompile")
+	}
 }
 
 func TestRuntimeOptionsTOML(t *testing.T) {

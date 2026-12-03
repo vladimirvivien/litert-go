@@ -1,5 +1,5 @@
 // Command low-level drives Environment, Model, Options, CompiledModel,
-// TensorBuffer, dynamic shape resizing, and RunAsync directly.
+// TensorBuffer zero-copy views, dynamic shape resizing, and RunAsync directly.
 package main
 
 import (
@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 	"github.com/vladimirvivien/litert-go/pkg/loader"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 func main() {
@@ -78,7 +78,7 @@ func run() error {
 		return err
 	}
 
-	dims := []int32{2, 3}
+	dims := tensor.Shape{2, 3}
 	for i := range sig.Inputs() {
 		if rErr := cm.ResizeInputNonStrict(sig.Index(), i, dims); rErr != nil {
 			return rErr
@@ -94,63 +94,47 @@ func run() error {
 	}
 	fmt.Printf("Resolved shapes: in=%v out=%v\n", inLayout.Dimensions, outLayouts[0].Dimensions)
 
-	const numElems = 6
-	inSpecs := sig.Inputs()
-	inBufs := make([]*litert.TensorBuffer, len(inSpecs))
-	for i, sp := range inSpecs {
-		reqs, reqErr := cm.InputBufferRequirements(sig.Index(), i)
-		if reqErr != nil {
-			return reqErr
-		}
-		tt := litert.TensorType{ElementType: sp.Type.ElementType, Shape: dims}
-		buf, bErr := litert.NewBufferFromRequirements(env, tt, reqs)
-		if bErr != nil {
-			return bErr
-		}
-		defer func() { _ = buf.Close() }()
-
-		addr, lockErr := buf.Lock(litert.LockWrite)
-		if lockErr != nil {
-			return lockErr
-		}
-		vals := unsafe.Slice((*float32)(addr), numElems)
-		for k := range numElems {
-			vals[k] = float32((i+1)*10 + k)
-		}
-		if uErr := buf.Unlock(); uErr != nil {
-			return uErr
-		}
-		inBufs[i] = buf
-	}
-
-	outSpec := sig.Outputs()[0]
-	outReqs, err := cm.OutputBufferRequirements(sig.Index(), 0)
+	inBufs, err := cm.CreateInputBuffers(sig.Index())
 	if err != nil {
 		return err
 	}
-	outTT := litert.TensorType{ElementType: outSpec.Type.ElementType, Shape: outLayouts[0].Dimensions}
-	outBuf, err := litert.NewBufferFromRequirements(env, outTT, outReqs)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = outBuf.Close() }()
+	defer closeBufs(inBufs)
 
-	async, err := cm.RunAsync(ctx, sig.Index(), inBufs, []*litert.TensorBuffer{outBuf})
-	if err != nil {
-		return err
-	}
-	if async {
-		if wErr := outBuf.Wait(-1); wErr != nil {
+	for i, buf := range inBufs {
+		wErr := litert.ViewWrite(buf, func(vals []float32) error {
+			for k := range vals {
+				vals[k] = float32((i+1)*10 + k)
+			}
+			return nil
+		})
+		if wErr != nil {
 			return wErr
 		}
 	}
 
-	outAddr, err := outBuf.Lock(litert.LockRead)
+	outBufs, err := cm.CreateOutputBuffers(sig.Index())
 	if err != nil {
 		return err
 	}
-	outVals := slices.Clone(unsafe.Slice((*float32)(outAddr), numElems))
-	if err := outBuf.Unlock(); err != nil {
+	defer closeBufs(outBufs)
+
+	async, err := cm.RunAsync(ctx, sig.Index(), inBufs, outBufs)
+	if err != nil {
+		return err
+	}
+	if async {
+		for _, ob := range outBufs {
+			if wErr := ob.Wait(-1); wErr != nil {
+				return wErr
+			}
+		}
+	}
+
+	var outVals []float32
+	if err := litert.ViewRead(outBufs[0], func(vals []float32) error {
+		outVals = slices.Clone(vals)
+		return nil
+	}); err != nil {
 		return err
 	}
 
@@ -159,4 +143,10 @@ func run() error {
 		fmt.Printf("DelegatedNodes: total=%d accelerators=%d\n", dm.TotalNodeCount, len(dm.Accelerators))
 	}
 	return nil
+}
+
+func closeBufs(bufs []*litert.TensorBuffer) {
+	for _, b := range bufs {
+		_ = b.Close()
+	}
 }

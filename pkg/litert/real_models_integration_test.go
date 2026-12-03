@@ -180,11 +180,15 @@ func TestRealModelsClassification(t *testing.T) {
 						t.Fatalf("preprocess: %v", prepErr)
 					}
 
-					outputs, runErr := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+					outputs, runErr := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 					if runErr != nil {
 						t.Fatalf("Engine.Run: %v", runErr)
 					}
-					probs, decErr := decodeClassProbabilities(outputs[outSpec.Name], outSpec)
+					rawOut, anyErr := outputs.Any(outSpec.Name)
+					if anyErr != nil {
+						t.Fatalf("outputs.Any(%q): %v", outSpec.Name, anyErr)
+					}
+					probs, decErr := decodeClassProbabilities(rawOut, outSpec)
 					if decErr != nil {
 						t.Fatalf("decode: %v", decErr)
 					}
@@ -243,17 +247,17 @@ func TestRealModelsDetection(t *testing.T) {
 				t.Fatalf("preprocess: %v", err)
 			}
 
-			outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+			outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 			if err != nil {
 				t.Fatalf("Engine.Run: %v", err)
 			}
 
 			outSpecs := sig.Outputs()
 			if len(outSpecs) == 2 {
-				rawScores, okS := outputs[outSpecs[0].Name].([]float32)
-				rawBoxes, okB := outputs[outSpecs[1].Name].([]float32)
-				if !okS || !okB {
-					t.Fatalf("unexpected raw detection output types %T / %T", outputs[outSpecs[0].Name], outputs[outSpecs[1].Name])
+				rawScores, sErr := litert.OutputSlice[float32](outputs, outSpecs[0].Name)
+				rawBoxes, bErr := litert.OutputSlice[float32](outputs, outSpecs[1].Name)
+				if sErr != nil || bErr != nil {
+					t.Fatalf("unexpected raw detection outputs: scores=%v boxes=%v", sErr, bErr)
 				}
 				anchors := int(outSpecs[1].Type.Shape[1])
 				classesCount := int(outSpecs[0].Type.Shape[2])
@@ -325,13 +329,13 @@ func TestRealModelsAudioYAMNet(t *testing.T) {
 	input := make([]float32, inCount)
 	copy(input, mono)
 
-	outputs, runErr := eng.Run(ctx, litert.NamedInputs{inSpec.Name: input})
+	outputs, runErr := eng.Run(ctx, litert.Inputs{inSpec.Name: input})
 	if runErr != nil {
 		t.Fatalf("Engine.Run: %v", runErr)
 	}
-	scores, ok := outputs[outSpec.Name].([]float32)
-	if !ok || len(scores) < 521 {
-		t.Fatalf("unexpected yamnet output %T len=%d", outputs[outSpec.Name], len(scores))
+	scores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
+	if err != nil || len(scores) < 521 {
+		t.Fatalf("unexpected yamnet output err=%v len=%d", err, len(scores))
 	}
 	top5 := vision.ClassifyTopK(scores[:521], nil, 5)
 	if len(top5) != 5 || math.IsNaN(float64(top5[0].Score)) {
@@ -368,17 +372,25 @@ func TestRealModelsImageEmbedder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			outA, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inA})
+			outA, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inA})
 			if err != nil {
 				t.Fatal(err)
 			}
-			outB, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inB})
+			outB, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inB})
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			embA := tensor.L2Normalize(outA[outSpec.Name].([]float32))
-			embB := tensor.L2Normalize(outB[outSpec.Name].([]float32))
+			rawA, err := litert.OutputSlice[float32](outA, outSpec.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawB, err := litert.OutputSlice[float32](outB, outSpec.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			embA := tensor.L2Normalize(rawA)
+			embB := tensor.L2Normalize(rawB)
 
 			selfSim, err := tensor.CosineSimilarity(embA, embA)
 			if err != nil || selfSim < 0.999 {

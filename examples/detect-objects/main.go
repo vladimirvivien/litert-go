@@ -85,7 +85,7 @@ func run() error {
 		return err
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 	if err != nil {
 		return err
 	}
@@ -94,12 +94,21 @@ func run() error {
 	if len(outSpecs) < 3 {
 		return fmt.Errorf("expected >= 3 detection output tensors, got %d", len(outSpecs))
 	}
-	boxes := toFloat32(outputs[outSpecs[0].Name])
-	classes := toFloat32(outputs[outSpecs[1].Name])
-	scores := toFloat32(outputs[outSpecs[2].Name])
+	boxes, err := litert.OutputSlice[float32](outputs, outSpecs[0].Name)
+	if err != nil {
+		return err
+	}
+	classes, err := litert.OutputSlice[float32](outputs, outSpecs[1].Name)
+	if err != nil {
+		return err
+	}
+	scores, err := litert.OutputSlice[float32](outputs, outSpecs[2].Name)
+	if err != nil {
+		return err
+	}
 	numDet := len(scores)
 	if len(outSpecs) >= 4 {
-		if cnt := toFloat32(outputs[outSpecs[3].Name]); len(cnt) > 0 {
+		if cnt, cErr := litert.OutputSlice[float32](outputs, outSpecs[3].Name); cErr == nil && len(cnt) > 0 {
 			numDet = min(numDet, int(cnt[0]))
 		}
 	}
@@ -109,7 +118,7 @@ func run() error {
 		return err
 	}
 	dets = tensor.NMS(dets, float32(*iouThresh))
-	labels := loadLabels(*labelsPath)
+	labels := loadModelLabels(eng, *labelsPath)
 	for _, d := range dets {
 		box := vision.UnletterboxBox(d.Box, lb)
 		label := fmt.Sprintf("class_%d", d.ClassID)
@@ -122,20 +131,55 @@ func run() error {
 	return nil
 }
 
-func toFloat32(raw any) []float32 {
-	if s, ok := raw.([]float32); ok {
-		return s
+func loadModelLabels(eng *litert.Engine, path string) []string {
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		return splitLabels(raw)
+	}
+	meta, err := eng.ParsedMetadata()
+	if err != nil {
+		return nil
+	}
+	if raw := findLabelBytes(eng, meta); len(raw) > 0 {
+		return splitLabels(raw)
 	}
 	return nil
 }
 
-func loadLabels(path string) []string {
-	if path == "" {
+func findLabelBytes(eng *litert.Engine, meta *litert.ModelMetadata) []byte {
+	tryFiles := func(files []litert.AssociatedFile) []byte {
+		for _, af := range files {
+			if af.Type != "TENSOR_AXIS_LABELS" && af.Type != "TENSOR_VALUE_LABELS" {
+				continue
+			}
+			if len(af.Data) > 0 {
+				return af.Data
+			}
+			if raw, err := eng.AssociatedFile(af.Name); err == nil {
+				return raw
+			}
+		}
 		return nil
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	for _, out := range meta.Outputs {
+		if b := tryFiles(out.AssociatedFiles); len(b) > 0 {
+			return b
+		}
+	}
+	return tryFiles(meta.AssociatedFiles)
+}
+
+func splitLabels(raw []byte) []string {
+	s := strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if s == "" {
 		return nil
 	}
-	return strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
 }

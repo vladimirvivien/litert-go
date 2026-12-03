@@ -2,10 +2,12 @@ package litert
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -25,13 +27,15 @@ func getOpaqueNoopFree() uintptr {
 	return opaqueNoopPtr
 }
 
-// Options owns compilation options and accelerator opaque option payloads.
+// Options owns compilation and runtime options, opaque option payloads, and
+// external tensor bindings.
 type Options struct {
-	syms     *capi.Symbols
-	handle   uintptr
-	pin      runtime.Pinner
-	retained [][]byte
-	closed   bool
+	syms         *capi.Symbols
+	handle       uintptr
+	pin          runtime.Pinner
+	retained     [][]byte
+	externalPins []*pinnedHostRef
+	closed       atomic.Bool
 }
 
 // NewOptions creates compilation options targeting the specified accelerators.
@@ -57,6 +61,7 @@ func newOptionsWithSymbols(syms *capi.Symbols, accel Accelerator) (*Options, err
 	}
 
 	opts := &Options{syms: syms, handle: handle}
+	trackHandle(opts)
 	if err := opts.SetHardwareAccelerators(accel); err != nil {
 		_ = opts.Close()
 		return nil, err
@@ -65,7 +70,7 @@ func newOptionsWithSymbols(syms *capi.Symbols, accel Accelerator) (*Options, err
 }
 
 func (o *Options) valid() bool {
-	return o != nil && !o.closed && o.handle != 0 && o.syms != nil
+	return o != nil && !o.closed.Load() && o.handle != 0 && o.syms != nil
 }
 
 // SetHardwareAccelerators updates the target hardware accelerators bitmask.
@@ -156,12 +161,57 @@ func (o *Options) AddOpaqueOption(identifier, payload string) error {
 	return nil
 }
 
+// AddExternalTensorBinding binds caller-owned host memory data to tensorName
+// inside signatureName. The backing slice remains pinned until this Options and
+// any CompiledModel created from it are closed.
+func (o *Options) AddExternalTensorBinding(signatureName, tensorName string, data []byte) error {
+	if !o.valid() {
+		return ErrClosed
+	}
+	if tensorName == "" {
+		return &Error{Op: "AddExternalTensorBinding", Sentinel: ErrInvalidArgument, Msg: "empty tensor name"}
+	}
+	if len(data) == 0 || len(data) > math.MaxInt32 {
+		return &Error{Op: "AddExternalTensorBinding", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid external binding byte length %d", len(data))}
+	}
+
+	sigRef := newPinnedHostRef(capi.CBytes(signatureName))
+	nameRef := newPinnedHostRef(capi.CBytes(tensorName))
+	dataRef := newPinnedHostRef(data)
+
+	var callPin runtime.Pinner
+	defer callPin.Unpin()
+
+	h := o.handle
+	sigPtr := unsafe.Pointer(&sigRef.data[0])
+	namePtr := unsafe.Pointer(&nameRef.data[0])
+	dataPtr := unsafe.Pointer(&dataRef.data[0])
+	sz := int32(len(data))
+
+	st, callErr := o.syms.AddExternalTensorBinding.CallStatus(
+		&callPin,
+		capi.Ptr(&callPin, &h),
+		capi.Ptr(&callPin, &sigPtr),
+		capi.Ptr(&callPin, &namePtr),
+		capi.Ptr(&callPin, &dataPtr),
+		capi.Ptr(&callPin, &sz),
+	)
+	if err := statusErr("LiteRtAddExternalTensorBinding", st, callErr); err != nil {
+		sigRef.release()
+		nameRef.release()
+		dataRef.release()
+		return err
+	}
+	o.externalPins = append(o.externalPins, sigRef, nameRef, dataRef)
+	return nil
+}
+
 // Close destroys the Options handle and unpins retained option payloads.
 func (o *Options) Close() error {
-	if o == nil || o.closed {
+	if o == nil || o.closed.Swap(true) {
 		return nil
 	}
-	o.closed = true
+	untrackHandle(o)
 
 	var err error
 	if o.handle != 0 && o.syms != nil {
@@ -169,10 +219,13 @@ func (o *Options) Close() error {
 		h := o.handle
 		err = statusErr("LiteRtDestroyOptions", 0, o.syms.DestroyOptions.CallVoid(capi.Ptr(&pin, &h)))
 		pin.Unpin()
-		o.handle = 0
 	}
 	o.pin.Unpin()
 	o.retained = nil
+	for _, ref := range o.externalPins {
+		ref.release()
+	}
+	o.externalPins = nil
 	return err
 }
 
@@ -339,11 +392,26 @@ func (g GPUOptions) Validate() error {
 	if g.Precision != nil && (*g.Precision < GPUPrecisionDefault || *g.Precision > GPUPrecisionFP32) {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU precision %d", *g.Precision)}
 	}
+	if g.Priority != nil && (*g.Priority < GPUPriorityDefault || *g.Priority > GPUPriorityHigh) {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU priority %d", *g.Priority)}
+	}
+	if g.WaitType != nil && (*g.WaitType < GPUWaitDefault || *g.WaitType > GPUWaitDoNotWait) {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU wait_type %d", *g.WaitType)}
+	}
+	if g.BufferStorageType != nil && (*g.BufferStorageType < GPUStorageDefault || *g.BufferStorageType > GPUStorageTexture2D) {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU buffer_storage_type %d", *g.BufferStorageType)}
+	}
 	if g.KernelBatchSize != nil && *g.KernelBatchSize < 0 {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "kernel_batch_size cannot be negative"}
 	}
 	if g.NumStepsCommandBufferPrep != nil && *g.NumStepsCommandBufferPrep < 0 {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "num_steps_of_command_buffer_preparations cannot be negative"}
+	}
+	if g.NumThreadsToUpload != nil && *g.NumThreadsToUpload < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "num_threads_to_upload cannot be negative"}
+	}
+	if g.NumThreadsToCompile != nil && *g.NumThreadsToCompile < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "num_threads_to_compile cannot be negative"}
 	}
 	return nil
 }
@@ -360,12 +428,8 @@ func (g GPUOptions) ToTOML() (string, error) {
 	writeTOMLBool(&b, "allow_src_quantized_fc_conv_ops", g.AllowSrcQuantizedFcConvOps)
 	writeTOMLBool(&b, "hint_waiting_for_completion", g.HintWaitingForCompletion)
 	writeTOMLInt(&b, "kernel_batch_size", g.KernelBatchSize)
-	if g.Precision != nil {
-		fmt.Fprintf(&b, "precision = %d\n", int(*g.Precision))
-	}
-	if g.BufferStorageType != nil {
-		fmt.Fprintf(&b, "buffer_storage_type = %d\n", int(*g.BufferStorageType))
-	}
+	writeTOMLEnum(&b, "precision", g.Precision)
+	writeTOMLEnum(&b, "buffer_storage_type", g.BufferStorageType)
 	writeTOMLBool(&b, "prefer_texture_weights", g.PreferTextureWeights)
 	writeTOMLString(&b, "serialization_dir", g.SerializationDir)
 	writeTOMLString(&b, "model_cache_key", g.ModelCacheKey)
@@ -382,18 +446,12 @@ func (g GPUOptions) ToTOML() (string, error) {
 		}
 		b.WriteString("]\n")
 	}
-	if g.Backend != nil {
-		fmt.Fprintf(&b, "backend = %d\n", int(*g.Backend))
-	}
-	if g.Priority != nil {
-		fmt.Fprintf(&b, "priority = %d\n", int(*g.Priority))
-	}
+	writeTOMLEnum(&b, "backend", g.Backend)
+	writeTOMLEnum(&b, "priority", g.Priority)
 	writeTOMLBool(&b, "madvise_original_shared_tensors", g.MadviseOriginalSharedTensors)
 	writeTOMLInt(&b, "num_steps_of_command_buffer_preparations", g.NumStepsCommandBufferPrep)
 	writeTOMLBool(&b, "use_metal_argument_buffers", g.UseMetalArgumentBuffers)
-	if g.WaitType != nil {
-		fmt.Fprintf(&b, "wait_type = %d\n", int(*g.WaitType))
-	}
+	writeTOMLEnum(&b, "wait_type", g.WaitType)
 	writeTOMLString(&b, "preferred_device_substr", g.PreferredDeviceSubstr)
 	writeTOMLBool(&b, "hint_fully_delegated_to_single_delegate", g.HintSingleDelegate)
 	writeTOMLInt(&b, "num_threads_to_upload", g.NumThreadsToUpload)
@@ -443,9 +501,7 @@ func (r RuntimeOptions) ToTOML() (string, error) {
 	}
 	var b strings.Builder
 	writeTOMLBool(&b, "enable_profiling", r.EnableProfiling)
-	if r.ErrorReporterMode != nil {
-		fmt.Fprintf(&b, "error_reporter_mode = %d\n", int(*r.ErrorReporterMode))
-	}
+	writeTOMLEnum(&b, "error_reporter_mode", r.ErrorReporterMode)
 	writeTOMLBool(&b, "compress_quantization_zero_points", r.CompressQuantizationZeroPoints)
 	writeTOMLBool(&b, "disable_delegate_clustering", r.DisableDelegateClustering)
 	return b.String(), nil
@@ -472,6 +528,12 @@ func writeTOMLBool(b *strings.Builder, key string, v *bool) {
 func writeTOMLInt(b *strings.Builder, key string, v *int) {
 	if v != nil {
 		fmt.Fprintf(b, "%s = %d\n", key, *v)
+	}
+}
+
+func writeTOMLEnum[T ~int](b *strings.Builder, key string, v *T) {
+	if v != nil {
+		fmt.Fprintf(b, "%s = %d\n", key, int(*v))
 	}
 }
 

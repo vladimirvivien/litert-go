@@ -35,7 +35,6 @@ func run() error {
 		return fmt.Errorf("usage: classify-image -model model.tflite -image photo.jpg [-labels labels.txt]")
 	}
 
-	labels := loadLabels(*labelsPath)
 	rawImg, err := os.ReadFile(*imagePath)
 	if err != nil {
 		return err
@@ -62,6 +61,8 @@ func run() error {
 	}
 	defer func() { _ = eng.Close() }()
 
+	labels := loadModelLabels(eng, *labelsPath)
+
 	sig := eng.DefaultSignature()
 	inSpec := sig.Inputs()[0]
 	if len(inSpec.Type.Shape) < 4 {
@@ -73,13 +74,17 @@ func run() error {
 		return err
 	}
 
-	outputs, err := eng.Run(ctx, litert.NamedInputs{inSpec.Name: inVal})
+	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
 	if err != nil {
 		return err
 	}
 
 	outSpec := sig.Outputs()[0]
-	scores, err := decodeScores(outputs[outSpec.Name], outSpec)
+	rawOut, err := outputs.Any(outSpec.Name)
+	if err != nil {
+		return err
+	}
+	scores, err := decodeScores(rawOut, outSpec)
 	if err != nil {
 		return err
 	}
@@ -138,15 +143,53 @@ func decodeScores(raw any, sp litert.TensorSpec) ([]float32, error) {
 	}
 }
 
-func loadLabels(path string) []string {
-	if path == "" {
-		return nil
+func loadModelLabels(eng *litert.Engine, path string) []string {
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		return splitLabels(raw)
 	}
-	raw, err := os.ReadFile(path)
+	meta, err := eng.ParsedMetadata()
 	if err != nil {
 		return nil
 	}
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if raw := findLabelBytes(eng, meta); len(raw) > 0 {
+		return splitLabels(raw)
+	}
+	return nil
+}
+
+func findLabelBytes(eng *litert.Engine, meta *litert.ModelMetadata) []byte {
+	tryFiles := func(files []litert.AssociatedFile) []byte {
+		for _, af := range files {
+			if af.Type != "TENSOR_AXIS_LABELS" && af.Type != "TENSOR_VALUE_LABELS" {
+				continue
+			}
+			if len(af.Data) > 0 {
+				return af.Data
+			}
+			if raw, err := eng.AssociatedFile(af.Name); err == nil {
+				return raw
+			}
+		}
+		return nil
+	}
+	for _, out := range meta.Outputs {
+		if b := tryFiles(out.AssociatedFiles); len(b) > 0 {
+			return b
+		}
+	}
+	return tryFiles(meta.AssociatedFiles)
+}
+
+func splitLabels(raw []byte) []string {
+	s := strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if s == "" {
+		return nil
+	}
+	lines := strings.Split(s, "\n")
 	for i := range lines {
 		lines[i] = strings.TrimSpace(lines[i])
 	}

@@ -3,6 +3,8 @@ package litert
 import (
 	"testing"
 	"unsafe"
+
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 func TestElementTypeAndTensorType(t *testing.T) {
@@ -37,7 +39,7 @@ func TestElementTypeAndTensorType(t *testing.T) {
 		}
 	}
 
-	tt := TensorType{ElementType: ElementUInt8, Shape: []int32{1, 224, 224, 3}}
+	tt := TensorType{ElementType: ElementUInt8, Shape: tensor.Shape{1, 224, 224, 3}}
 	if tt.IsDynamic() {
 		t.Fatal("static shape reported dynamic")
 	}
@@ -47,13 +49,31 @@ func TestElementTypeAndTensorType(t *testing.T) {
 	if sz, ok := tt.ByteSize(); !ok || sz != 224*224*3 {
 		t.Fatalf("ByteSize = (%d, %v)", sz, ok)
 	}
+	if got := tt.String(); got != "u8[1, 224, 224, 3]" {
+		t.Fatalf("TensorType.String() = %q", got)
+	}
+	sp := TensorSpec{Name: "image", Type: tt}
+	if got := sp.String(); got != "image: u8[1, 224, 224, 3]" {
+		t.Fatalf("TensorSpec.String() = %q", got)
+	}
+	if err := tensor.CheckDims(sp, 1, -1, -1, 3); err != nil {
+		t.Fatalf("CheckDims(sp): %v", err)
+	}
 
-	dyn := TensorType{ElementType: ElementFloat32, Shape: []int32{-1, 10}}
+	dyn := TensorType{ElementType: ElementFloat32, Shape: tensor.Shape{-1, 10}}
 	if !dyn.IsDynamic() {
 		t.Fatal("negative dim should report dynamic")
 	}
 	if _, ok := dyn.ByteSize(); ok {
 		t.Fatal("dynamic tensor ByteSize should report false")
+	}
+	if got := dyn.String(); got != "f32[?, 10]" {
+		t.Fatalf("dynamic TensorType.String() = %q", got)
+	}
+
+	unranked := TensorType{ElementType: ElementFloat32, Unranked: true}
+	if !unranked.IsDynamic() || unranked.String() != "f32[*]" {
+		t.Fatalf("unranked TensorType = %+v (%q)", unranked, unranked.String())
 	}
 
 	scalar := TensorType{ElementType: ElementFloat32}

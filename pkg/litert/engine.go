@@ -5,38 +5,47 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
 	"github.com/vladimirvivien/litert-go/pkg/libfetch"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
-// NamedInputs maps model input tensor names to typed slices ([]float32,
-// []uint8, []int8, []int16, etc.), raw packed bytes ([]byte), or caller-managed
-// *TensorBuffer values.
-type NamedInputs map[string]any
-
-// NamedOutputs maps model output tensor names to typed Go slices (for example
-// []float32, []uint8, []int8, []int16) or raw []byte for sub-byte/unmapped types.
-type NamedOutputs map[string]any
-
-type openConfig struct {
-	libDir         string
-	autoFetch      bool
-	fetchOpts      []libfetch.Option
-	accel          Accelerator
-	hasCPU         bool
-	cpuOpts        CPUOptions
-	hasGPU         bool
-	gpuOpts        GPUOptions
-	hasRuntime     bool
-	runtimeOpts    RuntimeOptions
-	envOpts        []EnvOption
-	hasLogSeverity bool
-	logSeverity    LogSeverity
-	cacheDir       string
+type externalBinding struct {
+	signatureName string
+	tensorName    string
+	data          []byte
 }
 
-// OpenOption configures Open and OpenBytes.
+type openConfig struct {
+	libDir           string
+	autoFetch        bool
+	fetchOpts        []libfetch.Option
+	accel            Accelerator
+	hasCPU           bool
+	cpuOpts          CPUOptions
+	hasGPU           bool
+	gpuOpts          GPUOptions
+	hasRuntime       bool
+	runtimeOpts      RuntimeOptions
+	envOpts          []EnvOption
+	hasLogSeverity   bool
+	logSeverity      LogSeverity
+	cacheDir         string
+	externalBindings []externalBinding
+}
+
+func (c openConfig) clone() openConfig {
+	c.fetchOpts = slices.Clone(c.fetchOpts)
+	c.envOpts = slices.Clone(c.envOpts)
+	c.externalBindings = slices.Clone(c.externalBindings)
+	c.gpuOpts.ExternalTensorPatterns = slices.Clone(c.gpuOpts.ExternalTensorPatterns)
+	return c
+}
+
+// OpenOption configures Open and OpenBytes (and OpenFD on Unix).
 type OpenOption func(*openConfig)
 
 // WithLibDir sets the directory searched for libLiteRt before LITERT_LIB.
@@ -100,6 +109,19 @@ func WithCacheDir(dir string) OpenOption {
 	return func(c *openConfig) { c.cacheDir = dir }
 }
 
+// WithExternalTensorBinding binds caller-owned host memory data to tensorName
+// inside signatureName during model compilation. The caller must keep data
+// immutable for the lifetime of the resulting Engine (and any RunnerPools).
+func WithExternalTensorBinding(signatureName, tensorName string, data []byte) OpenOption {
+	return func(c *openConfig) {
+		c.externalBindings = append(c.externalBindings, externalBinding{
+			signatureName: signatureName,
+			tensorName:    tensorName,
+			data:          data,
+		})
+	}
+}
+
 type sigSelector struct {
 	hasKey   bool
 	key      string
@@ -107,76 +129,17 @@ type sigSelector struct {
 	index    int
 }
 
-// RunOption configures Engine.Run.
-type RunOption func(*runConfig)
-
-type runConfig struct {
-	sig sigSelector
-}
-
-// WithSignature selects the named signature to execute in Engine.Run.
-func WithSignature(key string) RunOption {
-	return func(c *runConfig) {
-		c.sig.hasKey = true
-		c.sig.key = key
-	}
-}
-
-// WithSignatureIndex selects the zero-based signature index to execute in Engine.Run.
-func WithSignatureIndex(index int) RunOption {
-	return func(c *runConfig) {
-		c.sig.hasIndex = true
-		c.sig.index = index
-	}
-}
-
-// RunnerOption configures Engine.NewRunner.
-type RunnerOption func(*runnerConfig)
-
-type runnerConfig struct {
-	sig         sigSelector
-	inputShapes map[string][]int32
-}
-
-// WithRunnerSignature selects the named signature bound by Engine.NewRunner.
-func WithRunnerSignature(key string) RunnerOption {
-	return func(c *runnerConfig) {
-		c.sig.hasKey = true
-		c.sig.key = key
-	}
-}
-
-// WithRunnerSignatureIndex selects the zero-based signature index bound by Engine.NewRunner.
-func WithRunnerSignatureIndex(index int) RunnerOption {
-	return func(c *runnerConfig) {
-		c.sig.hasIndex = true
-		c.sig.index = index
-	}
-}
-
-// WithInputShapes resizes named input tensors before allocating Runner buffers.
-func WithInputShapes(shapes map[string][]int32) RunnerOption {
-	return func(c *runnerConfig) {
-		if len(shapes) == 0 {
-			return
-		}
-		if c.inputShapes == nil {
-			c.inputShapes = make(map[string][]int32, len(shapes))
-		}
-		for k, v := range shapes {
-			c.inputShapes[k] = slices.Clone(v)
-		}
-	}
-}
-
-// Engine manages a loaded LiteRT Environment, Model, CompiledModel, and signature metadata.
+// Engine manages a loaded LiteRT Environment, Model, CompiledModel, and active
+// signature shape state.
 type Engine struct {
 	env        *Environment
 	model      *Model
 	cm         *CompiledModel
-	sigs       []*Signature
-	defaultSig *Signature
-	closed     bool
+	compileCfg openConfig
+	state      shapeState
+	poolsMu    sync.Mutex
+	pools      map[*RunnerPool]struct{}
+	closed     atomic.Bool
 }
 
 // Open loads a .tflite file from modelPath, compiles it with opts, and returns
@@ -242,27 +205,17 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 		return nil, compileErr
 	}
 
-	sigs, err := model.Signatures()
-	if err != nil {
-		_ = cm.Close()
-		_ = model.Close()
-		_ = env.Close()
-		return nil, err
-	}
-	defaultSig, err := model.DefaultSignature()
-	if err != nil {
-		_ = cm.Close()
-		_ = model.Close()
-		_ = env.Close()
-		return nil, err
-	}
-
 	return &Engine{
 		env:        env,
 		model:      model,
 		cm:         cm,
-		sigs:       sigs,
-		defaultSig: defaultSig,
+		compileCfg: cfg.clone(),
+		state: shapeState{
+			cm:             cm,
+			activeShapes:   make(map[int][]tensor.Shape),
+			activeOutTypes: make(map[int][]TensorType),
+		},
+		pools: make(map[*RunnerPool]struct{}),
 	}, nil
 }
 
@@ -319,24 +272,64 @@ func buildCompileOptions(syms *capi.Symbols, cfg *openConfig) (*Options, error) 
 			return nil, addErr
 		}
 	}
+	for _, eb := range cfg.externalBindings {
+		if addErr := o.AddExternalTensorBinding(eb.signatureName, eb.tensorName, eb.data); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
 	return o, nil
 }
 
 func (e *Engine) valid() bool {
-	return e != nil && !e.closed && e.cm.valid() && e.model.valid() && e.env.valid()
+	return e != nil && !e.closed.Load() && e.cm.valid() && e.model.valid() && e.env.valid()
 }
 
-// Close destroys all owned runtime resources in LIFO order.
+func (e *Engine) registerPool(p *RunnerPool) bool {
+	e.poolsMu.Lock()
+	defer e.poolsMu.Unlock()
+	if e.closed.Load() {
+		return false
+	}
+	if e.pools == nil {
+		e.pools = make(map[*RunnerPool]struct{})
+	}
+	e.pools[p] = struct{}{}
+	return true
+}
+
+func (e *Engine) unregisterPool(p *RunnerPool) {
+	if e == nil || p == nil {
+		return
+	}
+	e.poolsMu.Lock()
+	delete(e.pools, p)
+	e.poolsMu.Unlock()
+}
+
+// Close destroys any active RunnerPools derived from e first, then destroys e's
+// owned runtime resources in LIFO order.
 func (e *Engine) Close() error {
-	if e == nil || e.closed {
+	if e == nil || e.closed.Swap(true) {
 		return nil
 	}
-	e.closed = true
-	return errors.Join(
-		e.cm.Close(),
-		e.model.Close(),
-		e.env.Close(),
-	)
+	e.poolsMu.Lock()
+	var pools []*RunnerPool
+	if len(e.pools) > 0 {
+		pools = make([]*RunnerPool, 0, len(e.pools))
+		for p := range e.pools {
+			pools = append(pools, p)
+		}
+		clear(e.pools)
+	}
+	e.poolsMu.Unlock()
+
+	errs := make([]error, 0, len(pools)+3)
+	for _, p := range pools {
+		errs = append(errs, p.Close())
+	}
+	errs = append(errs, e.cm.Close(), e.model.Close(), e.env.Close())
+	return errors.Join(errs...)
 }
 
 // DefaultSignature returns the model's primary signature or main subgraph metadata.
@@ -344,7 +337,7 @@ func (e *Engine) DefaultSignature() *Signature {
 	if !e.valid() {
 		return nil
 	}
-	return e.defaultSig
+	return e.cm.DefaultSignature()
 }
 
 // Signatures returns the list of signatures exposed by the model.
@@ -352,9 +345,7 @@ func (e *Engine) Signatures() []*Signature {
 	if !e.valid() {
 		return nil
 	}
-	out := make([]*Signature, len(e.sigs))
-	copy(out, e.sigs)
-	return out
+	return e.cm.Signatures()
 }
 
 // Signature looks up a signature by key.
@@ -362,15 +353,7 @@ func (e *Engine) Signature(key string) (*Signature, error) {
 	if !e.valid() {
 		return nil, ErrClosed
 	}
-	for _, s := range e.sigs {
-		if s.Key() == key {
-			return s, nil
-		}
-	}
-	if e.defaultSig != nil && e.defaultSig.Key() == key {
-		return e.defaultSig, nil
-	}
-	return nil, &Error{Op: "Engine.Signature", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
+	return e.cm.Signature(key)
 }
 
 // Metadata reads an embedded model metadata entry by key.
@@ -405,120 +388,24 @@ func (e *Engine) Environment() *Environment {
 	return e.env
 }
 
-func (e *Engine) resolveSignature(op string, sel sigSelector) (*Signature, error) {
-	if sel.hasKey && sel.hasIndex {
-		return nil, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: "cannot specify both signature key and index"}
-	}
-	if sel.hasKey {
-		sig, err := e.Signature(sel.key)
-		if err != nil {
-			return nil, err
-		}
-		return sig, nil
-	}
-	if sel.hasIndex {
-		if sel.index < 0 || (len(e.sigs) > 0 && sel.index >= len(e.sigs)) || (len(e.sigs) == 0 && (sel.index != 0 || e.defaultSig == nil)) {
-			return nil, &Error{Op: op, Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("signature index %d out of range", sel.index)}
-		}
-		if len(e.sigs) == 0 {
-			return e.defaultSig, nil
-		}
-		return e.sigs[sel.index], nil
-	}
-	if e.defaultSig == nil {
-		return nil, &Error{Op: op, Sentinel: ErrNotFound, Msg: "model has no default signature"}
-	}
-	return e.defaultSig, nil
-}
-
-// Run executes inference once against named inputs and returns decoded typed
-// output slices keyed by output tensor name.
-func (e *Engine) Run(ctx context.Context, inputs NamedInputs, opts ...RunOption) (NamedOutputs, error) {
+// Run executes inference once against named inputs (including shaped
+// tensor.Tensor[T] values and dynamic shape overrides via WithInputShapes) and
+// returns decoded outputs with resolved post-inference shapes.
+func (e *Engine) Run(ctx context.Context, inputs Inputs, opts ...RunOption) (*Outputs, error) {
 	if !e.valid() {
 		return nil, ErrClosed
 	}
 	var cfg runConfig
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyRun(&cfg)
 		}
 	}
-	sig, err := e.resolveSignature("Engine.Run", cfg.sig)
+	sig, err := e.cm.resolveSignature("Engine.Run", cfg.sig)
 	if err != nil {
 		return nil, err
 	}
-
-	inSpecs := sig.Inputs()
-	outSpecs := sig.Outputs()
-
-	expectedInputs := make(map[string]struct{}, len(inSpecs))
-	for _, sp := range inSpecs {
-		expectedInputs[sp.Name] = struct{}{}
-	}
-	for name := range inputs {
-		if _, ok := expectedInputs[name]; !ok {
-			return nil, &Error{
-				Op:       "Engine.Run",
-				Sentinel: ErrInvalidArgument,
-				Msg:      fmt.Sprintf("unknown input tensor %q", name),
-			}
-		}
-	}
-
-	var owned []*TensorBuffer
-	defer func() { closeBuffers(owned) }()
-
-	inBufs := make([]*TensorBuffer, len(inSpecs))
-	for i, sp := range inSpecs {
-		val, ok := inputs[sp.Name]
-		if !ok {
-			return nil, &Error{
-				Op:       "Engine.Run",
-				Sentinel: ErrInvalidArgument,
-				Msg:      fmt.Sprintf("missing input tensor %q", sp.Name),
-			}
-		}
-		if tb, isBuf := val.(*TensorBuffer); isBuf {
-			if !tb.valid() {
-				return nil, ErrClosed
-			}
-			inBufs[i] = tb
-			continue
-		}
-		b, createErr := e.cm.CreateInputBuffer(sig.Index(), sp, i)
-		if createErr != nil {
-			return nil, createErr
-		}
-		owned = append(owned, b)
-		if wErr := writeNamedInput(b, sp.Name, val); wErr != nil {
-			return nil, wErr
-		}
-		inBufs[i] = b
-	}
-
-	outBufs := make([]*TensorBuffer, len(outSpecs))
-	for i, sp := range outSpecs {
-		b, createErr := e.cm.CreateOutputBuffer(sig.Index(), sp, i)
-		if createErr != nil {
-			return nil, createErr
-		}
-		owned = append(owned, b)
-		outBufs[i] = b
-	}
-
-	if runErr := e.cm.Run(ctx, sig.Index(), inBufs, outBufs); runErr != nil {
-		return nil, runErr
-	}
-
-	outputs := make(NamedOutputs, len(outSpecs))
-	for i, sp := range outSpecs {
-		val, readErr := readTypedOutput(outBufs[i], sp)
-		if readErr != nil {
-			return nil, readErr
-		}
-		outputs[sp.Name] = val
-	}
-	return outputs, nil
+	return e.state.runOneShot(ctx, "Engine.Run", sig, inputs, cfg)
 }
 
 // NewRunner pre-allocates owned input and output TensorBuffers for repeated
@@ -530,150 +417,121 @@ func (e *Engine) NewRunner(opts ...RunnerOption) (*Runner, error) {
 	var cfg runnerConfig
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyRunner(&cfg)
 		}
 	}
-	sig, err := e.resolveSignature("Engine.NewRunner", cfg.sig)
+	sig, err := e.cm.resolveSignature("Engine.NewRunner", cfg.sig)
 	if err != nil {
 		return nil, err
 	}
+	return newOwnedRunner(&e.state, "Engine.NewRunner", sig, cfg.inputShapes)
+}
 
-	inSpecs := sig.Inputs()
-	outSpecs := sig.Outputs()
-
-	if len(cfg.inputShapes) > 0 {
-		inIdxByName := make(map[string]int, len(inSpecs))
-		for i, sp := range inSpecs {
-			inIdxByName[sp.Name] = i
+func newOwnedRunner(state *shapeState, op string, sig *Signature, inputShapes map[string]tensor.Shape) (*Runner, error) {
+	if len(inputShapes) > 0 {
+		if err := validateInputShapes(op, sig, inputShapes); err != nil {
+			return nil, err
 		}
-		for name, dims := range cfg.inputShapes {
-			idx, ok := inIdxByName[name]
-			if !ok {
-				return nil, &Error{
-					Op:       "Engine.NewRunner",
-					Sentinel: ErrInvalidArgument,
-					Msg:      fmt.Sprintf("unknown input tensor %q in WithInputShapes", name),
-				}
+		targetShapes := cloneShapesSlice(state.ensureActiveShapes(sig))
+		for i, sp := range sig.inputs {
+			if dims, ok := inputShapes[sp.Name]; ok {
+				targetShapes[i] = dims.Clone()
 			}
-			if rErr := e.cm.ResizeInputNonStrict(sig.Index(), idx, dims); rErr != nil {
-				return nil, rErr
-			}
-			inSpecs[idx].Type.Shape = slices.Clone(dims)
 		}
-		if len(outSpecs) > 0 {
-			layouts, lErr := e.cm.OutputLayouts(sig.Index(), len(outSpecs), true)
-			if lErr != nil {
-				return nil, lErr
-			}
-			for i := range outSpecs {
-				outSpecs[i].Type.Shape = layouts[i].Dimensions
-				outSpecs[i].Type.HasStrides = layouts[i].HasStrides
-				outSpecs[i].Type.Strides = layouts[i].Strides
-			}
+		if rErr := state.applyInputShapes(sig, targetShapes); rErr != nil {
+			return nil, rErr
 		}
 	}
 
-	var allocated []*TensorBuffer
-	inBufs := make([]*TensorBuffer, len(inSpecs))
-	inNames := make([]string, len(inSpecs))
-	for i, sp := range inSpecs {
-		b, createErr := e.cm.CreateInputBuffer(sig.Index(), sp, i)
-		if createErr != nil {
-			closeBuffers(allocated)
-			return nil, createErr
-		}
-		allocated = append(allocated, b)
-		inBufs[i] = b
-		inNames[i] = sp.Name
+	cm := state.cm
+	sigIdx := sig.Index()
+	inSpecs := sig.inputs
+	outSpecs := sig.outputs
+
+	inBufs, inErr := cm.CreateInputBuffers(sigIdx)
+	if inErr != nil {
+		return nil, inErr
+	}
+	outBufs, outErr := cm.CreateOutputBuffers(sigIdx)
+	if outErr != nil {
+		closeBuffers(inBufs)
+		return nil, outErr
 	}
 
-	outBufs := make([]*TensorBuffer, len(outSpecs))
-	outNames := make([]string, len(outSpecs))
-	for i, sp := range outSpecs {
-		b, createErr := e.cm.CreateOutputBuffer(sig.Index(), sp, i)
-		if createErr != nil {
-			closeBuffers(allocated)
-			return nil, createErr
-		}
-		allocated = append(allocated, b)
-		outBufs[i] = b
-		outNames[i] = sp.Name
-	}
-
-	r, err := NewRunner(e.cm, sig.Index(), inBufs, outBufs)
+	r, err := NewRunner(cm, sigIdx, inBufs, outBufs)
 	if err != nil {
-		closeBuffers(allocated)
+		closeBuffers(inBufs)
+		closeBuffers(outBufs)
 		return nil, err
 	}
 	r.ownedBufs = true
-	r.setTensorNames(inNames, outNames)
+	r.setTensorNames(specNames(inSpecs), specNames(outSpecs))
 	return r, nil
 }
 
-func closeBuffers(bufs []*TensorBuffer) {
-	for _, b := range bufs {
-		_ = b.Close()
-	}
+// NewInputBuffer allocates an optimal TensorBuffer for named input tensor.
+// Pass WithSignature/WithSignatureIndex or WithShape to override defaults.
+func (e *Engine) NewInputBuffer(name string, opts ...BufferOption) (*TensorBuffer, error) {
+	return e.newNamedBuffer("Engine.NewInputBuffer", true, name, opts...)
 }
 
-func writeNamedInput(buf *TensorBuffer, name string, val any) error {
-	switch v := val.(type) {
-	case []float32:
-		return WriteSlice(buf, v)
-	case []float64:
-		return WriteSlice(buf, v)
-	case []uint8:
-		return buf.WriteBytes(v)
-	case []int8:
-		return WriteSlice(buf, v)
-	case []int16:
-		return WriteSlice(buf, v)
-	case []uint16:
-		return WriteSlice(buf, v)
-	case []int32:
-		return WriteSlice(buf, v)
-	case []uint32:
-		return WriteSlice(buf, v)
-	case []int64:
-		return WriteSlice(buf, v)
-	case []uint64:
-		return WriteSlice(buf, v)
-	case []bool:
-		return WriteSlice(buf, v)
-	default:
-		return &Error{
-			Op:       "Engine.Run",
-			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("unsupported input slice type %T for %q", val, name),
+// NewOutputBuffer allocates an optimal TensorBuffer for named output tensor.
+// Pass WithSignature/WithSignatureIndex or WithShape to override defaults.
+func (e *Engine) NewOutputBuffer(name string, opts ...BufferOption) (*TensorBuffer, error) {
+	return e.newNamedBuffer("Engine.NewOutputBuffer", false, name, opts...)
+}
+
+func (e *Engine) newNamedBuffer(op string, isInput bool, name string, opts ...BufferOption) (*TensorBuffer, error) {
+	if !e.valid() {
+		return nil, ErrClosed
+	}
+	var cfg bufferConfig
+	for _, o := range opts {
+		if o != nil {
+			o.applyBuffer(&cfg)
 		}
 	}
-}
-
-func readTypedOutput(buf *TensorBuffer, sp TensorSpec) (any, error) {
-	switch sp.Type.ElementType {
-	case ElementFloat32:
-		return ReadSlice[float32](buf)
-	case ElementFloat64:
-		return ReadSlice[float64](buf)
-	case ElementUInt8:
-		return ReadSlice[uint8](buf)
-	case ElementInt8:
-		return ReadSlice[int8](buf)
-	case ElementInt16:
-		return ReadSlice[int16](buf)
-	case ElementUInt16:
-		return ReadSlice[uint16](buf)
-	case ElementInt32:
-		return ReadSlice[int32](buf)
-	case ElementUInt32:
-		return ReadSlice[uint32](buf)
-	case ElementInt64:
-		return ReadSlice[int64](buf)
-	case ElementUInt64:
-		return ReadSlice[uint64](buf)
-	case ElementBool:
-		return ReadSlice[bool](buf)
-	default:
-		return buf.ReadAllBytes()
+	sig, err := e.cm.resolveSignature(op, cfg.sig)
+	if err != nil {
+		return nil, err
 	}
+
+	var sp TensorSpec
+	var idx int
+	if isInput {
+		sp, idx, err = sig.InputSpec(name)
+	} else {
+		sp, idx, err = sig.OutputSpec(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if !cfg.hasShape {
+		if isInput {
+			return e.cm.CreateInputBuffer(sig.Index(), idx)
+		}
+		return e.cm.CreateOutputBuffer(sig.Index(), idx)
+	}
+	if cfg.shape.IsDynamic() {
+		return nil, &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("WithShape contains dynamic dimension %s", cfg.shape.String()),
+		}
+	}
+	tt := sp.Type
+	tt.Shape = cfg.shape.Clone()
+	if isInput {
+		return e.cm.createBufferFromRequirements(
+			e.cm.syms.GetCompiledModelInputBufferRequirements,
+			"LiteRtGetCompiledModelInputBufferRequirements",
+			sig.Index(), idx, tt,
+		)
+	}
+	return e.cm.createBufferFromRequirements(
+		e.cm.syms.GetCompiledModelOutputBufferRequirements,
+		"LiteRtGetCompiledModelOutputBufferRequirements",
+		sig.Index(), idx, tt,
+	)
 }

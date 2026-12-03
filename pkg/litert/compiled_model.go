@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 // CompiledModel owns an accelerator-compiled LiteRtCompiledModel handle.
@@ -15,10 +18,13 @@ type CompiledModel struct {
 	syms             *capi.Symbols
 	handle           uintptr
 	env              *Environment
+	sigs             []*Signature
+	defaultSig       *Signature
+	externalPins     []*pinnedHostRef
 	pin              runtime.Pinner
 	cancel           cancelSlot
 	cancelRegistered bool
-	closed           bool
+	closed           atomic.Bool
 }
 
 // Compile compiles model for env using opts (or nil for default CPU options).
@@ -50,19 +56,42 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 	if err := statusErr("LiteRtCreateCompiledModel", st, callErr); err != nil {
 		return nil, err
 	}
-	return &CompiledModel{
+	cm := &CompiledModel{
 		syms:   env.syms,
 		handle: handle,
 		env:    env,
-	}, nil
+	}
+	if opts != nil && len(opts.externalPins) > 0 {
+		cm.externalPins = make([]*pinnedHostRef, len(opts.externalPins))
+		for i, ref := range opts.externalPins {
+			ref.retain()
+			cm.externalPins[i] = ref
+		}
+	}
+	trackHandle(cm)
+
+	sigs, sErr := model.Signatures()
+	if sErr != nil {
+		_ = cm.Close()
+		return nil, sErr
+	}
+	defaultSig, dErr := model.DefaultSignature()
+	if dErr != nil {
+		_ = cm.Close()
+		return nil, dErr
+	}
+	cm.sigs = sigs
+	cm.defaultSig = defaultSig
+	return cm, nil
 }
 
-// Close destroys the compiled model and releases pinned cancellation state.
+// Close destroys the compiled model and releases pinned cancellation and
+// external-tensor-binding state.
 func (c *CompiledModel) Close() error {
-	if c == nil || c.closed {
+	if c == nil || c.closed.Swap(true) {
 		return nil
 	}
-	c.closed = true
+	untrackHandle(c)
 
 	var err error
 	if c.handle != 0 && c.syms != nil {
@@ -70,14 +99,97 @@ func (c *CompiledModel) Close() error {
 		h := c.handle
 		err = statusErr("LiteRtDestroyCompiledModel", 0, c.syms.DestroyCompiledModel.CallVoid(capi.Ptr(&pin, &h)))
 		pin.Unpin()
-		c.handle = 0
 	}
 	c.pin.Unpin()
+	for _, ref := range c.externalPins {
+		ref.release()
+	}
+	c.externalPins = nil
 	return err
 }
 
 func (c *CompiledModel) valid() bool {
-	return c != nil && !c.closed && c.handle != 0 && c.syms != nil
+	return c != nil && !c.closed.Load() && c.handle != 0 && c.syms != nil
+}
+
+// Signatures returns cached signatures exposed by the underlying model, or nil if closed.
+func (c *CompiledModel) Signatures() []*Signature {
+	if !c.valid() {
+		return nil
+	}
+	return slices.Clone(c.sigs)
+}
+
+// DefaultSignature returns the model's primary signature or main subgraph metadata.
+func (c *CompiledModel) DefaultSignature() *Signature {
+	if !c.valid() {
+		return nil
+	}
+	return c.defaultSig
+}
+
+// Signature returns cached signature metadata for key.
+func (c *CompiledModel) Signature(key string) (*Signature, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	for _, s := range c.sigs {
+		if s.Key() == key {
+			return s, nil
+		}
+	}
+	if c.defaultSig != nil && c.defaultSig.Key() == key {
+		return c.defaultSig, nil
+	}
+	return nil, &Error{Op: "CompiledModel.Signature", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
+}
+
+func (c *CompiledModel) signatureAt(op string, sig int) (*Signature, error) {
+	if sig < 0 {
+		return nil, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
+	}
+	if len(c.sigs) == 0 {
+		if sig == 0 && c.defaultSig != nil {
+			return c.defaultSig, nil
+		}
+		return nil, &Error{Op: op, Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("signature index %d out of range", sig)}
+	}
+	if sig >= len(c.sigs) {
+		return nil, &Error{Op: op, Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("signature index %d out of range", sig)}
+	}
+	return c.sigs[sig], nil
+}
+
+func (c *CompiledModel) resolveSignatureByKey(op, sigKey string) (*Signature, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	if sigKey == "" {
+		if c.defaultSig == nil {
+			return nil, &Error{Op: op, Sentinel: ErrNotFound, Msg: "model has no default signature"}
+		}
+		return c.defaultSig, nil
+	}
+	return c.Signature(sigKey)
+}
+
+func (c *CompiledModel) resolveSignature(op string, sel sigSelector) (*Signature, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	if sel.hasKey && sel.hasIndex {
+		return nil, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: "cannot specify both signature key and index"}
+	}
+	if sel.hasKey {
+		return c.Signature(sel.key)
+	}
+	if sel.hasIndex {
+		return c.signatureAt(op, sel.index)
+	}
+	if c.defaultSig == nil {
+		return nil, &Error{Op: op, Sentinel: ErrNotFound, Msg: "model has no default signature"}
+	}
+	return c.defaultSig, nil
 }
 
 // FullyAccelerated reports whether all operations delegated to requested accelerators.
@@ -481,28 +593,143 @@ func (c *CompiledModel) bufferRequirements(fn *capi.LazyFun, op string, sig, idx
 	}, nil
 }
 
-// CreateInputBuffer allocates an optimal TensorBuffer for input index of sig.
-func (c *CompiledModel) CreateInputBuffer(sig int, spec TensorSpec, input int) (*TensorBuffer, error) {
+// CreateInputBuffer allocates an optimal TensorBuffer for input index of sig,
+// resolving active post-resize dimensions when present.
+func (c *CompiledModel) CreateInputBuffer(sig, input int) (*TensorBuffer, error) {
 	if !c.valid() {
 		return nil, ErrClosed
+	}
+	s, err := c.signatureAt("CreateInputBuffer", sig)
+	if err != nil {
+		return nil, err
+	}
+	if input < 0 || input >= len(s.inputs) {
+		return nil, &Error{Op: "CreateInputBuffer", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("input index %d out of range", input)}
+	}
+	tt := s.inputs[input].Type
+	if layout, lErr := c.InputLayout(sig, input); lErr == nil {
+		shape := tensor.Shape(layout.Dimensions)
+		if !shape.IsDynamic() {
+			tt.Shape = shape
+		}
 	}
 	return c.createBufferFromRequirements(
 		c.syms.GetCompiledModelInputBufferRequirements,
 		"LiteRtGetCompiledModelInputBufferRequirements",
-		sig, input, spec.Type,
+		sig, input, tt,
 	)
 }
 
-// CreateOutputBuffer allocates an optimal TensorBuffer for output index of sig.
-func (c *CompiledModel) CreateOutputBuffer(sig int, spec TensorSpec, output int) (*TensorBuffer, error) {
+// CreateOutputBuffer allocates an optimal TensorBuffer for output index of sig,
+// resolving active post-resize dimensions when present.
+func (c *CompiledModel) CreateOutputBuffer(sig, output int) (*TensorBuffer, error) {
 	if !c.valid() {
 		return nil, ErrClosed
+	}
+	s, err := c.signatureAt("CreateOutputBuffer", sig)
+	if err != nil {
+		return nil, err
+	}
+	if output < 0 || output >= len(s.outputs) {
+		return nil, &Error{Op: "CreateOutputBuffer", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("output index %d out of range", output)}
+	}
+	tt := s.outputs[output].Type
+	if layouts, lErr := c.OutputLayouts(sig, len(s.outputs), false); lErr == nil && output < len(layouts) {
+		shape := tensor.Shape(layouts[output].Dimensions)
+		if !shape.IsDynamic() {
+			tt.Shape = shape
+		}
 	}
 	return c.createBufferFromRequirements(
 		c.syms.GetCompiledModelOutputBufferRequirements,
 		"LiteRtGetCompiledModelOutputBufferRequirements",
-		sig, output, spec.Type,
+		sig, output, tt,
 	)
+}
+
+// CreateInputBuffers allocates optimal TensorBuffers for every input of sig.
+func (c *CompiledModel) CreateInputBuffers(sig int) ([]*TensorBuffer, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	s, err := c.signatureAt("CreateInputBuffers", sig)
+	if err != nil {
+		return nil, err
+	}
+	bufs := make([]*TensorBuffer, len(s.inputs))
+	for i := range s.inputs {
+		b, bErr := c.CreateInputBuffer(sig, i)
+		if bErr != nil {
+			closeBuffers(bufs[:i])
+			return nil, bErr
+		}
+		bufs[i] = b
+	}
+	return bufs, nil
+}
+
+// CreateOutputBuffers allocates optimal TensorBuffers for every output of sig.
+func (c *CompiledModel) CreateOutputBuffers(sig int) ([]*TensorBuffer, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	s, err := c.signatureAt("CreateOutputBuffers", sig)
+	if err != nil {
+		return nil, err
+	}
+	var layouts []capi.Layout
+	if len(s.outputs) > 0 {
+		layouts, _ = c.OutputLayouts(sig, len(s.outputs), false)
+	}
+	bufs := make([]*TensorBuffer, len(s.outputs))
+	for i, sp := range s.outputs {
+		tt := sp.Type
+		if i < len(layouts) {
+			shape := tensor.Shape(layouts[i].Dimensions)
+			if !shape.IsDynamic() {
+				tt.Shape = shape
+			}
+		}
+		b, bErr := c.createBufferFromRequirements(
+			c.syms.GetCompiledModelOutputBufferRequirements,
+			"LiteRtGetCompiledModelOutputBufferRequirements",
+			sig, i, tt,
+		)
+		if bErr != nil {
+			closeBuffers(bufs[:i])
+			return nil, bErr
+		}
+		bufs[i] = b
+	}
+	return bufs, nil
+}
+
+// CreateInputBufferByName allocates an optimal TensorBuffer for named input tensor
+// on sigKey (using the default signature when sigKey is empty).
+func (c *CompiledModel) CreateInputBufferByName(sigKey, name string) (*TensorBuffer, error) {
+	s, err := c.resolveSignatureByKey("CreateInputBufferByName", sigKey)
+	if err != nil {
+		return nil, err
+	}
+	_, idx, err := s.InputSpec(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.CreateInputBuffer(s.Index(), idx)
+}
+
+// CreateOutputBufferByName allocates an optimal TensorBuffer for named output tensor
+// on sigKey (using the default signature when sigKey is empty).
+func (c *CompiledModel) CreateOutputBufferByName(sigKey, name string) (*TensorBuffer, error) {
+	s, err := c.resolveSignatureByKey("CreateOutputBufferByName", sigKey)
+	if err != nil {
+		return nil, err
+	}
+	_, idx, err := s.OutputSpec(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.CreateOutputBuffer(s.Index(), idx)
 }
 
 func (c *CompiledModel) createBufferFromRequirements(reqFn *capi.LazyFun, reqOp string, sig, idx int, tensorType TensorType) (*TensorBuffer, error) {
@@ -543,16 +770,35 @@ func (c *CompiledModel) createBufferFromRequirements(reqFn *capi.LazyFun, reqOp 
 	if err := statusErr("LiteRtCreateManagedTensorBufferFromRequirements", st, callErr); err != nil {
 		return nil, err
 	}
-	return &TensorBuffer{syms: c.syms, handle: bufHandle}, nil
+	b := &TensorBuffer{syms: c.syms, handle: bufHandle}
+	trackHandle(b)
+	return b, nil
 }
 
 // Run executes signature sig synchronously with cancellation support via ctx.
 func (c *CompiledModel) Run(ctx context.Context, sig int, inputs, outputs []*TensorBuffer) error {
+	return c.runSync(ctx, "Run", sig, inputs, outputs, nil, false)
+}
+
+// RunWithOptions executes signature sig synchronously with per-run LiteRtOptions
+// (or nil for default execution options) and cancellation support via ctx.
+func (c *CompiledModel) RunWithOptions(ctx context.Context, sig int, inputs, outputs []*TensorBuffer, opts *Options) error {
+	return c.runSync(ctx, "RunWithOptions", sig, inputs, outputs, opts, true)
+}
+
+func (c *CompiledModel) runSync(ctx context.Context, op string, sig int, inputs, outputs []*TensorBuffer, opts *Options, withOpts bool) error {
 	if !c.valid() {
 		return ErrClosed
 	}
+	var optHandle uintptr
+	if opts != nil {
+		if !opts.valid() {
+			return ErrClosed
+		}
+		optHandle = opts.handle
+	}
 	if sig < 0 {
-		return &Error{Op: "Run", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
+		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
 	}
 	stop, err := c.armCancel(ctx)
 	if err != nil {
@@ -581,16 +827,35 @@ func (c *CompiledModel) Run(ctx context.Context, sig int, inputs, outputs []*Ten
 	nin := uint64(len(inputs))
 	nout := uint64(len(outputs))
 
-	st, callErr := c.syms.RunCompiledModel.CallStatus(
-		&pin,
-		capi.Ptr(&pin, &h),
-		capi.Ptr(&pin, &s),
-		capi.Ptr(&pin, &nin),
-		capi.Ptr(&pin, &inPtr),
-		capi.Ptr(&pin, &nout),
-		capi.Ptr(&pin, &outPtr),
-	)
-	return statusErr("LiteRtRunCompiledModel", st, callErr)
+	var st int32
+	var callErr error
+	cOp := "LiteRtRunCompiledModel"
+	if withOpts {
+		cOp = "LiteRtRunCompiledModelWithOptions"
+		oh := optHandle
+		st, callErr = c.syms.RunCompiledModelWithOptions.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &h),
+			capi.Ptr(&pin, &s),
+			capi.Ptr(&pin, &nin),
+			capi.Ptr(&pin, &inPtr),
+			capi.Ptr(&pin, &nout),
+			capi.Ptr(&pin, &outPtr),
+			capi.Ptr(&pin, &oh),
+		)
+		runtime.KeepAlive(opts)
+	} else {
+		st, callErr = c.syms.RunCompiledModel.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &h),
+			capi.Ptr(&pin, &s),
+			capi.Ptr(&pin, &nin),
+			capi.Ptr(&pin, &inPtr),
+			capi.Ptr(&pin, &nout),
+			capi.Ptr(&pin, &outPtr),
+		)
+	}
+	return statusErr(cOp, st, callErr)
 }
 
 // RunAsync executes signature sig asynchronously when supported by the backend.
@@ -598,11 +863,28 @@ func (c *CompiledModel) Run(ctx context.Context, sig int, inputs, outputs []*Ten
 // callers must await output buffers (for example via TensorBuffer.Wait or Lock)
 // before reading results or rewriting inputs.
 func (c *CompiledModel) RunAsync(ctx context.Context, sig int, inputs, outputs []*TensorBuffer) (bool, error) {
+	return c.runAsync(ctx, "RunAsync", sig, inputs, outputs, nil, false)
+}
+
+// RunAsyncWithOptions executes signature sig asynchronously with per-run
+// LiteRtOptions (or nil for default execution options).
+func (c *CompiledModel) RunAsyncWithOptions(ctx context.Context, sig int, inputs, outputs []*TensorBuffer, opts *Options) (bool, error) {
+	return c.runAsync(ctx, "RunAsyncWithOptions", sig, inputs, outputs, opts, true)
+}
+
+func (c *CompiledModel) runAsync(ctx context.Context, op string, sig int, inputs, outputs []*TensorBuffer, opts *Options, withOpts bool) (bool, error) {
 	if !c.valid() {
 		return false, ErrClosed
 	}
+	var optHandle uintptr
+	if opts != nil {
+		if !opts.valid() {
+			return false, ErrClosed
+		}
+		optHandle = opts.handle
+	}
 	if sig < 0 {
-		return false, &Error{Op: "RunAsync", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
+		return false, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
 	}
 	stop, err := c.armCancel(ctx)
 	if err != nil {
@@ -640,17 +922,37 @@ func (c *CompiledModel) RunAsync(ctx context.Context, sig int, inputs, outputs [
 	nout := uint64(len(outputs))
 	var asyncFlag byte
 
-	st, callErr := c.syms.RunCompiledModelAsync.CallStatus(
-		&pin,
-		capi.Ptr(&pin, &h),
-		capi.Ptr(&pin, &s),
-		capi.Ptr(&pin, &nin),
-		capi.Ptr(&pin, &inPtr),
-		capi.Ptr(&pin, &nout),
-		capi.Ptr(&pin, &outPtr),
-		capi.Out(&pin, &asyncFlag),
-	)
-	if runErr := statusErr("LiteRtRunCompiledModelAsync", st, callErr); runErr != nil {
+	var st int32
+	var callErr error
+	cOp := "LiteRtRunCompiledModelAsync"
+	if withOpts {
+		cOp = "LiteRtRunCompiledModelAsyncWithOptions"
+		oh := optHandle
+		st, callErr = c.syms.RunCompiledModelAsyncWithOptions.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &h),
+			capi.Ptr(&pin, &s),
+			capi.Ptr(&pin, &nin),
+			capi.Ptr(&pin, &inPtr),
+			capi.Ptr(&pin, &nout),
+			capi.Ptr(&pin, &outPtr),
+			capi.Out(&pin, &asyncFlag),
+			capi.Ptr(&pin, &oh),
+		)
+		runtime.KeepAlive(opts)
+	} else {
+		st, callErr = c.syms.RunCompiledModelAsync.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &h),
+			capi.Ptr(&pin, &s),
+			capi.Ptr(&pin, &nin),
+			capi.Ptr(&pin, &inPtr),
+			capi.Ptr(&pin, &nout),
+			capi.Ptr(&pin, &outPtr),
+			capi.Out(&pin, &asyncFlag),
+		)
+	}
+	if runErr := statusErr(cOp, st, callErr); runErr != nil {
 		return false, runErr
 	}
 	return asyncFlag != 0, nil

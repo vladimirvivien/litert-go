@@ -3,6 +3,7 @@ package litert
 import (
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
@@ -63,7 +64,7 @@ type Environment struct {
 	handle   uintptr
 	pin      runtime.Pinner
 	retained [][]byte
-	closed   bool
+	closed   atomic.Bool
 }
 
 // NewEnvironment creates a LiteRtEnvironment with the supplied options.
@@ -119,6 +120,7 @@ func newEnvironmentWithSymbols(syms *capi.Symbols, opts ...EnvOption) (*Environm
 		return nil, err
 	}
 	env.handle = handle
+	trackHandle(env)
 	return env, nil
 }
 
@@ -151,7 +153,7 @@ func serializeEnvOptions(pin *runtime.Pinner, opts []EnvOption) ([]capi.EnvOptio
 }
 
 func (e *Environment) valid() bool {
-	return e != nil && !e.closed && e.handle != 0 && e.syms != nil
+	return e != nil && !e.closed.Load() && e.handle != 0 && e.syms != nil
 }
 
 // AddOptions applies additional options to an open Environment.
@@ -238,10 +240,10 @@ func (e *Environment) HasGPUEnvironment() (bool, error) {
 // Close destroys the native environment and releases retained option buffers.
 // Close is safe to call multiple times.
 func (e *Environment) Close() error {
-	if e == nil || e.closed {
+	if e == nil || e.closed.Swap(true) {
 		return nil
 	}
-	e.closed = true
+	untrackHandle(e)
 
 	var err error
 	if e.handle != 0 && e.syms != nil {
@@ -249,7 +251,6 @@ func (e *Environment) Close() error {
 		h := e.handle
 		err = statusErr("LiteRtDestroyEnvironment", 0, e.syms.DestroyEnvironment.CallVoid(capi.Ptr(&pin, &h)))
 		pin.Unpin()
-		e.handle = 0
 	}
 	e.pin.Unpin()
 	e.retained = nil

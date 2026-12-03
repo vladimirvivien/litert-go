@@ -1,24 +1,31 @@
 package litert
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
+	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
 // Model owns a loaded LiteRtModel and any Go byte slice pinned for its lifetime.
 type Model struct {
-	syms    *capi.Symbols
-	handle  uintptr
-	backing []byte
-	pin     runtime.Pinner
-	closed  bool
+	syms       *capi.Symbols
+	handle     uintptr
+	sourcePath string
+	backing    []byte
+	pin        runtime.Pinner
+	closed     atomic.Bool
 }
 
 func (m *Model) valid() bool {
-	return m != nil && !m.closed && m.handle != 0 && m.syms != nil
+	return m != nil && !m.closed.Load() && m.handle != 0 && m.syms != nil
 }
 
 // OpenModelFromFile loads a .tflite model file from disk.
@@ -48,7 +55,9 @@ func OpenModelFromFile(env *Environment, path string) (*Model, error) {
 	if err := statusErr("LiteRtCreateModelFromFile", st, callErr); err != nil {
 		return nil, err
 	}
-	return &Model{syms: env.syms, handle: handle}, nil
+	m := &Model{syms: env.syms, handle: handle, sourcePath: path}
+	trackHandle(m)
+	return m, nil
 }
 
 // OpenModelFromBuffer loads a .tflite model from an in-memory byte slice.
@@ -89,15 +98,16 @@ func OpenModelFromBuffer(env *Environment, data []byte) (*Model, error) {
 		return nil, err
 	}
 	m.handle = handle
+	trackHandle(m)
 	return m, nil
 }
 
 // Close destroys the model and releases any pinned backing buffer.
 func (m *Model) Close() error {
-	if m == nil || m.closed {
+	if m == nil || m.closed.Swap(true) {
 		return nil
 	}
-	m.closed = true
+	untrackHandle(m)
 
 	var err error
 	if m.handle != 0 && m.syms != nil {
@@ -105,10 +115,10 @@ func (m *Model) Close() error {
 		h := m.handle
 		err = statusErr("LiteRtDestroyModel", 0, m.syms.DestroyModel.CallVoid(capi.Ptr(&pin, &h)))
 		pin.Unpin()
-		m.handle = 0
 	}
 	m.pin.Unpin()
 	m.backing = nil
+	m.sourcePath = ""
 	return err
 }
 
@@ -138,6 +148,9 @@ func (m *Model) Metadata(key string) ([]byte, error) {
 	if err := statusErr("LiteRtGetModelMetadata", st, callErr); err != nil {
 		return nil, err
 	}
+	if size > math.MaxInt {
+		return nil, &Error{Op: "LiteRtGetModelMetadata", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("metadata size %d overflows int", size)}
+	}
 	return capi.GoBytes(buf, int(size)), nil
 }
 
@@ -158,14 +171,7 @@ func (m *Model) NumSignatures() (int, error) {
 	return int(n), nil
 }
 
-// Signature returns metadata for signature index i.
-func (m *Model) Signature(i int) (*Signature, error) {
-	if !m.valid() {
-		return nil, ErrClosed
-	}
-	if i < 0 {
-		return nil, &Error{Op: "Signature", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature index %d", i)}
-	}
+func (m *Model) signatureHandle(i int) (uintptr, error) {
 	var pin runtime.Pinner
 	defer pin.Unpin()
 
@@ -179,13 +185,12 @@ func (m *Model) Signature(i int) (*Signature, error) {
 		capi.Out(&pin, &handle),
 	)
 	if err := statusErr("LiteRtGetModelSignature", st, callErr); err != nil {
-		return nil, err
+		return 0, err
 	}
+	return handle, nil
+}
 
-	key, err := signatureKey(m.syms, handle)
-	if err != nil {
-		return nil, err
-	}
+func (m *Model) readSignatureFromHandle(i int, key string, handle uintptr) (*Signature, error) {
 	inputs, err := readSignatureTensors(m.syms, handle, true)
 	if err != nil {
 		return nil, err
@@ -200,6 +205,25 @@ func (m *Model) Signature(i int) (*Signature, error) {
 		inputs:  inputs,
 		outputs: outputs,
 	}, nil
+}
+
+// Signature returns metadata for signature index i.
+func (m *Model) Signature(i int) (*Signature, error) {
+	if !m.valid() {
+		return nil, ErrClosed
+	}
+	if i < 0 {
+		return nil, &Error{Op: "Signature", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature index %d", i)}
+	}
+	handle, err := m.signatureHandle(i)
+	if err != nil {
+		return nil, err
+	}
+	key, err := signatureKey(m.syms, handle)
+	if err != nil {
+		return nil, err
+	}
+	return m.readSignatureFromHandle(i, key, handle)
 }
 
 // Signatures returns every signature defined on the model.
@@ -226,12 +250,16 @@ func (m *Model) SignatureByKey(key string) (*Signature, error) {
 		return nil, err
 	}
 	for i := range n {
-		sig, sigErr := m.Signature(i)
-		if sigErr != nil {
-			return nil, sigErr
+		handle, hErr := m.signatureHandle(i)
+		if hErr != nil {
+			return nil, hErr
 		}
-		if sig.key == key {
-			return sig, nil
+		k, kErr := signatureKey(m.syms, handle)
+		if kErr != nil {
+			return nil, kErr
+		}
+		if k == key {
+			return m.readSignatureFromHandle(i, k, handle)
 		}
 	}
 	return nil, &Error{Op: "SignatureByKey", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
@@ -355,18 +383,29 @@ func (s *Signature) Key() string { return s.key }
 // Index returns the zero-based signature index.
 func (s *Signature) Index() int { return s.index }
 
+func cloneTensorSpec(sp TensorSpec) TensorSpec {
+	sp.Type = cloneTensorType(sp.Type)
+	sp.Quantization.Scales = slices.Clone(sp.Quantization.Scales)
+	sp.Quantization.ZeroPoints = slices.Clone(sp.Quantization.ZeroPoints)
+	return sp
+}
+
+func cloneTensorSpecs(specs []TensorSpec) []TensorSpec {
+	out := make([]TensorSpec, len(specs))
+	for i, sp := range specs {
+		out[i] = cloneTensorSpec(sp)
+	}
+	return out
+}
+
 // Inputs returns a copy of the ordered input tensor specifications.
 func (s *Signature) Inputs() []TensorSpec {
-	out := make([]TensorSpec, len(s.inputs))
-	copy(out, s.inputs)
-	return out
+	return cloneTensorSpecs(s.inputs)
 }
 
 // Outputs returns a copy of the ordered output tensor specifications.
 func (s *Signature) Outputs() []TensorSpec {
-	out := make([]TensorSpec, len(s.outputs))
-	copy(out, s.outputs)
-	return out
+	return cloneTensorSpecs(s.outputs)
 }
 
 // InputSpec looks up an input tensor specification and its index by name.
@@ -377,6 +416,110 @@ func (s *Signature) InputSpec(name string) (TensorSpec, int, error) {
 // OutputSpec looks up an output tensor specification and its index by name.
 func (s *Signature) OutputSpec(name string) (TensorSpec, int, error) {
 	return findTensorSpec("OutputSpec", s.outputs, name)
+}
+
+// Input returns the i-th input TensorSpec.
+func (s *Signature) Input(i int) (TensorSpec, error) {
+	if s == nil || i < 0 || i >= len(s.inputs) {
+		return TensorSpec{}, &Error{Op: "Signature.Input", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("input index %d out of range", i)}
+	}
+	return cloneTensorSpec(s.inputs[i]), nil
+}
+
+// Output returns the i-th output TensorSpec.
+func (s *Signature) Output(i int) (TensorSpec, error) {
+	if s == nil || i < 0 || i >= len(s.outputs) {
+		return TensorSpec{}, &Error{Op: "Signature.Output", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("output index %d out of range", i)}
+	}
+	return cloneTensorSpec(s.outputs[i]), nil
+}
+
+func (s *Signature) hasInput(name string) bool {
+	for _, sp := range s.inputs {
+		if sp.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// InputNames returns the ordered input tensor names defined on s.
+func (s *Signature) InputNames() []string {
+	return specNames(s.inputs)
+}
+
+// OutputNames returns the ordered output tensor names defined on s.
+func (s *Signature) OutputNames() []string {
+	return specNames(s.outputs)
+}
+
+func specNames(specs []TensorSpec) []string {
+	if len(specs) == 0 {
+		return nil
+	}
+	names := make([]string, len(specs))
+	for i, sp := range specs {
+		names[i] = sp.Name
+	}
+	return names
+}
+
+// String formats the signature concisely, for example:
+// `serving_default(image: u8[1, 224, 224, 3]) -> (scores: u8[1, 1001])`.
+func (s *Signature) String() string {
+	if s == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(s.key)
+	b.WriteByte('(')
+	for i, sp := range s.inputs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(sp.String())
+	}
+	b.WriteString(") -> (")
+	for i, sp := range s.outputs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(sp.String())
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+// ValidateInputs validates inputs against s: rejecting unknown or missing keys,
+// verifying Go element types and shaped tensor lengths, and matching shapes
+// against static dimensions declared by s.
+func (s *Signature) ValidateInputs(inputs Inputs) error {
+	if s == nil {
+		return &Error{Op: "Signature.ValidateInputs", Sentinel: ErrInvalidArgument, Msg: "nil signature"}
+	}
+	for name := range inputs {
+		if !s.hasInput(name) {
+			return &Error{
+				Op:       "Signature.ValidateInputs",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("unknown input tensor %q", name),
+			}
+		}
+	}
+	for _, sp := range s.inputs {
+		val, ok := inputs[sp.Name]
+		if !ok {
+			return &Error{
+				Op:       "Signature.ValidateInputs",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("missing input tensor %q", sp.Name),
+			}
+		}
+		if _, _, _, err := inspectInput("Signature.ValidateInputs", sp, val, true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Subgraph describes a subgraph's name and boundary tensors.
@@ -395,22 +538,18 @@ func (sg *Subgraph) Index() int { return sg.index }
 
 // Inputs returns a copy of the subgraph input specifications.
 func (sg *Subgraph) Inputs() []TensorSpec {
-	out := make([]TensorSpec, len(sg.inputs))
-	copy(out, sg.inputs)
-	return out
+	return cloneTensorSpecs(sg.inputs)
 }
 
 // Outputs returns a copy of the subgraph output specifications.
 func (sg *Subgraph) Outputs() []TensorSpec {
-	out := make([]TensorSpec, len(sg.outputs))
-	copy(out, sg.outputs)
-	return out
+	return cloneTensorSpecs(sg.outputs)
 }
 
 func findTensorSpec(op string, specs []TensorSpec, name string) (TensorSpec, int, error) {
 	for i, sp := range specs {
 		if sp.Name == name {
-			return sp, i, nil
+			return cloneTensorSpec(sp), i, nil
 		}
 	}
 	return TensorSpec{}, -1, &Error{Op: op, Sentinel: ErrNotFound, Msg: fmt.Sprintf("tensor %q not found", name)}
@@ -595,7 +734,7 @@ func readTensorType(syms *capi.Symbols, tensorHandle uintptr) (TensorType, error
 	}
 	return TensorType{
 		ElementType: ElementType(elem),
-		Shape:       layout.Dimensions,
+		Shape:       tensor.Shape(layout.Dimensions),
 		HasStrides:  layout.HasStrides,
 		Strides:     layout.Strides,
 	}, nil
@@ -645,7 +784,160 @@ func readQuantization(syms *capi.Symbols, tensorHandle uintptr) (Quantization, e
 			Scales:       scales,
 			ZeroPoints:   zps,
 		}, nil
+	case QuantBlockWise:
+		var raw capi.RawBlockWiseQuantization
+		st, callErr = syms.GetBlockWiseQuantization.CallStatus(&pin, capi.Ptr(&pin, &h), capi.Out(&pin, &raw))
+		if err := statusErr("LiteRtGetBlockWiseQuantization", st, callErr); err != nil {
+			return Quantization{}, err
+		}
+		scales, sErr := readWeightFloats(syms, raw.Scales)
+		if sErr != nil {
+			return Quantization{}, sErr
+		}
+		zps, zpErr := readWeightInts(syms, raw.ZeroPoints)
+		if zpErr != nil {
+			return Quantization{}, zpErr
+		}
+		return Quantization{
+			Type:       QuantBlockWise,
+			BlockSize:  raw.BlockSize,
+			Scales:     scales,
+			ZeroPoints: zps,
+		}, nil
 	default:
 		return Quantization{Type: QuantizationType(qType)}, nil
+	}
+}
+
+func readTensorWeightsBytes(syms *capi.Symbols, tensorHandle uintptr) (ElementType, []byte, error) {
+	if tensorHandle == 0 {
+		return ElementNone, nil, nil
+	}
+	tt, err := readTensorType(syms, tensorHandle)
+	if err != nil {
+		return ElementNone, nil, err
+	}
+	var pin runtime.Pinner
+	defer pin.Unpin()
+
+	th := tensorHandle
+	var weights uintptr
+	st, callErr := syms.GetTensorWeights.CallStatus(&pin, capi.Ptr(&pin, &th), capi.Out(&pin, &weights))
+	if err := statusErr("LiteRtGetTensorWeights", st, callErr); err != nil {
+		return ElementNone, nil, err
+	}
+	if weights == 0 {
+		return tt.ElementType, nil, nil
+	}
+
+	var addr unsafe.Pointer
+	var size uint64
+	st, callErr = syms.GetWeightsBytes.CallStatus(&pin, capi.Ptr(&pin, &weights), capi.Out(&pin, &addr), capi.Out(&pin, &size))
+	if err := statusErr("LiteRtGetWeightsBytes", st, callErr); err != nil {
+		return ElementNone, nil, err
+	}
+	if size == 0 {
+		return tt.ElementType, nil, nil
+	}
+	if size > math.MaxInt {
+		return ElementNone, nil, &Error{Op: "LiteRtGetWeightsBytes", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("weights byte size %d overflows int", size)}
+	}
+	return tt.ElementType, capi.GoBytes(addr, int(size)), nil
+}
+
+func readWeightFloats(syms *capi.Symbols, tensorHandle uintptr) ([]float32, error) {
+	elem, raw, err := readTensorWeightsBytes(syms, tensorHandle)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	switch elem {
+	case ElementFloat32:
+		if len(raw)%4 != 0 {
+			return nil, &Error{Op: "readWeightFloats", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid f32 byte length %d", len(raw))}
+		}
+		out := make([]float32, len(raw)/4)
+		for i := range out {
+			out[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))
+		}
+		return out, nil
+	case ElementFloat16:
+		if len(raw)%2 != 0 {
+			return nil, &Error{Op: "readWeightFloats", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid f16 byte length %d", len(raw))}
+		}
+		out := make([]float32, len(raw)/2)
+		for i := range out {
+			out[i] = tensor.Float16FromBits(binary.LittleEndian.Uint16(raw[i*2:])).Float32()
+		}
+		return out, nil
+	case ElementBFloat16:
+		if len(raw)%2 != 0 {
+			return nil, &Error{Op: "readWeightFloats", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid bf16 byte length %d", len(raw))}
+		}
+		out := make([]float32, len(raw)/2)
+		for i := range out {
+			out[i] = tensor.BFloat16FromBits(binary.LittleEndian.Uint16(raw[i*2:])).Float32()
+		}
+		return out, nil
+	case ElementFloat64:
+		if len(raw)%8 != 0 {
+			return nil, &Error{Op: "readWeightFloats", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid f64 byte length %d", len(raw))}
+		}
+		out := make([]float32, len(raw)/8)
+		for i := range out {
+			out[i] = float32(math.Float64frombits(binary.LittleEndian.Uint64(raw[i*8:])))
+		}
+		return out, nil
+	default:
+		return nil, &Error{Op: "readWeightFloats", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("unsupported block-wise scale dtype %s", elem)}
+	}
+}
+
+func readWeightInts(syms *capi.Symbols, tensorHandle uintptr) ([]int64, error) {
+	elem, raw, err := readTensorWeightsBytes(syms, tensorHandle)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	switch elem {
+	case ElementInt64:
+		if len(raw)%8 != 0 {
+			return nil, &Error{Op: "readWeightInts", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid i64 byte length %d", len(raw))}
+		}
+		out := make([]int64, len(raw)/8)
+		for i := range out {
+			out[i] = int64(binary.LittleEndian.Uint64(raw[i*8:]))
+		}
+		return out, nil
+	case ElementInt32:
+		if len(raw)%4 != 0 {
+			return nil, &Error{Op: "readWeightInts", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid i32 byte length %d", len(raw))}
+		}
+		out := make([]int64, len(raw)/4)
+		for i := range out {
+			out[i] = int64(int32(binary.LittleEndian.Uint32(raw[i*4:])))
+		}
+		return out, nil
+	case ElementInt16:
+		if len(raw)%2 != 0 {
+			return nil, &Error{Op: "readWeightInts", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid i16 byte length %d", len(raw))}
+		}
+		out := make([]int64, len(raw)/2)
+		for i := range out {
+			out[i] = int64(int16(binary.LittleEndian.Uint16(raw[i*2:])))
+		}
+		return out, nil
+	case ElementInt8:
+		out := make([]int64, len(raw))
+		for i, v := range raw {
+			out[i] = int64(int8(v))
+		}
+		return out, nil
+	case ElementUInt8:
+		out := make([]int64, len(raw))
+		for i, v := range raw {
+			out[i] = int64(v)
+		}
+		return out, nil
+	default:
+		return nil, &Error{Op: "readWeightInts", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("unsupported block-wise zero-point dtype %s", elem)}
 	}
 }

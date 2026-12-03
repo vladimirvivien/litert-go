@@ -1,5 +1,6 @@
 // Command inspect prints LiteRT runtime ABI, model signatures, tensor shapes,
-// element types, quantization parameters, and optional metadata entries.
+// element types, quantization parameters, embedded TFLITE_METADATA, and ZIP
+// associated files.
 package main
 
 import (
@@ -7,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 )
@@ -53,12 +55,27 @@ func run() error {
 		sigs = []*litert.Signature{eng.DefaultSignature()}
 	}
 	for _, sig := range sigs {
-		fmt.Printf("\nSignature [%d] %q:\n", sig.Index(), sig.Key())
+		fmt.Printf("\nSignature [%d] %s:\n", sig.Index(), sig.String())
 		for i, in := range sig.Inputs() {
 			printTensor("  input", i, in)
 		}
 		for i, out := range sig.Outputs() {
 			printTensor("  output", i, out)
+		}
+	}
+
+	if meta, pmErr := eng.ParsedMetadata(); pmErr == nil {
+		printParsedMetadata(meta)
+	}
+	if files, fErr := litert.ReadAssociatedFiles(*modelPath); fErr == nil && len(files) > 0 {
+		names := make([]string, 0, len(files))
+		for name := range files {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		fmt.Println("\nAssociated Files:")
+		for _, name := range names {
+			fmt.Printf("  %s (%d bytes)\n", name, len(files[name]))
 		}
 	}
 
@@ -79,6 +96,39 @@ func printTensor(kind string, idx int, sp litert.TensorSpec) {
 		fmt.Printf(" quant=(scale=%g, zp=%d)", sp.Quantization.Scale, sp.Quantization.ZeroPoint)
 	case litert.QuantPerChannel:
 		fmt.Printf(" quant=per_channel(dim=%d, channels=%d)", sp.Quantization.QuantizedDim, len(sp.Quantization.Scales))
+	case litert.QuantBlockWise:
+		fmt.Printf(" quant=block_wise(block=%d, scales=%d)", sp.Quantization.BlockSize, len(sp.Quantization.Scales))
 	}
 	fmt.Println()
+}
+
+func printParsedMetadata(meta *litert.ModelMetadata) {
+	fmt.Printf("\nTFLITE_METADATA:\n")
+	if meta.Name != "" {
+		fmt.Printf("  name=%q version=%q author=%q license=%q\n", meta.Name, meta.Version, meta.Author, meta.License)
+	}
+	if meta.Description != "" {
+		fmt.Printf("  description=%q\n", meta.Description)
+	}
+	for i, in := range meta.Inputs {
+		if in.Name != "" || in.Normalization != nil || len(in.AssociatedFiles) > 0 {
+			fmt.Printf("  input[%d] %q", i, in.Name)
+			if in.Normalization != nil {
+				fmt.Printf(" norm(mean=%v, std=%v)", in.Normalization.Mean, in.Normalization.Std)
+			}
+			for _, af := range in.AssociatedFiles {
+				fmt.Printf(" file=%s(%s, %d bytes)", af.Name, af.Type, len(af.Data))
+			}
+			fmt.Println()
+		}
+	}
+	for i, out := range meta.Outputs {
+		if out.Name != "" || len(out.AssociatedFiles) > 0 {
+			fmt.Printf("  output[%d] %q", i, out.Name)
+			for _, af := range out.AssociatedFiles {
+				fmt.Printf(" file=%s(%s, %d bytes)", af.Name, af.Type, len(af.Data))
+			}
+			fmt.Println()
+		}
+	}
 }
