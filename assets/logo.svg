@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="litert-go tensor prism mark">
+  <defs>
+    <linearGradient id="lrt-edge-grad" x1="10" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#008fa6"/>
+      <stop offset="52%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="lrt-face-left" x1="16" y1="22" x2="32" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#008fa6"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="lrt-face-right" x1="32" y1="22" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="lrt-face-top" x1="18" y1="14" x2="46" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#F8FCFE"/>
+  <rect x="5" y="5" width="54" height="54" rx="15" stroke="url(#lrt-edge-grad)" stroke-width="2" stroke-opacity="0.38"/>
+  <!-- Isometric tensor prism -->
+  <path d="M32 13L48 22.5L32 32L16 22.5L32 13Z" fill="url(#lrt-face-top)"/>
+  <path d="M16 22.5L32 32V50L16 40.5V22.5Z" fill="url(#lrt-face-left)"/>
+  <path d="M48 22.5L32 32V50L48 40.5V22.5Z" fill="url(#lrt-face-right)"/>
+  <!-- Inner tensor core -->
+  <path d="M32 25.5L38 29V36L32 39.5L26 36V29L32 25.5Z" fill="#F8FCFE" fill-opacity="0.92"/>
+  <!-- Modality nodes: Vision (cyan), Audio (emerald), Tensor (amber) -->
+  <circle cx="15" cy="15" r="3.4" fill="#008fa6"/>
+  <circle cx="49" cy="15" r="3.2" fill="#10b981"/>
+  <circle cx="49" cy="49" r="3.4" fill="#f59e0b"/>
+</svg>
