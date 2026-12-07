@@ -142,22 +142,22 @@ Built-in `.tflite` metadata and trailing ZIP archives can be inspected directly 
 
 ## Examples
 
-All sample programs compile with `go build ./...`:
+See [examples/README.md](./examples/README.md) for setup instructions, flags, and sample outputs. All sample programs compile with `go build ./...`:
 
 | Command | Description |
 | :--- | :--- |
-| [`examples/quickstart`](./examples/quickstart/main.go) | Opens `testdata/simple_l2_norm.tflite` with `WithAutoFetch` and runs one-shot inference |
-| [`examples/libfetch`](./examples/libfetch/main.go) | Downloads verified LiteRT shared libraries for the current or target platform |
-| [`examples/inspect`](./examples/inspect/main.go) | Prints runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA`, and associated files |
-| [`examples/classify-image`](./examples/classify-image/main.go) | Preprocesses a JPEG/PNG image and outputs Top-K predictions |
-| [`examples/detect-objects`](./examples/detect-objects/main.go) | Runs letterboxed object detection with NMS and unletterboxed bounding boxes |
-| [`examples/video-frames`](./examples/video-frames/main.go) | Demonstrates repeated streaming inference from raw RGB frames |
-| [`examples/classify-audio`](./examples/classify-audio/main.go) | Decodes WAV audio, computes log-mel spectrograms, and classifies events |
-| [`examples/embed`](./examples/embed/main.go) | Runs an embedding model twice and computes L2-normalized cosine similarity |
-| [`examples/embed-search`](./examples/embed-search/main.go) | Loads model bytes with `OpenBytes`, reuses `Runner`, and ranks vectors by cosine similarity |
-| [`examples/zerocopy`](./examples/zerocopy/main.go) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
-| [`examples/low-level`](./examples/low-level/main.go) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
-| [`examples/benchmark`](./examples/benchmark/main.go) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
+| [`examples/quickstart`](./examples/quickstart/README.md) | Opens `testdata/simple_l2_norm.tflite` with `WithAutoFetch` and runs one-shot inference |
+| [`examples/libfetch`](./examples/libfetch/README.md) | Downloads verified LiteRT shared libraries for the current or target platform |
+| [`examples/inspect`](./examples/inspect/README.md) | Prints runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA`, and associated files |
+| [`examples/classify-image`](./examples/classify-image/README.md) | Preprocesses a JPEG/PNG image and outputs Top-K predictions |
+| [`examples/detect-objects`](./examples/detect-objects/README.md) | Runs letterboxed object detection with NMS and unletterboxed bounding boxes |
+| [`examples/video-frames`](./examples/video-frames/README.md) | Demonstrates repeated streaming inference from raw RGB frames |
+| [`examples/classify-audio`](./examples/classify-audio/README.md) | Decodes WAV audio, computes log-mel spectrograms, and classifies events |
+| [`examples/embed`](./examples/embed/README.md) | Runs an embedding model twice and computes L2-normalized cosine similarity |
+| [`examples/embed-search`](./examples/embed-search/README.md) | Loads model bytes with `OpenBytes`, reuses `Runner`, and ranks vectors by cosine similarity |
+| [`examples/zerocopy`](./examples/zerocopy/README.md) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
+| [`examples/low-level`](./examples/low-level/README.md) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
+| [`examples/benchmark`](./examples/benchmark/README.md) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
 
 ## Verification & Benchmarks
 

@@ -1,0 +1,76 @@
+# litert-go Examples
+
+Twelve runnable CLI programs under `examples/` demonstrate model inspection, preprocessing, zero-allocation runners, zero-copy host buffers, low-level runtime control, and benchmarking with LiteRT `2.4.1`.
+
+## Running examples
+
+Every inference example accepts `-lib <dir>` or reads `LITERT_LIB` to locate the LiteRT shared libraries (`libLiteRt.so`, `libLiteRt.dylib`, or `libLiteRt.dll`). When you omit both `-lib` and `LITERT_LIB`, each program resolves the runtime automatically through `litert.WithAutoFetch()` (or `libfetch.Fetch` in `low-level`).
+
+To run an example directly with automatic download and verification:
+
+```sh
+go run ./examples/quickstart
+```
+
+To pre-stage the LiteRT `2.4.1` shared libraries once into a local directory and reuse them across commands:
+
+```sh
+go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+LITERT_LIB="$PWD/.cache/litert-2.4.1" go run ./examples/quickstart
+```
+
+On Windows PowerShell:
+
+```powershell
+go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+$Env:LITERT_LIB = "$PWD\.cache\litert-2.4.1"
+go run ./examples/quickstart
+```
+
+When passing `-lib` on Windows, use an absolute directory path (such as `$PWD\.cache\litert-2.4.1`) or rely on `WithAutoFetch()` so Windows resolves sibling accelerator and shader-compiler DLLs from the same directory.
+
+## Fixture-backed examples
+
+Seven programs run immediately against the compact `.tflite` models included in [testdata/](../testdata/README.md) without downloading external models.
+
+| Example | API surface exercised | Source |
+| :--- | :--- | :--- |
+| [quickstart](./quickstart/README.md) | `litert.Open`, `WithAutoFetch`, `RuntimeABIVersion`, `Engine.Run`, `FirstSlice[float32]` | [main.go](./quickstart/main.go) |
+| [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Signatures`, quantization metadata, `ParsedMetadata`, `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
+| [embed](./embed/README.md) | `Engine.Run`, `FirstSlice[float32]`, `tensor.L2Normalize`, `tensor.CosineSimilarity` | [main.go](./embed/main.go) |
+| [embed-search](./embed-search/README.md) | `litert.OpenBytes`, `Engine.NewRunner`, `WriteSlice`, `ReadSliceInto`, `CosineSimilarity` | [main.go](./embed-search/main.go) |
+| [zerocopy](./zerocopy/README.md) | `AllocHostBuffer[float32]`, `HostBuffer.Buffer`, `litert.NewRunner`, `Runner.Run` | [main.go](./zerocopy/main.go) |
+| [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `ViewRead`/`ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
+| [benchmark](./benchmark/README.md) | `Engine.NewRunner`, warmup and p50/mean/p95 latency, `FullyAccelerated`, `DelegationMetrics` | [main.go](./benchmark/main.go) |
+
+## Runtime fetcher and domain examples
+
+Use `libfetch` for standalone binary downloads and supply your own `.tflite` vision or audio model for the remaining domain programs.
+
+| Example | API surface exercised | Source |
+| :--- | :--- | :--- |
+| [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `WithVersion`, `WithDir`, `WithPlatform`, `WithLogf` | [main.go](./libfetch/main.go) |
+| [classify-image](./classify-image/README.md) | `vision.DecodeBytes`, `ResizeCenterCrop`, `Engine.Run`, embedded labels, `ClassifyTopK` | [main.go](./classify-image/main.go) |
+| [detect-objects](./detect-objects/README.md) | `ResizeLetterbox`, `DecodeDetections`, `tensor.NMS`, `UnletterboxBox` | [main.go](./detect-objects/main.go) |
+| [video-frames](./video-frames/README.md) | `vision.FromRGB`, `Preprocess*` (`InterpBilinear`), `Engine.NewRunner`, `WriteSlice`/`ReadSliceInto` | [main.go](./video-frames/main.go) |
+| [classify-audio](./classify-audio/README.md) | `audio.DecodeWAVBytes`, `PreparePCM`, `MelExtractor`, `Engine.Run`, `ClassifyTopK` | [main.go](./classify-audio/main.go) |
+
+## Included test fixtures
+
+Five `<2 KB` `.tflite` models live in [testdata/](../testdata/README.md) for local smoke runs and tests.
+
+| Fixture | Purpose |
+| :--- | :--- |
+| `testdata/simple_l2_norm.tflite` | Static `[1, 768]` `float32` L2-normalization graph |
+| `testdata/reverse_signature_model.tflite` | Multi-input (`x`, `y`) and multi-output (`sum`, `prod`) signature dispatch |
+| `testdata/simple_add_dynamic_shape.tflite` | Dynamic-shape addition graph for `WithInputShapes` and `ResizeInputNonStrict` |
+| `testdata/simple_quantized_ops.tflite` | Quantized `int16` arithmetic |
+| `testdata/mul_quant.tflite` | Quantized multiplication graph |
+
+## Build verification
+
+Compile every example package from the repository root with a single Go command:
+
+```sh
+go build ./examples/...
+```
