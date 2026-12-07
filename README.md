@@ -3,7 +3,7 @@
 [![CI](https://github.com/vladimirvivien/litert-go/actions/workflows/ci.yml/badge.svg)](https://github.com/vladimirvivien/litert-go/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/vladimirvivien/litert-go.svg)](https://pkg.go.dev/github.com/vladimirvivien/litert-go)
 
-`litert-go` provides Go bindings for Google's **LiteRT** `CompiledModel` C API targeting general-purpose `.tflite` inference—image classification, object detection, video-frame pipelines, audio tagging and speech frontends, embeddings, and custom graphs—without CGO.
+`litert-go` provides Go bindings for Google's **LiteRT** `CompiledModel` runtime for general-purpose on-device `.tflite` inference—image classification, object detection, video-frame pipelines, audio tagging and speech frontends, embeddings, and custom graphs.
 
 Generative `.litertlm` LLM orchestration lives separately in [litertlm-go](https://github.com/vladimirvivien/litertlm-go).
 
@@ -152,7 +152,9 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 | [`examples/classify-image`](./examples/classify-image/README.md) | Preprocesses a JPEG/PNG image and outputs Top-K predictions |
 | [`examples/detect-objects`](./examples/detect-objects/README.md) | Runs letterboxed object detection with NMS and unletterboxed bounding boxes |
 | [`examples/video-frames`](./examples/video-frames/README.md) | Demonstrates repeated streaming inference from raw RGB frames |
+| [`examples/video-annotate`](./examples/video-annotate/README.md) | Filters `stdin` `rgb24` frames with SSD detection + box overlays to `stdout` `rgba` for `ffmpeg` |
 | [`examples/classify-audio`](./examples/classify-audio/README.md) | Decodes WAV audio, computes log-mel spectrograms, and classifies events |
+| [`examples/bert-qa`](./examples/bert-qa/README.md) | Answers questions over local files or remote HTTP/HTTPS documents with MobileBERT QA |
 | [`examples/embed`](./examples/embed/README.md) | Runs an embedding model twice and computes L2-normalized cosine similarity |
 | [`examples/embed-search`](./examples/embed-search/README.md) | Loads model bytes with `OpenBytes`, reuses `Runner`, and ranks vectors by cosine similarity |
 | [`examples/zerocopy`](./examples/zerocopy/README.md) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
@@ -184,7 +186,7 @@ LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
 * [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 12 CLI programs and committed `.tflite` test fixtures
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 14 CLI programs and committed `.tflite` test fixtures
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License

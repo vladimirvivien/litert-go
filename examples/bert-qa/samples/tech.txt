@@ -1,0 +1,5 @@
+Kestrel Cloud announced the general availability of VortexDB 4.2, a distributed time-series database engineered at the company's systems lab in Portland, Oregon. Led by chief architect Nadia Okafor, the six-month engineering effort focused on reducing tail query latency across multi-region telemetry clusters without requiring hardware upgrades.
+
+At the core of the 4.2 release is DeltaPack, a columnar compression codec that groups nanosecond timestamps alongside floating-point gauge deltas. In internal benchmarks running 1.2 billion sensor events per hour, DeltaPack lowered p99 query latency by 43 percent compared to version 4.0 while trimming NVMe storage consumption by nearly a third.
+
+The platform also introduces snapshot replication filters, allowing edge gateways in remote manufacturing plants to stream only anomalous intervals back to central storage. Enterprise customers can deploy VortexDB 4.2 starting October 14, 2027, with automated migration tooling included for existing cluster operators.

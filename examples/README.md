@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Twelve runnable CLI programs under `examples/` demonstrate model inspection, preprocessing, zero-allocation runners, zero-copy host buffers, low-level runtime control, and benchmarking with LiteRT `2.4.1`.
+Fourteen runnable CLI programs under `examples/` demonstrate model inspection, preprocessing, zero-allocation runners, zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1`.
 
 ## Running examples
 
@@ -45,7 +45,7 @@ Seven programs run immediately against the compact `.tflite` models included in 
 
 ## Runtime fetcher and domain examples
 
-Use `libfetch` for standalone binary downloads and supply your own `.tflite` vision or audio model for the remaining domain programs.
+Use `libfetch` for standalone binary downloads and supply your own `.tflite` vision, audio, or text model for the remaining domain programs.
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
@@ -53,7 +53,9 @@ Use `libfetch` for standalone binary downloads and supply your own `.tflite` vis
 | [classify-image](./classify-image/README.md) | `vision.DecodeBytes`, `ResizeCenterCrop`, `Engine.Run`, embedded labels, `ClassifyTopK` | [main.go](./classify-image/main.go) |
 | [detect-objects](./detect-objects/README.md) | `ResizeLetterbox`, `DecodeDetections`, `tensor.NMS`, `UnletterboxBox` | [main.go](./detect-objects/main.go) |
 | [video-frames](./video-frames/README.md) | `vision.FromRGB`, `Preprocess*` (`InterpBilinear`), `Engine.NewRunner`, `WriteSlice`/`ReadSliceInto` | [main.go](./video-frames/main.go) |
+| [video-annotate](./video-annotate/README.md) | `stdin` `rgb24` -> `stdout` `rgba` filter, `Engine.NewRunner`, `ResizeLetterbox`, `DecodeDetections`, `tensor.NMS` | [main.go](./video-annotate/main.go) |
 | [classify-audio](./classify-audio/README.md) | `audio.DecodeWAVBytes`, `PreparePCM`, `MelExtractor`, `Engine.Run`, `ClassifyTopK` | [main.go](./classify-audio/main.go) |
+| [bert-qa](./bert-qa/README.md) | WordPiece tokenization, sliding windows, HTTP/file `-src`, named tensor binding, `Engine.NewRunner` | [main.go](./bert-qa/main.go) |
 
 ## Included test fixtures
 

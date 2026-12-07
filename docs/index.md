@@ -1,5 +1,5 @@
 ---
-title: On-Device AI for Go with LiteRT
+title: On-Device ML for Go with LiteRT
 hide:
   - navigation
   - toc
@@ -11,20 +11,20 @@ hide:
   <span class="lrt-pill lrt-pill--cyan">Go 1.26.2+</span>
   <span class="lrt-pill lrt-pill--emerald">LiteRT 2.4.1+</span>
   <span class="lrt-pill lrt-pill--amber">Linux · macOS · Windows</span>
-  <span class="lrt-pill lrt-pill--violet">Zero CGO</span>
+  <span class="lrt-pill lrt-pill--violet">CPU · GPU · NPU</span>
 </div>
 
-<h1 class="lrt-hero-title">Build Local AI Apps <span class="lrt-gradient-text">Right Inside Go</span></h1>
+<h1 class="lrt-hero-title">Build Go Applications with <span class="lrt-gradient-text">On-Device ML</span></h1>
 
 <p class="lrt-hero-lead">
-  <code>litert-go</code> binds Google's LiteRT <code>CompiledModel</code> C API directly into Go binaries without CGO—powering image classification, object detection, video frame pipelines, audio tagging, vector embeddings, and custom <code>.tflite</code> graphs in-process.
+  <code>litert-go</code> brings Google's LiteRT runtime directly into Go binaries—powering image classification, object detection, video frame pipelines, audio tagging, vector embeddings, and custom <code>.tflite</code> graphs in-process.
 </p>
 
 <div class="lrt-hero-actions" markdown>
 
 [Get Started](getting-started.md){ .md-button .lrt-btn-primary }
 [Follow a Tutorial](tutorials.md){ .md-button .lrt-btn-secondary }
-[Browse 12 Examples](examples.md){ .md-button }
+[Browse Examples](examples.md){ .md-button .lrt-btn-tertiary }
 
 </div>
 
@@ -262,7 +262,7 @@ Ship standalone Go CLIs, edge microservices, and desktop media tools powered by 
 
 ## How It Fits Together
 
-Your Go binary loads the official `libLiteRt` shared library in-process via `purego` and `jupiterrider/ffi`—requiring no C compiler toolchain at build time and no sidecar model server at runtime.
+Your Go binary loads the official `libLiteRt` shared library directly in-process via dynamic FFI (`purego` and `jupiterrider/ffi`), running `.tflite` models locally without a sidecar model server.
 
 ```mermaid
 flowchart LR
@@ -304,7 +304,7 @@ Choose the path that matches your goal.
 
     ---
 
-    Run all 12 CLI tools in `examples/` covering quickstart, fetching, inspection, classification, detection, video, audio, embeddings, zero-copy, low-level APIs, and benchmarking.
+    Run CLI tools in `examples/` covering quickstart, fetching, inspection, classification, detection, video annotation, audio, question answering, embeddings, zero-copy, low-level APIs, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 

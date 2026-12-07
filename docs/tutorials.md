@@ -50,4 +50,4 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
 </div>
 
-Want focused single-command CLI tools instead of guided walkthroughs? Visit the [Examples Gallery](examples.md) to browse all 12 runnable programs under `examples/`.
+Want focused single-command CLI tools instead of guided walkthroughs? Visit the [Examples Gallery](examples.md) to browse the runnable programs under `examples/`.

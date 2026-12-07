@@ -1,5 +1,5 @@
-// Package litert provides Go bindings for the LiteRT 2.4.1 CompiledModel C API
-// without CGO, targeting general-purpose .tflite inference.
+// Package litert provides Go bindings for the LiteRT 2.4.1 CompiledModel
+// runtime, targeting general-purpose on-device .tflite inference.
 package litert
 
 import (

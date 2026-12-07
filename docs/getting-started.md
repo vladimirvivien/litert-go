@@ -1,10 +1,10 @@
 # Getting Started with litert-go
 
-`litert-go` runs `.tflite` machine learning models directly inside Go processes using Google's LiteRT `2.4.1+` shared libraries without CGO. You can provision the native runtime automatically in code or point the loader to an explicit directory on disk.
+`litert-go` runs `.tflite` machine learning models directly inside Go processes using Google's LiteRT `2.4.1+` shared libraries. You can provision the native runtime automatically in code or point the loader to an explicit directory on disk.
 
 !!! tip "Prefer a task-focused walkthrough?"
 
-    Follow the [Tutorials](tutorials.md) to build image classifiers, object detectors, audio taggers, or embedding pipelines, or browse all 12 CLI programs in the [Examples Gallery](examples.md).
+    Follow the [Tutorials](tutorials.md) to build image classifiers, object detectors, audio taggers, or embedding pipelines, or browse the runnable CLI programs in the [Examples Gallery](examples.md).
 
 ---
 
@@ -17,7 +17,7 @@
 go get github.com/vladimirvivien/litert-go@latest
 ```
 
-`litert-go` requires no C compiler (`CGO_ENABLED=0` works out of the box) and adds only `github.com/ebitengine/purego` and `github.com/jupiterrider/ffi` to your `go.mod`.
+Standard `go build` works without a C toolchain (`CGO_ENABLED=0`), loading the prebuilt LiteRT shared library dynamically at runtime.
 
 ---
 
@@ -186,5 +186,5 @@ Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalizatio
 * **High-level APIs and zero-alloc loops** → [Engine & Runner Guide](engine-and-runner.md)
 * **Image, video, audio, and tensor helpers** → [Vision, Audio & Tensor Guide](vision-audio-tensor.md)
 * **Hardware delegation and caches** → [Accelerators & Performance Guide](accelerators-and-performance.md)
-* **All 12 sample programs** → [Examples Gallery](examples.md)
+* **Runnable sample programs** → [Examples Gallery](examples.md)
 * **Common setup fixes** → [Troubleshooting](troubleshooting.md)

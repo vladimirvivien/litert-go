@@ -48,6 +48,13 @@
   --lrt-pill-violet-bg: rgba(124, 58, 237, 0.10);
   --lrt-pill-violet-fg: #5b21b6;
   --lrt-code-shadow: 0 6px 18px -10px rgba(20, 32, 46, 0.14);
+
+  --lrt-btn-tertiary-bg: rgba(0, 143, 166, 0.08);
+  --lrt-btn-tertiary-border: rgba(0, 124, 145, 0.45);
+  --lrt-btn-tertiary-fg: #005a6b;
+  --lrt-btn-tertiary-hover-bg: #007c91;
+  --lrt-btn-tertiary-hover-border: #007c91;
+  --lrt-btn-tertiary-hover-fg: #ffffff;
 }
 
 [data-md-color-scheme="slate"] {
@@ -94,6 +101,13 @@
   --lrt-pill-violet-bg: rgba(167, 139, 250, 0.16);
   --lrt-pill-violet-fg: #ddd6fe;
   --lrt-code-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.58);
+
+  --lrt-btn-tertiary-bg: rgba(34, 211, 238, 0.12);
+  --lrt-btn-tertiary-border: rgba(103, 232, 249, 0.55);
+  --lrt-btn-tertiary-fg: #cffafe;
+  --lrt-btn-tertiary-hover-bg: #22d3ee;
+  --lrt-btn-tertiary-hover-border: #22d3ee;
+  --lrt-btn-tertiary-hover-fg: #0d1422;
 }
 
 /* Signature bottom spectrum ribbon under navigation tabs */
@@ -224,6 +238,10 @@
   letter-spacing: -0.03em !important;
 }
 
+.md-typeset .lrt-hero-title .headerlink {
+  display: none;
+}
+
 .lrt-gradient-text {
   background: linear-gradient(92deg, #007c91 0%, #10b981 52%, #d97706 100%);
   -webkit-background-clip: text;
@@ -264,6 +282,11 @@
   transform: translateY(-2px);
 }
 
+:where([data-md-color-scheme="slate"]) .md-typeset .md-button:where(:not(.md-button--primary)) {
+  color: var(--lrt-cyan);
+  border-color: rgba(34, 211, 238, 0.55);
+}
+
 .lrt-hero-actions .lrt-btn-primary {
   background: linear-gradient(135deg, #008fa6 0%, #10b981 100%);
   border-color: transparent;
@@ -285,6 +308,19 @@
 .lrt-hero-actions .lrt-btn-secondary:hover {
   background: var(--lrt-emerald);
   color: #ffffff !important;
+}
+
+.md-typeset .lrt-hero-actions .lrt-btn-tertiary {
+  background: var(--lrt-btn-tertiary-bg);
+  border-color: var(--lrt-btn-tertiary-border);
+  color: var(--lrt-btn-tertiary-fg) !important;
+}
+
+.md-typeset .lrt-hero-actions .lrt-btn-tertiary:hover,
+.md-typeset .lrt-hero-actions .lrt-btn-tertiary:focus {
+  background: var(--lrt-btn-tertiary-hover-bg);
+  border-color: var(--lrt-btn-tertiary-hover-border);
+  color: var(--lrt-btn-tertiary-hover-fg) !important;
 }
 
 /* ==========================================================================
