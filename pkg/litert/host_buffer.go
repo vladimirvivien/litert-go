@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
@@ -12,9 +13,10 @@ import (
 // HostBuffer pairs a 64-byte-aligned Go-owned TensorBuffer with a typed Go
 // slice view pointing directly to the pinned backing memory.
 type HostBuffer[T Element] struct {
-	buf   *TensorBuffer
-	data  []T
-	shape tensor.Shape
+	buf    *TensorBuffer
+	data   []T
+	shape  tensor.Shape
+	closed atomic.Bool
 }
 
 // AllocHostBuffer allocates 64-byte-aligned backing memory for shape dims and
@@ -57,9 +59,13 @@ func AllocHostBuffer[T Element](dims ...int32) (*HostBuffer[T], error) {
 	}, nil
 }
 
+func (h *HostBuffer[T]) valid() bool {
+	return h != nil && !h.closed.Load() && h.buf.valid()
+}
+
 // Buffer returns the underlying *TensorBuffer, or nil if h is nil or closed.
 func (h *HostBuffer[T]) Buffer() *TensorBuffer {
-	if h == nil {
+	if !h.valid() {
 		return nil
 	}
 	return h.buf
@@ -67,7 +73,7 @@ func (h *HostBuffer[T]) Buffer() *TensorBuffer {
 
 // Data returns the zero-copy typed host slice, valid until Close is called.
 func (h *HostBuffer[T]) Data() []T {
-	if h == nil || h.buf == nil {
+	if !h.valid() {
 		return nil
 	}
 	return h.data
@@ -83,22 +89,25 @@ func (h *HostBuffer[T]) Shape() tensor.Shape {
 
 // Tensor returns a zero-copy shaped Tensor[T] aliasing h.Data().
 func (h *HostBuffer[T]) Tensor() tensor.Tensor[T] {
-	if h == nil || h.buf == nil {
+	if !h.valid() {
 		return tensor.Tensor[T]{}
 	}
 	return tensor.Tensor[T]{
 		Data:  h.data,
-		Shape: h.shape[:len(h.shape):len(h.shape)],
+		Shape: h.shape.Clone(),
 	}
 }
 
 // Close destroys the underlying TensorBuffer and unpins the backing slice.
 func (h *HostBuffer[T]) Close() error {
-	if h == nil || h.buf == nil {
+	if h == nil || h.closed.Swap(true) {
 		return nil
 	}
 	buf := h.buf
 	h.buf = nil
 	h.data = nil
+	if buf == nil {
+		return nil
+	}
 	return buf.Close()
 }

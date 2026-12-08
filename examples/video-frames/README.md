@@ -46,4 +46,4 @@ Processed 30 frames in 420ms (71.4 FPS)
 
 ## Notes
 
-`video-frames` reuses a single `width * height * 3` RGB byte slice and a single `outFloat` slice across every frame iteration, reading back output data whenever the first output tensor element type is `float32`.
+`video-frames` reuses a single `width * height * 3` RGB byte slice and a single `outFloat` slice across every frame iteration, reading back output data whenever the first output tensor element type is `float32`. For streaming video object detection using `pkg/pipeline` bound onto a reusable `litert.Runner`, see [video-annotate](../video-annotate/README.md).

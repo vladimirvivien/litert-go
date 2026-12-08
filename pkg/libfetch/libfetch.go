@@ -16,6 +16,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,26 +25,63 @@ import (
 	"time"
 )
 
+type dirLock struct {
+	ch   chan struct{}
+	refs int
+}
+
 var (
 	dirLocksMu sync.Mutex
-	dirLocks   = make(map[string]*sync.Mutex)
+	dirLocks   = make(map[string]*dirLock)
 )
 
-func lockDir(dir string) func() {
+func lockDir(ctx context.Context, dir string) (func(), error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	key, err := filepath.Abs(dir)
 	if err != nil {
 		key = filepath.Clean(dir)
 	}
-	dirLocksMu.Lock()
-	mu, ok := dirLocks[key]
-	if !ok {
-		mu = &sync.Mutex{}
-		dirLocks[key] = mu
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
 	}
+
+	dirLocksMu.Lock()
+	dl, ok := dirLocks[key]
+	if !ok {
+		dl = &dirLock{ch: make(chan struct{}, 1)}
+		dirLocks[key] = dl
+	}
+	dl.refs++
 	dirLocksMu.Unlock()
 
-	mu.Lock()
-	return mu.Unlock
+	releaseRef := func() {
+		dirLocksMu.Lock()
+		dl.refs--
+		if dl.refs == 0 {
+			delete(dirLocks, key)
+		}
+		dirLocksMu.Unlock()
+	}
+
+	var done <-chan struct{}
+	if ctx != nil {
+		done = ctx.Done()
+	}
+	select {
+	case dl.ch <- struct{}{}:
+	case <-done:
+		releaseRef()
+		return nil, ctx.Err()
+	}
+
+	return func() {
+		<-dl.ch
+		releaseRef()
+	}, nil
 }
 
 // DefaultVersion is the LiteRT prebuilt release targeted by litert-go.
@@ -153,13 +191,16 @@ var (
 
 func sharedHTTPClient() *http.Client {
 	defaultClientOnce.Do(func() {
-		defaultClient = &http.Client{
-			Transport: &http.Transport{
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 30 * time.Second,
-				IdleConnTimeout:       60 * time.Second,
-			},
+		var tr *http.Transport
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = base.Clone()
+		} else {
+			tr = &http.Transport{Proxy: http.ProxyFromEnvironment}
 		}
+		tr.TLSHandshakeTimeout = 15 * time.Second
+		tr.ResponseHeaderTimeout = 30 * time.Second
+		tr.IdleConnTimeout = 60 * time.Second
+		defaultClient = &http.Client{Transport: tr}
 	})
 	return defaultClient
 }
@@ -167,6 +208,12 @@ func sharedHTTPClient() *http.Client {
 // Fetch downloads and verifies the LiteRT shared libraries into c.dir (or the
 // default cache directory) and returns the resulting directory path.
 func Fetch(ctx context.Context, opts ...Option) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	c := config{
 		version:        DefaultVersion,
 		bucketBaseURL:  defaultBucketBaseURL,
@@ -180,6 +227,9 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 		if o != nil {
 			o(&c)
 		}
+	}
+	if c.logf == nil {
+		c.logf = func(string, ...any) {}
 	}
 	if c.client == nil {
 		c.client = sharedHTTPClient()
@@ -198,10 +248,16 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 		}
 		c.dir = d
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return "", fmt.Errorf("libfetch: mkdir %q: %w", c.dir, err)
 	}
-	unlock := lockDir(c.dir)
+	unlock, err := lockDir(ctx, c.dir)
+	if err != nil {
+		return "", err
+	}
 	defer unlock()
 
 	prefix := fmt.Sprintf("binaries/%s/%s/", c.version, c.platform)
@@ -213,7 +269,7 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 	libs := 0
 	for _, f := range items {
 		rel := strings.TrimPrefix(f.Name, prefix)
-		if rel == "" || strings.ContainsRune(rel, '/') || !isSharedLib(rel) {
+		if rel == "" || strings.ContainsAny(rel, `/\`) || rel == "." || rel == ".." || filepath.Base(rel) != rel || !isSharedLib(rel) {
 			continue
 		}
 		libs++
@@ -248,40 +304,61 @@ type bucketObject struct {
 }
 
 func listRelease(ctx context.Context, c *config, prefix string) ([]bucketObject, error) {
-	listURL := fmt.Sprintf("%s/storage/v1/b/litert/o?prefix=%s", strings.TrimRight(c.storageAPIBase, "/"), prefix)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("libfetch: list %s: %w", listURL, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+	baseURL := strings.TrimRight(c.storageAPIBase, "/") + "/storage/v1/b/litert/o"
+	var all []bucketObject
+	pageToken := ""
+	for {
+		q := url.Values{
+			"prefix":    {prefix},
+			"delimiter": {"/"},
+		}
+		if pageToken != "" {
+			q.Set("pageToken", pageToken)
+		}
+		listURL := baseURL + "?" + q.Encode()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("libfetch: list %s: %w", listURL, err)
+		}
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("libfetch: GET %s: %s", listURL, resp.Status)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("libfetch: GET %s: %s", listURL, resp.Status)
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("libfetch: read listing: %w", readErr)
+		}
+		var listing struct {
+			Items         []bucketObject `json:"items"`
+			NextPageToken string         `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(body, &listing); err != nil {
+			return nil, fmt.Errorf("libfetch: decode listing: %w", err)
+		}
+		all = append(all, listing.Items...)
+		if listing.NextPageToken == "" {
+			break
+		}
+		pageToken = listing.NextPageToken
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("libfetch: read listing: %w", err)
-	}
-	var listing struct {
-		Items []bucketObject `json:"items"`
-	}
-	if err := json.Unmarshal(body, &listing); err != nil {
-		return nil, fmt.Errorf("libfetch: decode listing: %w", err)
-	}
-	if len(listing.Items) == 0 {
+	if len(all) == 0 {
 		return nil, fmt.Errorf("libfetch: no artifacts under %s", prefix)
 	}
-	return listing.Items, nil
+	return all, nil
 }
 
 func fetchObject(ctx context.Context, c *config, name string, f bucketObject) error {
 	want, err := base64.StdEncoding.DecodeString(f.MD5Hash)
 	if err != nil {
 		return fmt.Errorf("libfetch: %s: decode md5: %w", name, err)
+	}
+	if len(want) != md5.Size {
+		return fmt.Errorf("libfetch: %s: invalid md5 length %d", name, len(want))
 	}
 	dst := filepath.Join(c.dir, name)
 	if ok, matchErr := fileMD5Matches(dst, want); matchErr == nil && ok {
@@ -305,13 +382,8 @@ func fetchObject(ctx context.Context, c *config, name string, f bucketObject) er
 		return fmt.Errorf("libfetch: GET %s: %s", objURL, resp.Status)
 	}
 
-	sum, err := streamToAtomicFile(c.dir, dst, resp.Body, md5.New(), 0o755)
-	if err != nil {
+	if _, err := streamToAtomicFile(c.dir, dst, resp.Body, md5.New(), want, 0o755); err != nil {
 		return fmt.Errorf("libfetch: %s: %w", name, err)
-	}
-	if !bytes.Equal(sum, want) {
-		_ = os.Remove(dst)
-		return fmt.Errorf("libfetch: %s: md5 mismatch", name)
 	}
 	return nil
 }
@@ -372,7 +444,7 @@ func fetchDXC(ctx context.Context, c *config) error {
 			return fmt.Errorf("libfetch: dxc missing %s: %w", entry, err)
 		}
 		dst := filepath.Join(c.dir, n)
-		dllSum, copyErr := streamToAtomicFile(c.dir, dst, rc, sha256.New(), 0o755)
+		dllSum, copyErr := streamToAtomicFile(c.dir, dst, rc, sha256.New(), nil, 0o755)
 		_ = rc.Close()
 		if copyErr != nil {
 			return fmt.Errorf("libfetch: dxc extract %s: %w", n, copyErr)
@@ -381,7 +453,7 @@ func fetchDXC(ctx context.Context, c *config) error {
 	}
 
 	manifestPath := filepath.Join(c.dir, dxcManifestName)
-	if _, err := streamToAtomicFile(c.dir, manifestPath, strings.NewReader(manifest.String()), sha256.New(), 0o644); err != nil {
+	if _, err := streamToAtomicFile(c.dir, manifestPath, strings.NewReader(manifest.String()), sha256.New(), nil, 0o644); err != nil {
 		return fmt.Errorf("libfetch: dxc manifest: %w", err)
 	}
 	return nil
@@ -445,7 +517,7 @@ func fileHashMatches(path string, h hash.Hash, want []byte) (bool, error) {
 	return bytes.Equal(h.Sum(nil), want), nil
 }
 
-func streamToAtomicFile(dir, dst string, src io.Reader, h hash.Hash, mode os.FileMode) ([]byte, error) {
+func streamToAtomicFile(dir, dst string, src io.Reader, h hash.Hash, expectedSum []byte, mode os.FileMode) ([]byte, error) {
 	tmp, err := os.CreateTemp(dir, ".litert-fetch-*.tmp")
 	if err != nil {
 		return nil, err
@@ -469,9 +541,13 @@ func streamToAtomicFile(dir, dst string, src io.Reader, h hash.Hash, mode os.Fil
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
+	sum := h.Sum(nil)
+	if len(expectedSum) > 0 && !bytes.Equal(sum, expectedSum) {
+		return nil, fmt.Errorf("checksum mismatch")
+	}
 	if err := os.Rename(tmpPath, dst); err != nil {
 		return nil, err
 	}
 	renamed = true
-	return h.Sum(nil), nil
+	return sum, nil
 }

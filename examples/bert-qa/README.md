@@ -305,5 +305,5 @@ For related text, embedding, and model inspection examples, see:
 
 - [inspect](../inspect/README.md) — print model signatures, input/output tensor names, quantization metadata, and embedded files
 - [embed](../embed/README.md) — compute normalized embeddings and cosine similarity across runs
-- [embed-search](../embed-search/README.md) — rank document vectors with a reusable `litert.Runner`
+- [embed-search](../embed-search/README.md) — rank document vectors with `pkg/pipeline` over a reusable `litert.Runner`
 - [quickstart](../quickstart/README.md) — open a fixture model with `litert.WithAutoFetch()` and run one-shot inference

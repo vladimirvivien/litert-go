@@ -90,10 +90,13 @@ func Scores(opts ...ScoreOption) OutputSpec[[]vision.Classification] {
 	return OutputSpec[[]vision.Classification]{
 		bind: func(bc bindContext) (boundOutput[[]vision.Classification], error) {
 			if cfg.hasTopK && cfg.topK <= 0 {
-				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: TopK must be positive, got %d", cfg.topK)
+				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: %w: TopK must be positive, got %d", litert.ErrInvalidArgument, cfg.topK)
+			}
+			if cfg.mode != ScoreAuto && cfg.mode != ScoreSoftmax && cfg.mode != ScoreRaw {
+				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: %w: invalid ScoreMode %d", litert.ErrInvalidArgument, cfg.mode)
 			}
 			if cfg.hasMinScore && math.IsNaN(float64(cfg.minScore)) {
-				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: MinScore must not be NaN")
+				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: %w: MinScore must not be NaN", litert.ErrInvalidArgument)
 			}
 
 			sp, idx, err := resolveTensorSpec(bc.sig.outputs, cfg.tensor, "output")
@@ -105,7 +108,7 @@ func Scores(opts ...ScoreOption) OutputSpec[[]vision.Classification] {
 			switch dtype {
 			case litert.ElementFloat32, litert.ElementUInt8, litert.ElementInt8:
 			default:
-				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: unsupported score tensor element type %s on %q", dtype, sp.Name)
+				return boundOutput[[]vision.Classification]{}, fmt.Errorf("pipeline: %w: unsupported score tensor element type %s on %q", litert.ErrInvalidArgument, dtype, sp.Name)
 			}
 
 			labels, labelSrc, err := resolveLabels(cfg.labels, cfg.labelsFile, bc.meta, idx)
@@ -117,9 +120,12 @@ func Scores(opts ...ScoreOption) OutputSpec[[]vision.Classification] {
 			thresh := cfg.minScore
 			threshSrc := "explicit"
 			if !hasThresh && bc.meta != nil && idx < len(bc.meta.Outputs) && bc.meta.Outputs[idx].ScoreThresholding != nil {
-				hasThresh = true
-				thresh = bc.meta.Outputs[idx].ScoreThresholding.GlobalThreshold
-				threshSrc = "metadata"
+				metaThresh := bc.meta.Outputs[idx].ScoreThresholding.GlobalThreshold
+				if !math.IsNaN(float64(metaThresh)) {
+					hasThresh = true
+					thresh = metaThresh
+					threshSrc = "metadata"
+				}
 			}
 
 			q := tensor.QuantParams{
@@ -142,7 +148,7 @@ func Scores(opts ...ScoreOption) OutputSpec[[]vision.Classification] {
 					cls := vision.ClassifyTopK(scores, labels, cfg.topK)
 					if hasThresh && len(cls) > 0 {
 						cls = slices.DeleteFunc(cls, func(c vision.Classification) bool {
-							return c.Score < thresh
+							return !(c.Score >= thresh)
 						})
 					}
 					return cls, nil

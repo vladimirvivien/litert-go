@@ -191,7 +191,7 @@ func TestExternalTensorBindingValidationAndPinRetention(t *testing.T) {
 
 	// Verify openConfig cloning of externalBindings.
 	cfg := openConfig{accel: AccelCPU}
-	WithExternalTensorBinding("s", "t", payload)(&cfg)
+	WithExternalTensorBinding("s", "t", payload).applyOpen(&cfg)
 	cloned := cfg.clone()
 	cfg.externalBindings[0].tensorName = "mutated"
 	if cloned.externalBindings[0].tensorName != "t" {

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +31,7 @@ func getOpaqueNoopFree() uintptr {
 type Options struct {
 	syms         *capi.Symbols
 	handle       uintptr
+	mu           sync.Mutex
 	pin          runtime.Pinner
 	retained     [][]byte
 	externalPins []*pinnedHostRef
@@ -115,6 +115,12 @@ func (o *Options) HardwareAccelerators() (Accelerator, error) {
 // AddOpaqueOption attaches a typed opaque payload under identifier. The
 // identifier and payload bytes are pinned and owned by Options until Close.
 func (o *Options) AddOpaqueOption(identifier, payload string) error {
+	if o == nil {
+		return ErrClosed
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
 	if !o.valid() {
 		return ErrClosed
 	}
@@ -124,12 +130,11 @@ func (o *Options) AddOpaqueOption(identifier, payload string) error {
 
 	idBytes := capi.CBytes(identifier)
 	payloadBytes := capi.CBytes(payload)
-	o.pin.Pin(&idBytes[0])
-	o.pin.Pin(&payloadBytes[0])
-	o.retained = append(o.retained, idBytes, payloadBytes)
 
 	var callPin runtime.Pinner
 	defer callPin.Unpin()
+	callPin.Pin(&idBytes[0])
+	callPin.Pin(&payloadBytes[0])
 
 	idPtr := unsafe.Pointer(&idBytes[0])
 	payloadPtr := unsafe.Pointer(&payloadBytes[0])
@@ -158,6 +163,10 @@ func (o *Options) AddOpaqueOption(identifier, payload string) error {
 		_ = o.syms.DestroyOpaqueOptions.CallVoid(capi.Ptr(&callPin, &opaque))
 		return err
 	}
+
+	o.pin.Pin(&idBytes[0])
+	o.pin.Pin(&payloadBytes[0])
+	o.retained = append(o.retained, idBytes, payloadBytes)
 	return nil
 }
 
@@ -165,6 +174,12 @@ func (o *Options) AddOpaqueOption(identifier, payload string) error {
 // inside signatureName. The backing slice remains pinned until this Options and
 // any CompiledModel created from it are closed.
 func (o *Options) AddExternalTensorBinding(signatureName, tensorName string, data []byte) error {
+	if o == nil {
+		return ErrClosed
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
 	if !o.valid() {
 		return ErrClosed
 	}
@@ -206,26 +221,57 @@ func (o *Options) AddExternalTensorBinding(signatureName, tensorName string, dat
 	return nil
 }
 
-// Close destroys the Options handle and unpins retained option payloads.
-func (o *Options) Close() error {
-	if o == nil || o.closed.Swap(true) {
+func (o *Options) retainExternalPins() []*pinnedHostRef {
+	if o == nil {
 		return nil
 	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed.Load() || len(o.externalPins) == 0 {
+		return nil
+	}
+	out := make([]*pinnedHostRef, len(o.externalPins))
+	for i, ref := range o.externalPins {
+		ref.retain()
+		out[i] = ref
+	}
+	return out
+}
+
+// Close destroys the Options handle and unpins retained option payloads.
+func (o *Options) Close() error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	if o.closed.Swap(true) {
+		o.mu.Unlock()
+		return nil
+	}
+	h := o.handle
+	syms := o.syms
+	extPins := o.externalPins
+	o.externalPins = nil
+	o.mu.Unlock()
+
 	untrackHandle(o)
 
 	var err error
-	if o.handle != 0 && o.syms != nil {
+	if h != 0 && syms != nil {
 		var pin runtime.Pinner
-		h := o.handle
-		err = statusErr("LiteRtDestroyOptions", 0, o.syms.DestroyOptions.CallVoid(capi.Ptr(&pin, &h)))
+		hh := h
+		err = statusErr("LiteRtDestroyOptions", 0, syms.DestroyOptions.CallVoid(capi.Ptr(&pin, &hh)))
 		pin.Unpin()
 	}
+
+	o.mu.Lock()
 	o.pin.Unpin()
 	o.retained = nil
-	for _, ref := range o.externalPins {
+	o.mu.Unlock()
+
+	for _, ref := range extPins {
 		ref.release()
 	}
-	o.externalPins = nil
 	return err
 }
 
@@ -259,6 +305,9 @@ func (c CPUOptions) Validate() error {
 	if c.WeightCachePath != "" && c.WeightCacheFileDesc != nil {
 		return &Error{Op: "CPUOptions", Sentinel: ErrInvalidArgument, Msg: "cannot set both WeightCachePath and WeightCacheFileDesc"}
 	}
+	if c.WeightCacheFileDesc != nil && *c.WeightCacheFileDesc < 0 {
+		return &Error{Op: "CPUOptions", Sentinel: ErrInvalidArgument, Msg: "weight_cache_file_descriptor cannot be negative"}
+	}
 	return nil
 }
 
@@ -269,7 +318,7 @@ func (c CPUOptions) ToTOML() (string, error) {
 	}
 	var b strings.Builder
 	if c.KernelMode != "" {
-		fmt.Fprintf(&b, "kernel_mode = %s\n", strconv.Quote(string(c.KernelMode)))
+		fmt.Fprintf(&b, "kernel_mode = %s\n", tomlQuote(string(c.KernelMode)))
 	}
 	if c.NumThreads > 0 {
 		fmt.Fprintf(&b, "num_threads = %d\n", c.NumThreads)
@@ -281,7 +330,7 @@ func (c CPUOptions) ToTOML() (string, error) {
 		fmt.Fprintf(&b, "hint_fully_delegated_to_single_delegate = %t\n", *c.HintSingleDelegate)
 	}
 	if c.WeightCachePath != "" {
-		fmt.Fprintf(&b, "weight_cache_file_path = %s\n", strconv.Quote(c.WeightCachePath))
+		fmt.Fprintf(&b, "weight_cache_file_path = %s\n", tomlQuote(c.WeightCachePath))
 	}
 	if c.WeightCacheFileDesc != nil {
 		fmt.Fprintf(&b, "weight_cache_file_descriptor = %d\n", *c.WeightCacheFileDesc)
@@ -291,6 +340,9 @@ func (c CPUOptions) ToTOML() (string, error) {
 
 // AddCPUOptions attaches validated CPU options under identifier "xnnpack".
 func (o *Options) AddCPUOptions(cfg CPUOptions) error {
+	if !o.valid() {
+		return ErrClosed
+	}
 	toml, err := cfg.ToTOML()
 	if err != nil {
 		return err
@@ -413,6 +465,12 @@ func (g GPUOptions) Validate() error {
 	if g.NumThreadsToCompile != nil && *g.NumThreadsToCompile < 0 {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "num_threads_to_compile cannot be negative"}
 	}
+	if g.ProgramCacheFD != nil && *g.ProgramCacheFD < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "program_cache_fd cannot be negative"}
+	}
+	if g.WeightCacheFD != nil && *g.WeightCacheFD < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "weight_cache_fd cannot be negative"}
+	}
 	return nil
 }
 
@@ -442,7 +500,7 @@ func (g GPUOptions) ToTOML() (string, error) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(strconv.Quote(pat))
+			b.WriteString(tomlQuote(pat))
 		}
 		b.WriteString("]\n")
 	}
@@ -467,6 +525,9 @@ func (g GPUOptions) ToTOML() (string, error) {
 
 // AddGPUOptions attaches validated GPU options under identifier "gpu_options".
 func (o *Options) AddGPUOptions(cfg GPUOptions) error {
+	if !o.valid() {
+		return ErrClosed
+	}
 	toml, err := cfg.ToTOML()
 	if err != nil {
 		return err
@@ -494,10 +555,18 @@ type RuntimeOptions struct {
 	DisableDelegateClustering      *bool
 }
 
+// Validate checks RuntimeOptions constraints.
+func (r RuntimeOptions) Validate() error {
+	if r.ErrorReporterMode != nil && (*r.ErrorReporterMode < ErrorReporterNone || *r.ErrorReporterMode > ErrorReporterBuffer) {
+		return &Error{Op: "RuntimeOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid error reporter mode %d", *r.ErrorReporterMode)}
+	}
+	return nil
+}
+
 // ToTOML serializes RuntimeOptions using LiteRT's "runtime_options_string" schema.
 func (r RuntimeOptions) ToTOML() (string, error) {
-	if r.ErrorReporterMode != nil && (*r.ErrorReporterMode < ErrorReporterNone || *r.ErrorReporterMode > ErrorReporterBuffer) {
-		return "", &Error{Op: "RuntimeOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid error reporter mode %d", *r.ErrorReporterMode)}
+	if err := r.Validate(); err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	writeTOMLBool(&b, "enable_profiling", r.EnableProfiling)
@@ -509,6 +578,9 @@ func (r RuntimeOptions) ToTOML() (string, error) {
 
 // AddRuntimeOptions attaches runtime options under "runtime_options_string".
 func (o *Options) AddRuntimeOptions(cfg RuntimeOptions) error {
+	if !o.valid() {
+		return ErrClosed
+	}
 	toml, err := cfg.ToTOML()
 	if err != nil {
 		return err
@@ -539,6 +611,38 @@ func writeTOMLEnum[T ~int](b *strings.Builder, key string, v *T) {
 
 func writeTOMLString(b *strings.Builder, key, v string) {
 	if v != "" {
-		fmt.Fprintf(b, "%s = %s\n", key, strconv.Quote(v))
+		fmt.Fprintf(b, "%s = %s\n", key, tomlQuote(v))
 	}
+}
+
+func tomlQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

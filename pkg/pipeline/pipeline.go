@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +31,8 @@ type sigSelector struct {
 }
 
 type pipelineConfig struct {
-	sig sigSelector
+	sig         sigSelector
+	inputShapes map[string]tensor.Shape
 }
 
 // Option configures Pipeline construction in New.
@@ -49,6 +51,33 @@ func WithSignatureIndex(index int) Option {
 	return func(c *pipelineConfig) {
 		c.sig.hasIndex = true
 		c.sig.index = index
+	}
+}
+
+// WithInputShapes specifies static runtime shapes keyed by input tensor name
+// for Engine- and RunnerPool-backed pipelines.
+func WithInputShapes(shapes map[string]tensor.Shape) Option {
+	return func(c *pipelineConfig) {
+		if len(shapes) == 0 {
+			return
+		}
+		if c.inputShapes == nil {
+			c.inputShapes = make(map[string]tensor.Shape, len(shapes))
+		}
+		for k, v := range shapes {
+			c.inputShapes[k] = v.Clone()
+		}
+	}
+}
+
+// WithInputShape specifies a static runtime shape for a single named input
+// tensor on Engine- and RunnerPool-backed pipelines.
+func WithInputShape(name string, dims ...int32) Option {
+	return func(c *pipelineConfig) {
+		if c.inputShapes == nil {
+			c.inputShapes = make(map[string]tensor.Shape, 1)
+		}
+		c.inputShapes[name] = tensor.Shape(dims).Clone()
 	}
 }
 
@@ -86,6 +115,7 @@ func (o TensorOption) applyEmbedding(c *embeddingCfg) { c.tensor = o.sel }
 type LabelsOption struct {
 	labels []string
 	file   string
+	isFile bool
 }
 
 // Labels sets explicit class labels ordered by class index.
@@ -96,17 +126,29 @@ func Labels(labels []string) LabelsOption {
 // LabelsFile reads newline-delimited class labels from path. An empty path is a
 // no-op and falls back to explicit Labels or embedded TFLITE_METADATA labels.
 func LabelsFile(path string) LabelsOption {
-	return LabelsOption{file: path}
+	return LabelsOption{file: path, isFile: true}
 }
 
 func (o LabelsOption) applyScore(c *scoreCfg) {
+	if o.isFile {
+		if o.file != "" {
+			c.labelsFile = o.file
+		}
+		return
+	}
 	c.labels = slices.Clone(o.labels)
-	c.labelsFile = o.file
+	c.labelsFile = ""
 }
 
 func (o LabelsOption) applySSD(c *ssdCfg) {
+	if o.isFile {
+		if o.file != "" {
+			c.labelsFile = o.file
+		}
+		return
+	}
 	c.labels = slices.Clone(o.labels)
-	c.labelsFile = o.file
+	c.labelsFile = ""
 }
 
 type sigInfo struct {
@@ -213,16 +255,23 @@ type execCtx struct {
 type runMeta struct {
 	hasLetterbox bool
 	letterbox    vision.LetterboxInfo
+	dstW         int
+	dstH         int
+	prepared     any
 }
 
 type bindContext struct {
-	sig  *sigInfo
-	meta *litert.ModelMetadata
+	sig       *sigInfo
+	meta      *litert.ModelMetadata
+	canResize bool
 }
 
 type boundInput[In any] struct {
-	write func(ec *execCtx, rm *runMeta, in In) error
-	desc  string
+	staticShapes map[string]tensor.Shape
+	dynamicInput string
+	prepare      func(in In) (shapes map[string]tensor.Shape, prepared any, err error)
+	write        func(ec *execCtx, rm *runMeta, in In) error
+	desc         string
 }
 
 type boundOutput[Out any] struct {
@@ -241,8 +290,9 @@ type OutputSpec[Out any] struct {
 }
 
 type resolvedExecutor struct {
-	sig *sigInfo
-	run func(ctx context.Context, fn func(*execCtx) error) error
+	sig       *sigInfo
+	canResize bool
+	run       func(ctx context.Context, shapes map[string]tensor.Shape, fn func(*execCtx) error) error
 }
 
 type internalExecutor interface {
@@ -253,25 +303,27 @@ type internalExecutor interface {
 // Pipeline binds an Executor to typed input/output stages for imperative execution.
 // Pipeline borrows exec and has no separate Close lifecycle.
 type Pipeline[In, Out any] struct {
-	exec     *resolvedExecutor
-	inIndex  map[string]int
-	outIndex map[string]int
-	write    func(*execCtx, *runMeta, In) error
-	read     func(*execCtx, *runMeta) (Out, error)
-	desc     string
+	exec         *resolvedExecutor
+	inIndex      map[string]int
+	outIndex     map[string]int
+	staticShapes map[string]tensor.Shape
+	prepare      func(In) (map[string]tensor.Shape, any, error)
+	write        func(*execCtx, *runMeta, In) error
+	read         func(*execCtx, *runMeta) (Out, error)
+	desc         string
 }
 
 // New resolves signature specs and model metadata from exec, binds in and out,
 // and returns a reusable, concurrency-safe (when backed by a RunnerPool) Pipeline.
 func New[In, Out any](exec Executor, in InputSpec[In], out OutputSpec[Out], opts ...Option) (*Pipeline[In, Out], error) {
 	if exec == nil {
-		return nil, errors.New("pipeline: nil executor")
+		return nil, fmt.Errorf("pipeline: %w: nil executor", litert.ErrInvalidArgument)
 	}
 	if in.bind == nil {
-		return nil, errors.New("pipeline: uninitialized InputSpec")
+		return nil, fmt.Errorf("pipeline: %w: uninitialized InputSpec", litert.ErrInvalidArgument)
 	}
 	if out.bind == nil {
-		return nil, errors.New("pipeline: uninitialized OutputSpec")
+		return nil, fmt.Errorf("pipeline: %w: uninitialized OutputSpec", litert.ErrInvalidArgument)
 	}
 
 	var cfg pipelineConfig
@@ -281,10 +333,10 @@ func New[In, Out any](exec Executor, in InputSpec[In], out OutputSpec[Out], opts
 		}
 	}
 	if cfg.sig.hasKey && cfg.sig.hasIndex {
-		return nil, errors.New("pipeline: cannot combine WithSignature and WithSignatureIndex")
+		return nil, fmt.Errorf("pipeline: %w: cannot combine WithSignature and WithSignatureIndex", litert.ErrInvalidArgument)
 	}
 	if cfg.sig.hasIndex && cfg.sig.index < 0 {
-		return nil, fmt.Errorf("pipeline: negative signature index %d", cfg.sig.index)
+		return nil, fmt.Errorf("pipeline: %w: negative signature index %d", litert.ErrInvalidArgument, cfg.sig.index)
 	}
 
 	resolved, err := resolveExecutor(exec, cfg.sig)
@@ -292,29 +344,85 @@ func New[In, Out any](exec Executor, in InputSpec[In], out OutputSpec[Out], opts
 		return nil, err
 	}
 
+	effectiveSig := cloneSigInfo(resolved.sig)
+	var staticShapes map[string]tensor.Shape
+	if len(cfg.inputShapes) > 0 {
+		staticShapes = make(map[string]tensor.Shape, len(cfg.inputShapes))
+		for name, dims := range cfg.inputShapes {
+			idx := findInputIndex(effectiveSig.inputs, name)
+			if idx < 0 {
+				return nil, fmt.Errorf("pipeline: %w: unknown input tensor %q in WithInputShapes", litert.ErrInvalidArgument, name)
+			}
+			if dims.IsDynamic() {
+				return nil, fmt.Errorf("pipeline: %w: WithInputShapes[%q] contains dynamic dimension %s", litert.ErrInvalidArgument, name, dims.String())
+			}
+			if !resolved.canResize {
+				if !effectiveSig.inputs[idx].Type.Shape.Equal(dims) {
+					return nil, fmt.Errorf("pipeline: %w: cannot resize fixed *litert.Runner input %q from %s to %s; pass WithInputShapes to Engine.NewRunner or use *litert.Engine or *litert.RunnerPool",
+						litert.ErrInvalidArgument, name, effectiveSig.inputs[idx].Type.Shape.String(), dims.String())
+				}
+				continue
+			}
+			effectiveSig.inputs[idx].Type.Shape = dims.Clone()
+			effectiveSig.inputs[idx].Type.Unranked = false
+			staticShapes[name] = dims.Clone()
+		}
+	}
+
 	meta, metaErr := exec.ParsedMetadata()
 	if metaErr != nil {
-		if errors.Is(metaErr, litert.ErrClosed) {
+		if errors.Is(metaErr, litert.ErrNotFound) || errors.Is(metaErr, litert.ErrUnsupported) {
+			meta = nil
+		} else {
 			return nil, metaErr
 		}
+	}
+	// TFLITE_METADATA only describes subgraph 0; avoid misapplying it to other signatures.
+	if effectiveSig.index != 0 {
 		meta = nil
 	}
 
-	bc := bindContext{sig: resolved.sig, meta: meta}
+	bc := bindContext{sig: effectiveSig, meta: meta, canResize: resolved.canResize}
 	bIn, err := in.bind(bc)
 	if err != nil {
 		return nil, err
 	}
+	if len(bIn.staticShapes) > 0 {
+		if !resolved.canResize {
+			return nil, fmt.Errorf("pipeline: %w: executor cannot resize dynamic inputs; pass WithInputShapes to Engine.NewRunner or use *litert.Engine or *litert.RunnerPool", litert.ErrInvalidArgument)
+		}
+		if staticShapes == nil {
+			staticShapes = make(map[string]tensor.Shape, len(bIn.staticShapes))
+		}
+		for name, dims := range bIn.staticShapes {
+			staticShapes[name] = dims.Clone()
+			if idx := findInputIndex(effectiveSig.inputs, name); idx >= 0 {
+				effectiveSig.inputs[idx].Type.Shape = dims.Clone()
+				effectiveSig.inputs[idx].Type.Unranked = false
+			}
+		}
+	}
+
+	for _, sp := range effectiveSig.inputs {
+		if sp.Name == bIn.dynamicInput && bIn.prepare != nil {
+			continue
+		}
+		if sp.Type.IsDynamic() {
+			return nil, fmt.Errorf("pipeline: %w: dynamic input %q (%s) requires WithInputShape or WithInputShapes",
+				litert.ErrInvalidArgument, sp.Name, sp.Type.Shape.String())
+		}
+	}
+
 	bOut, err := out.bind(bc)
 	if err != nil {
 		return nil, err
 	}
 
-	inIndex := makeTensorIndex(resolved.sig.inputs)
-	outIndex := makeTensorIndex(resolved.sig.outputs)
+	inIndex := makeTensorIndex(effectiveSig.inputs)
+	outIndex := makeTensorIndex(effectiveSig.outputs)
 
 	var desc strings.Builder
-	fmt.Fprintf(&desc, "signature=%s", resolved.sig.key)
+	fmt.Fprintf(&desc, "signature=%s", effectiveSig.key)
 	if bIn.desc != "" {
 		desc.WriteString(" | in: ")
 		desc.WriteString(bIn.desc)
@@ -324,13 +432,19 @@ func New[In, Out any](exec Executor, in InputSpec[In], out OutputSpec[Out], opts
 		desc.WriteString(bOut.desc)
 	}
 
+	if len(staticShapes) == 0 {
+		staticShapes = nil
+	}
+
 	return &Pipeline[In, Out]{
-		exec:     resolved,
-		inIndex:  inIndex,
-		outIndex: outIndex,
-		write:    bIn.write,
-		read:     bOut.read,
-		desc:     desc.String(),
+		exec:         resolved,
+		inIndex:      inIndex,
+		outIndex:     outIndex,
+		staticShapes: staticShapes,
+		prepare:      bIn.prepare,
+		write:        bIn.write,
+		read:         bOut.read,
+		desc:         desc.String(),
 	}, nil
 }
 
@@ -338,7 +452,7 @@ func New[In, Out any](exec Executor, in InputSpec[In], out OutputSpec[Out], opts
 func (p *Pipeline[In, Out]) Run(ctx context.Context, input In) (Out, error) {
 	var zero Out
 	if p == nil || p.exec == nil || p.write == nil || p.read == nil {
-		return zero, errors.New("pipeline: nil pipeline")
+		return zero, fmt.Errorf("pipeline: %w: nil pipeline", litert.ErrInvalidArgument)
 	}
 	if ctx != nil {
 		if cErr := ctx.Err(); cErr != nil {
@@ -346,11 +460,31 @@ func (p *Pipeline[In, Out]) Run(ctx context.Context, input In) (Out, error) {
 		}
 	}
 
+	shapes := p.staticShapes
+	var prepared any
+	if p.prepare != nil {
+		runShapes, prep, pErr := p.prepare(input)
+		if pErr != nil {
+			return zero, pErr
+		}
+		prepared = prep
+		switch {
+		case len(runShapes) == 0:
+		case len(p.staticShapes) == 0:
+			shapes = runShapes
+		default:
+			merged := make(map[string]tensor.Shape, len(p.staticShapes)+len(runShapes))
+			maps.Copy(merged, p.staticShapes)
+			maps.Copy(merged, runShapes)
+			shapes = merged
+		}
+	}
+
 	var out Out
-	if err := p.exec.run(ctx, func(ec *execCtx) error {
+	if err := p.exec.run(ctx, shapes, func(ec *execCtx) error {
 		ec.inIndex = p.inIndex
 		ec.outIndex = p.outIndex
-		var rm runMeta
+		rm := runMeta{prepared: prepared}
 		if wErr := p.write(ec, &rm, input); wErr != nil {
 			return wErr
 		}
@@ -384,16 +518,23 @@ func resolveExecutor(exec Executor, sel sigSelector) (*resolvedExecutor, error) 
 		if v == nil || v.Model() == nil {
 			return nil, litert.ErrClosed
 		}
-		sig, runnerOpts, err := resolveEngineSignature(v, sel)
+		sig, baseOpts, err := resolveEngineSignature(v, sel)
 		if err != nil {
 			return nil, err
 		}
 		return &resolvedExecutor{
-			sig: sigInfoFrom(sig),
-			run: func(ctx context.Context, fn func(*execCtx) error) error {
+			sig:       sigInfoFrom(sig),
+			canResize: true,
+			run: func(ctx context.Context, shapes map[string]tensor.Shape, fn func(*execCtx) error) error {
+				opts := baseOpts
+				if len(shapes) > 0 {
+					opts = make([]litert.RunnerOption, len(baseOpts), len(baseOpts)+1)
+					copy(opts, baseOpts)
+					opts = append(opts, litert.WithInputShapes(shapes))
+				}
 				return v.Do(ctx, func(r *litert.Runner) error {
-					return fn(runnerExecCtx(ctx, r))
-				}, runnerOpts...)
+					return fn(runnerExecCtx(r))
+				}, opts...)
 			},
 		}, nil
 
@@ -408,10 +549,18 @@ func resolveExecutor(exec Executor, sel sigSelector) (*resolvedExecutor, error) 
 		if err := validateStaticSig(sig, sel); err != nil {
 			return nil, err
 		}
+		sInfo := sigInfoFrom(sig)
+		if v.NumInputs() != len(sInfo.inputs) || v.NumOutputs() != len(sInfo.outputs) {
+			return nil, fmt.Errorf("pipeline: %w: runner buffer counts (%d in, %d out) do not match signature %q (%d in, %d out)",
+				litert.ErrInvalidArgument, v.NumInputs(), v.NumOutputs(), sInfo.key, len(sInfo.inputs), len(sInfo.outputs))
+		}
+		baseEC := runnerExecCtx(v)
 		return &resolvedExecutor{
-			sig: sigInfoFrom(sig),
-			run: func(ctx context.Context, fn func(*execCtx) error) error {
-				return fn(runnerExecCtx(ctx, v))
+			sig:       sInfo,
+			canResize: false,
+			run: func(_ context.Context, _ map[string]tensor.Shape, fn func(*execCtx) error) error {
+				ec := *baseEC
+				return fn(&ec)
 			},
 		}, nil
 
@@ -427,11 +576,17 @@ func resolveExecutor(exec Executor, sel sigSelector) (*resolvedExecutor, error) 
 			return nil, err
 		}
 		return &resolvedExecutor{
-			sig: sigInfoFrom(sig),
-			run: func(ctx context.Context, fn func(*execCtx) error) error {
+			sig:       sigInfoFrom(sig),
+			canResize: true,
+			run: func(ctx context.Context, shapes map[string]tensor.Shape, fn func(*execCtx) error) error {
+				if len(shapes) == 0 {
+					return v.Do(ctx, func(r *litert.Runner) error {
+						return fn(runnerExecCtx(r))
+					})
+				}
 				return v.Do(ctx, func(r *litert.Runner) error {
-					return fn(runnerExecCtx(ctx, r))
-				})
+					return fn(runnerExecCtx(r))
+				}, litert.WithInputShapes(shapes))
 			},
 		}, nil
 
@@ -439,8 +594,40 @@ func resolveExecutor(exec Executor, sel sigSelector) (*resolvedExecutor, error) 
 		return v.resolveInternal(sel)
 
 	default:
-		return nil, fmt.Errorf("pipeline: unsupported Executor %T (expected *litert.Engine, *litert.Runner, or *litert.RunnerPool)", exec)
+		return nil, fmt.Errorf("pipeline: %w: unsupported Executor %T (expected *litert.Engine, *litert.Runner, or *litert.RunnerPool)", litert.ErrInvalidArgument, exec)
 	}
+}
+
+func cloneSigInfo(s *sigInfo) *sigInfo {
+	if s == nil {
+		return nil
+	}
+	cloneSpecs := func(in []litert.TensorSpec) []litert.TensorSpec {
+		out := make([]litert.TensorSpec, len(in))
+		for i, sp := range in {
+			sp.Type.Shape = sp.Type.Shape.Clone()
+			sp.Type.Strides = slices.Clone(sp.Type.Strides)
+			sp.Quantization.Scales = slices.Clone(sp.Quantization.Scales)
+			sp.Quantization.ZeroPoints = slices.Clone(sp.Quantization.ZeroPoints)
+			out[i] = sp
+		}
+		return out
+	}
+	return &sigInfo{
+		key:     s.key,
+		index:   s.index,
+		inputs:  cloneSpecs(s.inputs),
+		outputs: cloneSpecs(s.outputs),
+	}
+}
+
+func findInputIndex(specs []litert.TensorSpec, name string) int {
+	for i, sp := range specs {
+		if sp.Name == name {
+			return i
+		}
+	}
+	return -1
 }
 
 func resolveEngineSignature(eng *litert.Engine, sel sigSelector) (*litert.Signature, []litert.RunnerOption, error) {
@@ -461,14 +648,14 @@ func resolveEngineSignature(eng *litert.Engine, sel sigSelector) (*litert.Signat
 			sig = sigs[sel.index]
 		}
 		if sig == nil {
-			return nil, nil, fmt.Errorf("pipeline: signature index %d out of range", sel.index)
+			return nil, nil, fmt.Errorf("pipeline: %w: signature index %d out of range", litert.ErrNotFound, sel.index)
 		}
 		return sig, []litert.RunnerOption{litert.WithSignatureIndex(sel.index)}, nil
 
 	default:
 		sig := eng.DefaultSignature()
 		if sig == nil {
-			return nil, nil, errors.New("pipeline: model has no default signature")
+			return nil, nil, fmt.Errorf("pipeline: %w: model has no default signature", litert.ErrNotFound)
 		}
 		return sig, nil, nil
 	}
@@ -476,15 +663,15 @@ func resolveEngineSignature(eng *litert.Engine, sel sigSelector) (*litert.Signat
 
 func validateStaticSig(sig *litert.Signature, sel sigSelector) error {
 	if sel.hasKey && sig.Key() != sel.key {
-		return fmt.Errorf("pipeline: executor is bound to signature %q, cannot select %q", sig.Key(), sel.key)
+		return fmt.Errorf("pipeline: %w: executor is bound to signature %q, cannot select %q", litert.ErrInvalidArgument, sig.Key(), sel.key)
 	}
 	if sel.hasIndex && sig.Index() != sel.index {
-		return fmt.Errorf("pipeline: executor is bound to signature index %d, cannot select %d", sig.Index(), sel.index)
+		return fmt.Errorf("pipeline: %w: executor is bound to signature index %d, cannot select %d", litert.ErrInvalidArgument, sig.Index(), sel.index)
 	}
 	return nil
 }
 
-func runnerExecCtx(ctx context.Context, r *litert.Runner) *execCtx {
+func runnerExecCtx(r *litert.Runner) *execCtx {
 	nIn := r.NumInputs()
 	nOut := r.NumOutputs()
 	inBufs := make([]tensorBuf, nIn)
@@ -519,23 +706,23 @@ func makeTensorIndex(specs []litert.TensorSpec) map[string]int {
 
 func resolveTensorSpec(specs []litert.TensorSpec, sel tensorSelector, kind string) (litert.TensorSpec, int, error) {
 	if len(specs) == 0 {
-		return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: signature has no %s tensors", kind)
+		return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %w: signature has no %s tensors", litert.ErrInvalidArgument, kind)
 	}
 	switch {
 	case sel.hasName:
 		if sel.name == "" {
-			return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: empty %s tensor name", kind)
+			return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %w: empty %s tensor name", litert.ErrInvalidArgument, kind)
 		}
 		for i, sp := range specs {
 			if sp.Name == sel.name {
 				return sp, i, nil
 			}
 		}
-		return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %s tensor %q not found", kind, sel.name)
+		return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %w: %s tensor %q not found", litert.ErrNotFound, kind, sel.name)
 
 	case sel.hasIndex:
 		if sel.index < 0 || sel.index >= len(specs) {
-			return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %s tensor index %d out of range [0, %d)", kind, sel.index, len(specs))
+			return litert.TensorSpec{}, -1, fmt.Errorf("pipeline: %w: %s tensor index %d out of range [0, %d)", litert.ErrInvalidArgument, kind, sel.index, len(specs))
 		}
 		return specs[sel.index], sel.index, nil
 

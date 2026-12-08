@@ -78,6 +78,9 @@ func DecodeLayout(raw []byte) (Layout, error) {
 
 // EncodeLayout encodes a Layout into a 68-byte LiteRtLayout buffer.
 func EncodeLayout(l Layout) ([]byte, error) {
+	if l.Rank != 0 && l.Rank != len(l.Dimensions) {
+		return nil, fmt.Errorf("capi: layout rank %d does not match dimensions length %d", l.Rank, len(l.Dimensions))
+	}
 	if len(l.Dimensions) > MaxRank {
 		return nil, fmt.Errorf("capi: tensor rank %d exceeds max %d", len(l.Dimensions), MaxRank)
 	}
@@ -117,10 +120,16 @@ func DecodeRankedTensorType(raw []byte) (elementType int32, layout Layout, err e
 // EncodeRankedTensorType encodes an element type and dimensions into a 72-byte
 // LiteRtRankedTensorType buffer.
 func EncodeRankedTensorType(elementType int32, dims []int32) ([]byte, error) {
-	layoutRaw, err := EncodeLayout(Layout{
+	return EncodeRankedTensorTypeLayout(elementType, Layout{
 		Rank:       len(dims),
 		Dimensions: dims,
 	})
+}
+
+// EncodeRankedTensorTypeLayout encodes an element type and full Layout (including
+// optional explicit strides) into a 72-byte LiteRtRankedTensorType buffer.
+func EncodeRankedTensorTypeLayout(elementType int32, l Layout) ([]byte, error) {
+	layoutRaw, err := EncodeLayout(l)
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +193,10 @@ type RawPerChannelQuantization struct {
 // CopyPerChannelQuantization copies C-owned per-channel quantization arrays
 // into Go-owned slices.
 func CopyPerChannelQuantization(raw RawPerChannelQuantization) (dim int32, scales []float32, zeroPoints []int64) {
-	n := int(raw.NumChannels)
-	if n <= 0 {
+	if raw.NumChannels == 0 || raw.NumChannels > uint64(math.MaxInt)/8 {
 		return raw.QuantizedDimension, nil, nil
 	}
+	n := int(raw.NumChannels)
 	if raw.Scales != nil {
 		scales = make([]float32, n)
 		copy(scales, unsafe.Slice((*float32)(raw.Scales), n))

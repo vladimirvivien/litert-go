@@ -84,17 +84,24 @@ func NewMelExtractor(cfg MelConfig) (*MelExtractor, error) {
 	if cfg.FrameLength <= 0 || cfg.HopLength <= 0 {
 		return nil, fmt.Errorf("audio: FrameLength (%d) and HopLength (%d) must be positive", cfg.FrameLength, cfg.HopLength)
 	}
-	if cfg.FFTLength < cfg.FrameLength || (cfg.FFTLength&(cfg.FFTLength-1)) != 0 {
-		return nil, fmt.Errorf("audio: FFTLength (%d) must be a power of 2 >= FrameLength (%d)", cfg.FFTLength, cfg.FrameLength)
+	if cfg.FFTLength < 2 || cfg.FFTLength < cfg.FrameLength || (cfg.FFTLength&(cfg.FFTLength-1)) != 0 {
+		return nil, fmt.Errorf("audio: FFTLength (%d) must be a power of 2 >= max(2, FrameLength=%d)", cfg.FFTLength, cfg.FrameLength)
 	}
 	if cfg.NumMelBins <= 0 {
 		return nil, fmt.Errorf("audio: NumMelBins must be positive, got %d", cfg.NumMelBins)
 	}
-	if cfg.MelHighHz <= 0 {
-		cfg.MelHighHz = float64(cfg.SampleRate) / 2.0
+	if math.IsNaN(cfg.MelLowHz) || math.IsInf(cfg.MelLowHz, 0) || math.IsNaN(cfg.MelHighHz) || math.IsInf(cfg.MelHighHz, 0) {
+		return nil, fmt.Errorf("audio: mel frequency bounds must be finite [%v, %v]", cfg.MelLowHz, cfg.MelHighHz)
 	}
-	if cfg.MelLowHz < 0 || cfg.MelHighHz <= cfg.MelLowHz {
-		return nil, fmt.Errorf("audio: invalid mel frequency range [%v, %v]", cfg.MelLowHz, cfg.MelHighHz)
+	nyquist := float64(cfg.SampleRate) / 2.0
+	if cfg.MelHighHz <= 0 {
+		cfg.MelHighHz = nyquist
+	}
+	if cfg.MelLowHz < 0 || cfg.MelHighHz <= cfg.MelLowHz || cfg.MelHighHz > nyquist {
+		return nil, fmt.Errorf("audio: invalid mel frequency range [%v, %v] for Nyquist %v Hz", cfg.MelLowHz, cfg.MelHighHz, nyquist)
+	}
+	if math.IsNaN(cfg.LogFloor) || math.IsInf(cfg.LogFloor, 0) {
+		return nil, fmt.Errorf("audio: LogFloor must be finite, got %v", cfg.LogFloor)
 	}
 	if cfg.LogFloor <= 0 {
 		cfg.LogFloor = 1e-6
@@ -140,14 +147,33 @@ func NewMelExtractor(cfg MelConfig) (*MelExtractor, error) {
 // Config returns the normalized MelConfig used by the extractor.
 func (m *MelExtractor) Config() MelConfig { return m.cfg }
 
-// Extract computes the log-mel spectrogram for mono PCM samples. It returns
-// a flat row-major [numFrames * NumMelBins] slice and the frame count.
-func (m *MelExtractor) Extract(samples []float32) ([]float32, int) {
-	if len(samples) < m.cfg.FrameLength {
-		return nil, 0
+// NumFrames returns the number of spectrogram frames produced from numSamples
+// mono PCM samples, or 0 if numSamples < FrameLength.
+func (m *MelExtractor) NumFrames(numSamples int) int {
+	if m == nil || numSamples < m.cfg.FrameLength {
+		return 0
 	}
-	numFrames := 1 + (len(samples)-m.cfg.FrameLength)/m.cfg.HopLength
-	out := make([]float32, numFrames*m.cfg.NumMelBins)
+	return 1 + (numSamples-m.cfg.FrameLength)/m.cfg.HopLength
+}
+
+// ExtractInto computes the log-mel spectrogram for mono PCM samples directly
+// into dst (which must have length >= NumFrames(len(samples)) * NumMelBins)
+// and returns the number of frames written.
+func (m *MelExtractor) ExtractInto(dst, samples []float32) (int, error) {
+	if m == nil {
+		return 0, fmt.Errorf("audio: nil MelExtractor")
+	}
+	numFrames := m.NumFrames(len(samples))
+	if numFrames == 0 {
+		return 0, nil
+	}
+	if numFrames > math.MaxInt/m.cfg.NumMelBins {
+		return 0, fmt.Errorf("audio: spectrogram size overflows int (%d frames x %d bins)", numFrames, m.cfg.NumMelBins)
+	}
+	want := numFrames * m.cfg.NumMelBins
+	if len(dst) < want {
+		return 0, fmt.Errorf("audio: destination buffer length %d smaller than required %d (%d frames x %d bins)", len(dst), want, numFrames, m.cfg.NumMelBins)
+	}
 
 	sc := m.scratch.Get().(*melScratch)
 	defer m.scratch.Put(sc)
@@ -167,7 +193,7 @@ func (m *MelExtractor) Extract(samples []float32) ([]float32, int) {
 			mag[b] = math.Sqrt(r*r + ii*ii)
 		}
 
-		dstFrame := out[f*m.cfg.NumMelBins:]
+		dstFrame := dst[f*m.cfg.NumMelBins:]
 		for melIdx, band := range m.bands {
 			var energy float64
 			magSlice := mag[band.start:]
@@ -177,7 +203,22 @@ func (m *MelExtractor) Extract(samples []float32) ([]float32, int) {
 			dstFrame[melIdx] = float32(math.Log(energy + m.cfg.LogFloor))
 		}
 	}
-	return out, numFrames
+	return numFrames, nil
+}
+
+// Extract computes the log-mel spectrogram for mono PCM samples. It returns
+// a flat row-major [numFrames * NumMelBins] slice and the frame count.
+func (m *MelExtractor) Extract(samples []float32) ([]float32, int) {
+	numFrames := m.NumFrames(len(samples))
+	if numFrames == 0 || numFrames > math.MaxInt/m.cfg.NumMelBins {
+		return nil, 0
+	}
+	out := make([]float32, numFrames*m.cfg.NumMelBins)
+	n, err := m.ExtractInto(out, samples)
+	if err != nil {
+		return nil, 0
+	}
+	return out, n
 }
 
 // MelSpectrogram validates cfg and computes a log-mel spectrogram in one call.
@@ -267,14 +308,9 @@ func buildSparseMelBands(numMels, numBins, sampleRate int, lowHz, highHz float64
 func buildBitRevTable(n int) []int {
 	logN := bits.TrailingZeros(uint(n))
 	bitRev := make([]int, n)
+	shift := bits.UintSize - logN
 	for i := range n {
-		j := 0
-		for b := range logN {
-			if (i & (1 << b)) != 0 {
-				j |= 1 << (logN - 1 - b)
-			}
-		}
-		bitRev[i] = j
+		bitRev[i] = int(bits.Reverse(uint(i)) >> shift)
 	}
 	return bitRev
 }
@@ -306,18 +342,22 @@ func (m *MelExtractor) fftRadix2(re, im []float64) {
 		twRe := m.twiddleRe[off : off+half : off+half]
 		twIm := m.twiddleIm[off : off+half : off+half]
 		for base := 0; base < n; base += stageLen {
+			reEven := re[base : base+half : base+half]
+			reOdd := re[base+half : base+stageLen : base+stageLen]
+			imEven := im[base : base+half : base+half]
+			imOdd := im[base+half : base+stageLen : base+stageLen]
 			for k := range half {
 				wRe := twRe[k]
 				wIm := twIm[k]
-				even := base + k
-				odd := even + half
-				tr := wRe*re[odd] - wIm*im[odd]
-				ti := wRe*im[odd] + wIm*re[odd]
+				ro := reOdd[k]
+				io := imOdd[k]
+				tr := wRe*ro - wIm*io
+				ti := wRe*io + wIm*ro
 
-				re[odd] = re[even] - tr
-				im[odd] = im[even] - ti
-				re[even] += tr
-				im[even] += ti
+				reOdd[k] = reEven[k] - tr
+				imOdd[k] = imEven[k] - ti
+				reEven[k] += tr
+				imEven[k] += ti
 			}
 		}
 	}

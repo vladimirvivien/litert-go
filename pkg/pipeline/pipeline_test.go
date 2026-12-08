@@ -119,10 +119,12 @@ func (b *memBuf) writeAny(v any) error {
 }
 
 type fakeExecutor struct {
-	sig     *sigInfo
-	meta    *litert.ModelMetadata
-	metaErr error
-	invoke  func(ctx context.Context, inBufs, outBufs []*memBuf) error
+	sig        *sigInfo
+	meta       *litert.ModelMetadata
+	metaErr    error
+	canResize  bool
+	lastShapes map[string]tensor.Shape
+	invoke     func(ctx context.Context, inBufs, outBufs []*memBuf) error
 }
 
 func (f *fakeExecutor) ParsedMetadata() (*litert.ModelMetadata, error) {
@@ -131,11 +133,16 @@ func (f *fakeExecutor) ParsedMetadata() (*litert.ModelMetadata, error) {
 
 func (f *fakeExecutor) resolveInternal(_ sigSelector) (*resolvedExecutor, error) {
 	return &resolvedExecutor{
-		sig: f.sig,
-		run: func(ctx context.Context, fn func(*execCtx) error) error {
+		sig:       f.sig,
+		canResize: f.canResize,
+		run: func(ctx context.Context, shapes map[string]tensor.Shape, fn func(*execCtx) error) error {
+			f.lastShapes = shapes
 			inM := make([]*memBuf, len(f.sig.inputs))
 			inI := make([]tensorBuf, len(f.sig.inputs))
 			for i, sp := range f.sig.inputs {
+				if dims, ok := shapes[sp.Name]; ok {
+					sp.Type.Shape = dims.Clone()
+				}
 				inM[i] = newMemBuf(sp)
 				inI[i] = inM[i]
 			}
@@ -194,8 +201,9 @@ func (p *fakePoolExecutor) ParsedMetadata() (*litert.ModelMetadata, error) {
 
 func (p *fakePoolExecutor) resolveInternal(_ sigSelector) (*resolvedExecutor, error) {
 	return &resolvedExecutor{
-		sig: p.sig,
-		run: func(ctx context.Context, fn func(*execCtx) error) error {
+		sig:       p.sig,
+		canResize: true,
+		run: func(ctx context.Context, _ map[string]tensor.Shape, fn func(*execCtx) error) error {
 			slot := <-p.slots
 			defer func() { p.slots <- slot }()
 			inI := make([]tensorBuf, len(slot.in))

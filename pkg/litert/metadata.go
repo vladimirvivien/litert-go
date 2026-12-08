@@ -332,7 +332,7 @@ func ReadLabels(modelPath, labelFileName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseLabelLines(data), nil
+	return parseTrimmedLabelLines(data), nil
 }
 
 // AssociatedFile extracts an embedded associated file named name from m's
@@ -425,6 +425,29 @@ func (e *Engine) ParsedMetadata() (*ModelMetadata, error) {
 	return e.model.ParsedMetadata()
 }
 
+// Labels returns trimmed label lines from m's embedded "TFLITE_METADATA" label
+// associated files ("TENSOR_AXIS_LABELS" or "TENSOR_VALUE_LABELS"), returning
+// ErrNotFound when no metadata or label file is present.
+func (m *Model) Labels() ([]string, error) {
+	if !m.valid() {
+		return nil, ErrClosed
+	}
+	meta, err := m.ParsedMetadata()
+	if err != nil {
+		return nil, err
+	}
+	if labels, ok := meta.Labels(); ok {
+		return labels, nil
+	}
+	// ParsedMetadata already hydrated all ZIP trailer entries when m.backing or
+	// m.sourcePath is present; avoid re-opening the ZIP archive on miss.
+	return nil, &Error{
+		Op:       "Model.Labels",
+		Sentinel: ErrNotFound,
+		Msg:      "no embedded label file found in model metadata",
+	}
+}
+
 // Labels returns trimmed label lines from e's embedded "TFLITE_METADATA" label
 // associated files ("TENSOR_AXIS_LABELS" or "TENSOR_VALUE_LABELS"), returning
 // ErrNotFound when no metadata or label file is present.
@@ -432,41 +455,7 @@ func (e *Engine) Labels() ([]string, error) {
 	if !e.valid() {
 		return nil, ErrClosed
 	}
-	meta, err := e.ParsedMetadata()
-	if err != nil {
-		return nil, err
-	}
-	if labels, ok := meta.Labels(); ok {
-		return labels, nil
-	}
-	tryFiles := func(files []AssociatedFile) ([]string, bool, error) {
-		for _, af := range files {
-			if !isLabelFileType(af.Type) || af.Name == "" {
-				continue
-			}
-			raw, aErr := e.AssociatedFile(af.Name)
-			if aErr == nil && len(raw) > 0 {
-				return parseTrimmedLabelLines(raw), true, nil
-			}
-			if aErr != nil && !errors.Is(aErr, ErrNotFound) {
-				return nil, false, aErr
-			}
-		}
-		return nil, false, nil
-	}
-	for _, out := range meta.Outputs {
-		if labels, ok, fErr := tryFiles(out.AssociatedFiles); fErr != nil || ok {
-			return labels, fErr
-		}
-	}
-	if labels, ok, fErr := tryFiles(meta.AssociatedFiles); fErr != nil || ok {
-		return labels, fErr
-	}
-	return nil, &Error{
-		Op:       "Engine.Labels",
-		Sentinel: ErrNotFound,
-		Msg:      "no embedded label file found in model metadata",
-	}
+	return e.model.Labels()
 }
 
 func readAssociatedFilesFromReaderAt(r io.ReaderAt, size int64, op string) (map[string][]byte, error) {

@@ -2,6 +2,7 @@ package litert
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync/atomic"
@@ -63,7 +64,7 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 		outBufs: append([]*TensorBuffer(nil), outputs...),
 	}
 	if sigObj, sErr := cm.signatureAt("NewRunner", sig); sErr == nil && sigObj != nil {
-		r.sig = sigObj
+		r.sig = resolveSignatureFromBuffers(sigObj, inputs, outputs)
 		if len(inputs) == len(sigObj.inputs) && len(outputs) == len(sigObj.outputs) {
 			r.setTensorNames(specNames(sigObj.inputs), specNames(sigObj.outputs))
 		}
@@ -130,9 +131,19 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 	return r, nil
 }
 
-func (r *Runner) prepareSyncRun(ctx context.Context, opts *Options, withOpts bool) (uintptr, func() bool, error) {
+func (r *Runner) prepareSyncRun(op string, ctx context.Context, opts *Options, withOpts bool) (uintptr, func(), error) {
 	if r == nil || r.closed.Load() || !r.cm.valid() {
 		return 0, nil, ErrClosed
+	}
+	for _, b := range r.inBufs {
+		if !b.valid() {
+			return 0, nil, ErrClosed
+		}
+	}
+	for _, b := range r.outBufs {
+		if !b.valid() {
+			return 0, nil, ErrClosed
+		}
 	}
 	var optHandle uintptr
 	if withOpts && opts != nil {
@@ -141,27 +152,37 @@ func (r *Runner) prepareSyncRun(ctx context.Context, opts *Options, withOpts boo
 		}
 		optHandle = opts.handle
 	}
-	stop, err := r.cm.armCancel(ctx)
+	cleanup, err := r.cm.armCancel(op, ctx)
 	if err != nil {
 		return 0, nil, err
 	}
 	if r.usedAsync {
 		for _, b := range r.outBufs {
 			if clearErr := b.ClearEvent(); clearErr != nil {
-				if stop != nil {
-					_ = stop()
+				if cleanup != nil {
+					cleanup()
 				}
 				return 0, nil, clearErr
 			}
 		}
 		r.usedAsync = false
 	}
-	return optHandle, stop, nil
+	return optHandle, cleanup, nil
 }
 
-func (r *Runner) prepareAsyncRun(ctx context.Context, opts *Options, withOpts bool) (uintptr, func() bool, error) {
+func (r *Runner) prepareAsyncRun(op string, ctx context.Context, opts *Options, withOpts bool) (uintptr, func(), error) {
 	if r == nil || r.closed.Load() || !r.cm.valid() {
 		return 0, nil, ErrClosed
+	}
+	for _, b := range r.inBufs {
+		if !b.valid() {
+			return 0, nil, ErrClosed
+		}
+	}
+	for _, b := range r.outBufs {
+		if !b.valid() {
+			return 0, nil, ErrClosed
+		}
 	}
 	var optHandle uintptr
 	if withOpts && opts != nil {
@@ -170,63 +191,63 @@ func (r *Runner) prepareAsyncRun(ctx context.Context, opts *Options, withOpts bo
 		}
 		optHandle = opts.handle
 	}
-	stop, err := r.cm.armCancel(ctx)
+	cleanup, err := r.cm.armCancel(op, ctx)
 	if err != nil {
 		return 0, nil, err
 	}
 	for _, b := range r.outBufs {
 		if clearErr := b.ClearEvent(); clearErr != nil {
-			if stop != nil {
-				_ = stop()
+			if cleanup != nil {
+				cleanup()
 			}
 			return 0, nil, clearErr
 		}
 	}
 	r.asyncFlag = 0
-	return optHandle, stop, nil
+	return optHandle, cleanup, nil
 }
 
 // Run executes the bound signature synchronously using pre-pinned slots.
 func (r *Runner) Run(ctx context.Context) error {
-	_, stop, err := r.prepareSyncRun(ctx, nil, false)
+	_, cleanup, err := r.prepareSyncRun("Runner.Run", ctx, nil, false)
 	if err != nil {
 		return err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 	st, callErr := r.cm.syms.RunCompiledModel.CallStatusSyscall(r.syncArgs[:])
-	return statusErr("LiteRtRunCompiledModel", st, callErr)
+	return statusErrCtx(ctx, "LiteRtRunCompiledModel", st, callErr)
 }
 
 // RunWithOptions executes the bound signature synchronously with per-run
 // LiteRtOptions (or nil for default options) and zero steady-state allocations.
 func (r *Runner) RunWithOptions(ctx context.Context, opts *Options) error {
-	optHandle, stop, err := r.prepareSyncRun(ctx, opts, true)
+	optHandle, cleanup, err := r.prepareSyncRun("Runner.RunWithOptions", ctx, opts, true)
 	if err != nil {
 		return err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 	r.syncOptsArgs[6] = optHandle
 	st, callErr := r.cm.syms.RunCompiledModelWithOptions.CallStatusSyscall(r.syncOptsArgs[:])
 	runtime.KeepAlive(opts)
-	return statusErr("LiteRtRunCompiledModelWithOptions", st, callErr)
+	return statusErrCtx(ctx, "LiteRtRunCompiledModelWithOptions", st, callErr)
 }
 
 // RunAsync executes the bound signature asynchronously when supported by the
 // backend, clearing stale output events from prior asynchronous runs first.
 func (r *Runner) RunAsync(ctx context.Context) (bool, error) {
-	_, stop, err := r.prepareAsyncRun(ctx, nil, false)
+	_, cleanup, err := r.prepareAsyncRun("Runner.RunAsync", ctx, nil, false)
 	if err != nil {
 		return false, err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 	st, callErr := r.cm.syms.RunCompiledModelAsync.CallStatusSyscall(r.asyncArgs[:])
-	if err := statusErr("LiteRtRunCompiledModelAsync", st, callErr); err != nil {
+	if err := statusErrCtx(ctx, "LiteRtRunCompiledModelAsync", st, callErr); err != nil {
 		return false, err
 	}
 	r.usedAsync = r.asyncFlag != 0
@@ -236,17 +257,17 @@ func (r *Runner) RunAsync(ctx context.Context) (bool, error) {
 // RunAsyncWithOptions executes the bound signature asynchronously with per-run
 // LiteRtOptions (or nil for default options).
 func (r *Runner) RunAsyncWithOptions(ctx context.Context, opts *Options) (bool, error) {
-	optHandle, stop, err := r.prepareAsyncRun(ctx, opts, true)
+	optHandle, cleanup, err := r.prepareAsyncRun("Runner.RunAsyncWithOptions", ctx, opts, true)
 	if err != nil {
 		return false, err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 	r.asyncOptsArgs[7] = optHandle
 	st, callErr := r.cm.syms.RunCompiledModelAsyncWithOptions.CallStatusSyscall(r.asyncOptsArgs[:])
 	runtime.KeepAlive(opts)
-	if err := statusErr("LiteRtRunCompiledModelAsyncWithOptions", st, callErr); err != nil {
+	if err := statusErrCtx(ctx, "LiteRtRunCompiledModelAsyncWithOptions", st, callErr); err != nil {
 		return false, err
 	}
 	r.usedAsync = r.asyncFlag != 0
@@ -312,11 +333,21 @@ func (r *Runner) setTensorNames(inNames, outNames []string) {
 	}
 }
 
-// NumInputs returns the number of bound input buffers.
-func (r *Runner) NumInputs() int { return len(r.inBufs) }
+// NumInputs returns the number of bound input buffers, or 0 if r is nil.
+func (r *Runner) NumInputs() int {
+	if r == nil {
+		return 0
+	}
+	return len(r.inBufs)
+}
 
-// NumOutputs returns the number of bound output buffers.
-func (r *Runner) NumOutputs() int { return len(r.outBufs) }
+// NumOutputs returns the number of bound output buffers, or 0 if r is nil.
+func (r *Runner) NumOutputs() int {
+	if r == nil {
+		return 0
+	}
+	return len(r.outBufs)
+}
 
 // Signature returns the signature metadata bound to r, or nil if closed or unavailable.
 func (r *Runner) Signature() *Signature {
@@ -361,13 +392,48 @@ func (r *Runner) closeInternal() error {
 	}
 	untrackHandle(r)
 	r.pin.Unpin()
-	if r.ownedBufs {
-		for _, b := range r.inBufs {
-			_ = b.Close()
-		}
-		for _, b := range r.outBufs {
-			_ = b.Close()
+	if !r.ownedBufs {
+		return nil
+	}
+	errs := make([]error, 0, len(r.inBufs)+len(r.outBufs))
+	for _, b := range r.inBufs {
+		errs = append(errs, b.Close())
+	}
+	for _, b := range r.outBufs {
+		errs = append(errs, b.Close())
+	}
+	return errors.Join(errs...)
+}
+
+func resolveSignatureFromBuffers(sig *Signature, inBufs, outBufs []*TensorBuffer) *Signature {
+	if sig == nil {
+		return nil
+	}
+	cloned := &Signature{
+		key:     sig.key,
+		index:   sig.index,
+		inputs:  cloneTensorSpecs(sig.inputs),
+		outputs: cloneTensorSpecs(sig.outputs),
+	}
+	if len(inBufs) == len(cloned.inputs) {
+		for i, b := range inBufs {
+			if tt, err := b.TensorType(); err == nil && !tt.Unranked && !tt.IsDynamic() {
+				cloned.inputs[i].Type.Shape = tt.Shape
+				cloned.inputs[i].Type.HasStrides = tt.HasStrides
+				cloned.inputs[i].Type.Strides = tt.Strides
+				cloned.inputs[i].Type.Unranked = false
+			}
 		}
 	}
-	return nil
+	if len(outBufs) == len(cloned.outputs) {
+		for i, b := range outBufs {
+			if tt, err := b.TensorType(); err == nil && !tt.Unranked && !tt.IsDynamic() {
+				cloned.outputs[i].Type.Shape = tt.Shape
+				cloned.outputs[i].Type.HasStrides = tt.HasStrides
+				cloned.outputs[i].Type.Strides = tt.Strides
+				cloned.outputs[i].Type.Unranked = false
+			}
+		}
+	}
+	return cloned
 }

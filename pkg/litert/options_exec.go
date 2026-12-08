@@ -40,7 +40,7 @@ type runnerConfig struct {
 type poolConfig struct {
 	sig         sigSelector
 	inputShapes map[string]tensor.Shape
-	compileOpts []OpenOption
+	compileOpts []CompileOption
 }
 
 type bufferConfig struct {
@@ -94,6 +94,15 @@ func WithInputShapes(shapes map[string]tensor.Shape) InputShapesOption {
 	return InputShapesOption{shapes: cloneShapesMap(shapes)}
 }
 
+// WithInputShape sets a single runtime input tensor shape by name.
+func WithInputShape(name string, dims ...int32) InputShapesOption {
+	return InputShapesOption{
+		shapes: map[string]tensor.Shape{
+			name: tensor.Shape(dims).Clone(),
+		},
+	}
+}
+
 func (o InputShapesOption) applyRun(c *runConfig) {
 	mergeShapes(&c.inputShapes, o.shapes)
 }
@@ -121,12 +130,12 @@ func (o runOptsOption) applyRun(c *runConfig) {
 }
 
 type poolCompileOptions struct {
-	opts []OpenOption
+	opts []CompileOption
 }
 
 // WithPoolCompileOptions overrides per-slot compilation options when creating a
 // RunnerPool from an Engine (for example CPUOptions{NumThreads: k}).
-func WithPoolCompileOptions(opts ...OpenOption) PoolOption {
+func WithPoolCompileOptions(opts ...CompileOption) PoolOption {
 	return poolCompileOptions{opts: slices.Clone(opts)}
 }
 

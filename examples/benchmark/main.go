@@ -63,8 +63,13 @@ func run() error {
 
 	for i := range runner.NumInputs() {
 		if cErr := runner.Input(i).Clear(); cErr != nil {
-			sz, _ := runner.Input(i).PackedSize()
-			_ = runner.Input(i).WriteBytes(make([]byte, sz))
+			sz, psErr := runner.Input(i).PackedSize()
+			if psErr != nil {
+				return fmt.Errorf("input[%d] PackedSize: %w", i, psErr)
+			}
+			if wErr := runner.Input(i).WriteBytes(make([]byte, sz)); wErr != nil {
+				return fmt.Errorf("input[%d] zero fill: %w", i, wErr)
+			}
 		}
 	}
 
@@ -91,10 +96,14 @@ func run() error {
 	p50 := samples[len(samples)/2]
 	p95 := samples[(len(samples)*95)/100]
 
+	throughput := 0.0
+	if total > 0 {
+		throughput = float64(*iters) / total.Seconds()
+	}
 	fmt.Printf("Iterations: %d (warmup %d)\n", *iters, *warmup)
 	fmt.Printf("Latency:    min=%v p50=%v mean=%v p95=%v max=%v\n",
 		samples[0], p50, mean, p95, samples[len(samples)-1])
-	fmt.Printf("Throughput: %.1f inf/sec\n", float64(*iters)/total.Seconds())
+	fmt.Printf("Throughput: %.1f inf/sec\n", throughput)
 
 	if full, fErr := eng.CompiledModel().FullyAccelerated(); fErr == nil {
 		fmt.Printf("FullyAccelerated: %v\n", full)

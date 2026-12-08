@@ -7,17 +7,29 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/jupiterrider/ffi"
 )
 
 var (
 	freeOnce sync.Once
-	freeFun  ffi.Fun
-	freeErr  error
+	freeAddr uintptr
 )
 
 func initFree() {
-	candidates := []string{"libc.so.6", "libSystem.B.dylib", "/usr/lib/libSystem.B.dylib", "libc.so.7", "libc.so"}
+	if addr, err := purego.Dlsym(purego.RTLD_DEFAULT, "free"); err == nil && addr != 0 {
+		freeAddr = addr
+		return
+	}
+	candidates := []string{
+		"libc.so.6",
+		"libc.musl-x86_64.so.1",
+		"libc.musl-aarch64.so.1",
+		"libSystem.B.dylib",
+		"/usr/lib/libSystem.B.dylib",
+		"libc.so.7",
+		"libc.so",
+	}
 	if runtime.GOOS == "darwin" {
 		candidates = []string{"/usr/lib/libSystem.B.dylib", "libSystem.B.dylib"}
 	}
@@ -26,16 +38,14 @@ func initFree() {
 		if err != nil {
 			continue
 		}
-		fn, err := lib.Prep("free", &ffi.TypeVoid, &ffi.TypePointer)
-		if err == nil {
-			freeFun = fn
+		addr, err := lib.Get("free")
+		if err == nil && addr != 0 {
+			freeAddr = addr
 			return
 		}
+		_ = lib.Close()
 	}
-	freeErr = errFreeUnavailable
 }
-
-var errFreeUnavailable = &MissingSymbolError{Symbol: "free"}
 
 // Free releases C heap memory allocated by LiteRT C APIs on Unix platforms.
 func Free(p unsafe.Pointer) {
@@ -43,12 +53,8 @@ func Free(p unsafe.Pointer) {
 		return
 	}
 	freeOnce.Do(initFree)
-	if freeErr != nil {
+	if freeAddr == 0 {
 		return
 	}
-	var pin runtime.Pinner
-	defer pin.Unpin()
-	slot := p
-	pin.Pin(&slot)
-	freeFun.Call(nil, unsafe.Pointer(&slot))
+	_, _, _ = purego.SyscallN(freeAddr, uintptr(p))
 }

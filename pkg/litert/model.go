@@ -207,13 +207,13 @@ func (m *Model) readSignatureFromHandle(i int, key string, handle uintptr) (*Sig
 	}, nil
 }
 
-// Signature returns metadata for signature index i.
-func (m *Model) Signature(i int) (*Signature, error) {
+// SignatureAt returns metadata for signature index i.
+func (m *Model) SignatureAt(i int) (*Signature, error) {
 	if !m.valid() {
 		return nil, ErrClosed
 	}
 	if i < 0 {
-		return nil, &Error{Op: "Signature", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature index %d", i)}
+		return nil, &Error{Op: "SignatureAt", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature index %d", i)}
 	}
 	handle, err := m.signatureHandle(i)
 	if err != nil {
@@ -234,7 +234,7 @@ func (m *Model) Signatures() ([]*Signature, error) {
 	}
 	sigs := make([]*Signature, 0, n)
 	for i := range n {
-		sig, sigErr := m.Signature(i)
+		sig, sigErr := m.SignatureAt(i)
 		if sigErr != nil {
 			return nil, sigErr
 		}
@@ -243,8 +243,9 @@ func (m *Model) Signatures() ([]*Signature, error) {
 	return sigs, nil
 }
 
-// SignatureByKey finds the signature named key.
-func (m *Model) SignatureByKey(key string) (*Signature, error) {
+// Signature finds the signature named key (matching the synthesized main
+// subgraph signature key on classic signatureless models).
+func (m *Model) Signature(key string) (*Signature, error) {
 	n, err := m.NumSignatures()
 	if err != nil {
 		return nil, err
@@ -262,7 +263,13 @@ func (m *Model) SignatureByKey(key string) (*Signature, error) {
 			return m.readSignatureFromHandle(i, k, handle)
 		}
 	}
-	return nil, &Error{Op: "SignatureByKey", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
+	if n == 0 {
+		defSig, dErr := m.DefaultSignature()
+		if dErr == nil && defSig != nil && defSig.Key() == key {
+			return defSig, nil
+		}
+	}
+	return nil, &Error{Op: "Signature", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
 }
 
 // DefaultSignature returns signature 0 when signatures exist, or falls back to
@@ -273,7 +280,7 @@ func (m *Model) DefaultSignature() (*Signature, error) {
 		return nil, err
 	}
 	if n > 0 {
-		return m.Signature(0)
+		return m.SignatureAt(0)
 	}
 	idx, err := m.MainSubgraphIndex()
 	if err != nil {
@@ -378,10 +385,20 @@ type Signature struct {
 }
 
 // Key returns the signature key string.
-func (s *Signature) Key() string { return s.key }
+func (s *Signature) Key() string {
+	if s == nil {
+		return ""
+	}
+	return s.key
+}
 
 // Index returns the zero-based signature index.
-func (s *Signature) Index() int { return s.index }
+func (s *Signature) Index() int {
+	if s == nil {
+		return 0
+	}
+	return s.index
+}
 
 func cloneTensorSpec(sp TensorSpec) TensorSpec {
 	sp.Type = cloneTensorType(sp.Type)
@@ -400,21 +417,33 @@ func cloneTensorSpecs(specs []TensorSpec) []TensorSpec {
 
 // Inputs returns a copy of the ordered input tensor specifications.
 func (s *Signature) Inputs() []TensorSpec {
+	if s == nil {
+		return nil
+	}
 	return cloneTensorSpecs(s.inputs)
 }
 
 // Outputs returns a copy of the ordered output tensor specifications.
 func (s *Signature) Outputs() []TensorSpec {
+	if s == nil {
+		return nil
+	}
 	return cloneTensorSpecs(s.outputs)
 }
 
 // InputSpec looks up an input tensor specification and its index by name.
 func (s *Signature) InputSpec(name string) (TensorSpec, int, error) {
+	if s == nil {
+		return TensorSpec{}, -1, &Error{Op: "InputSpec", Sentinel: ErrNotFound, Msg: fmt.Sprintf("tensor %q not found", name)}
+	}
 	return findTensorSpec("InputSpec", s.inputs, name)
 }
 
 // OutputSpec looks up an output tensor specification and its index by name.
 func (s *Signature) OutputSpec(name string) (TensorSpec, int, error) {
+	if s == nil {
+		return TensorSpec{}, -1, &Error{Op: "OutputSpec", Sentinel: ErrNotFound, Msg: fmt.Sprintf("tensor %q not found", name)}
+	}
 	return findTensorSpec("OutputSpec", s.outputs, name)
 }
 
@@ -435,6 +464,9 @@ func (s *Signature) Output(i int) (TensorSpec, error) {
 }
 
 func (s *Signature) hasInput(name string) bool {
+	if s == nil {
+		return false
+	}
 	for _, sp := range s.inputs {
 		if sp.Name == name {
 			return true
@@ -445,11 +477,17 @@ func (s *Signature) hasInput(name string) bool {
 
 // InputNames returns the ordered input tensor names defined on s.
 func (s *Signature) InputNames() []string {
+	if s == nil {
+		return nil
+	}
 	return specNames(s.inputs)
 }
 
 // OutputNames returns the ordered output tensor names defined on s.
 func (s *Signature) OutputNames() []string {
+	if s == nil {
+		return nil
+	}
 	return specNames(s.outputs)
 }
 

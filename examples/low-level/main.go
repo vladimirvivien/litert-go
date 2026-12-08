@@ -77,6 +77,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if len(sig.Inputs()) == 0 || len(sig.Outputs()) == 0 {
+		return fmt.Errorf("expected at least 1 input and 1 output tensor, got %d in / %d out", len(sig.Inputs()), len(sig.Outputs()))
+	}
 
 	dims := tensor.Shape{2, 3}
 	for i := range sig.Inputs() {
@@ -84,7 +87,7 @@ func run() error {
 			return rErr
 		}
 	}
-	outLayouts, err := cm.OutputLayouts(sig.Index(), len(sig.Outputs()), true)
+	outLayouts, err := cm.OutputLayouts(sig.Index(), true)
 	if err != nil {
 		return err
 	}
@@ -92,7 +95,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Resolved shapes: in=%v out=%v\n", inLayout.Dimensions, outLayouts[0].Dimensions)
+	fmt.Printf("Resolved shapes: in=%s out=%s\n", inLayout.Shape, outLayouts[0].Shape)
 
 	inBufs, err := cm.CreateInputBuffers(sig.Index())
 	if err != nil {

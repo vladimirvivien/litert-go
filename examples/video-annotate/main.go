@@ -118,18 +118,16 @@ func annotateStream(
 		return 0, 0, fmt.Errorf("invalid frame dimensions %dx%d", width, height)
 	}
 	rawRGB := make([]byte, width*height*3)
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for {
 		if _, readErr := io.ReadFull(in, rawRGB); readErr != nil {
-			if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			if errors.Is(readErr, io.EOF) {
 				return frames, totalDets, nil
 			}
 			return frames, totalDets, fmt.Errorf("read frame %d: %w", frames, readErr)
 		}
 
-		img, frameErr := vision.FromRGB(rawRGB, width, height, 0)
-		if frameErr != nil {
-			return frames, totalDets, fmt.Errorf("frame %d: %w", frames, frameErr)
-		}
+		copyRGB24ToRGBA(img, rawRGB, width, height)
 
 		dets, detErr := detect(img)
 		if detErr != nil {
@@ -144,6 +142,21 @@ func annotateStream(
 			return frames, totalDets, fmt.Errorf("write frame %d: %w", frames, writeErr)
 		}
 		frames++
+	}
+}
+
+func copyRGB24ToRGBA(dst *image.RGBA, rgb []byte, width, height int) {
+	for y := range height {
+		srcRow := rgb[y*width*3:]
+		dstRow := dst.Pix[y*dst.Stride:]
+		for x := range width {
+			si := x * 3
+			di := x * 4
+			dstRow[di] = srcRow[si]
+			dstRow[di+1] = srcRow[si+1]
+			dstRow[di+2] = srcRow[si+2]
+			dstRow[di+3] = 255
+		}
 	}
 }
 

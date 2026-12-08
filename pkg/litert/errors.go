@@ -210,6 +210,8 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("litert: %s: %v", e.Op, e.Cause)
 	case e.Status != StatusOk:
 		return fmt.Sprintf("litert: %s failed: %s (%d)", e.Op, e.Status.String(), int32(e.Status))
+	case e.Sentinel != nil:
+		return fmt.Sprintf("litert: %s: %v", e.Op, e.Sentinel)
 	default:
 		return fmt.Sprintf("litert: %s failed", e.Op)
 	}
@@ -228,6 +230,18 @@ func (e *Error) Unwrap() []error {
 }
 
 func statusErr(op string, raw int32, callErr error) error {
+	return statusErrCore(nil, op, raw, callErr)
+}
+
+func statusErrCtx(ctx context.Context, op string, raw int32, callErr error) error {
+	var ctxErr error
+	if ctx != nil {
+		ctxErr = ctx.Err()
+	}
+	return statusErrCore(ctxErr, op, raw, callErr)
+}
+
+func statusErrCore(ctxErr error, op string, raw int32, callErr error) error {
 	if callErr != nil {
 		return &Error{
 			Op:       op,
@@ -242,6 +256,9 @@ func statusErr(op string, raw int32, callErr error) error {
 	var cause error
 	if st == StatusCancelled {
 		cause = context.Canceled
+		if ctxErr != nil {
+			cause = ctxErr
+		}
 	}
 	return &Error{
 		Op:       op,

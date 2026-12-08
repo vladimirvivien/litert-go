@@ -30,6 +30,10 @@ func EncodeStringTensorInto(dst []byte, vals []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return encodeStringTensorChecked(dst, vals, total)
+}
+
+func encodeStringTensorChecked(dst []byte, vals []string, total int) (int, error) {
 	if len(dst) < total {
 		return 0, &Error{
 			Op:       "EncodeStringTensorInto",
@@ -56,7 +60,7 @@ func EncodeStringTensor(vals []string) ([]byte, error) {
 		return nil, err
 	}
 	out := make([]byte, total)
-	if _, err = EncodeStringTensorInto(out, vals); err != nil {
+	if _, err = encodeStringTensorChecked(out, vals, total); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -81,7 +85,7 @@ func DecodeStringTensor(raw []byte) ([]string, error) {
 		}
 	}
 	count := int(count32)
-	if int64(count) > (math.MaxInt64/4)-2 {
+	if int64(count) > (math.MaxInt32/4)-2 {
 		return nil, &Error{Op: "DecodeStringTensor", Sentinel: ErrInvalidArgument, Msg: "string count overflows offset table"}
 	}
 	headerBytes := (count + 2) * 4
@@ -118,57 +122,61 @@ func DecodeStringTensor(raw []byte) ([]string, error) {
 	return out, nil
 }
 
-// WriteStrings validates that buf has ElementString type and encodes vals directly
-// into buf's packed native memory.
-func WriteStrings(buf *TensorBuffer, vals []string) error {
-	if !buf.valid() {
+// WriteStrings validates that b has ElementString type and encodes vals directly
+// into b's packed native memory.
+func (b *TensorBuffer) WriteStrings(vals []string) error {
+	if !b.valid() {
 		return ErrClosed
 	}
-	if err := buf.ensureMeta(); err != nil {
+	if err := b.ensureMeta(); err != nil {
 		return err
 	}
-	if buf.cachedType.ElementType != ElementString {
+	if b.cachedType.ElementType != ElementString {
 		return &Error{
-			Op:       "WriteStrings",
+			Op:       "TensorBuffer.WriteStrings",
 			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("tensor element type %s does not match ElementString", buf.cachedType.ElementType),
+			Msg:      fmt.Sprintf("tensor element type %s does not match ElementString", b.cachedType.ElementType),
 		}
 	}
 	size, err := EncodedStringTensorSize(vals)
 	if err != nil {
 		return err
 	}
-	if uint64(size) > buf.packedSize {
+	packed, err := b.PackedSize()
+	if err != nil {
+		return err
+	}
+	if uint64(size) > packed {
 		return &Error{
-			Op:       "WriteStrings",
+			Op:       "TensorBuffer.WriteStrings",
 			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("encoded string byte length %d exceeds buffer packed size %d", size, buf.packedSize),
+			Msg:      fmt.Sprintf("encoded string byte length %d exceeds buffer packed size %d", size, packed),
 		}
 	}
-	return buf.ViewBytesWrite(func(dst []byte) error {
-		_, encErr := EncodeStringTensorInto(dst, vals)
+	return b.ViewBytesWrite(func(dst []byte) error {
+		_, encErr := encodeStringTensorChecked(dst, vals, size)
 		return encErr
 	})
 }
 
-// ReadStrings validates that buf has ElementString type and decodes strings from
-// buf's packed native memory.
-func ReadStrings(buf *TensorBuffer) ([]string, error) {
-	if !buf.valid() {
+// ReadStrings validates that b has ElementString type and decodes strings from
+// b's packed native memory.
+func (b *TensorBuffer) ReadStrings() ([]string, error) {
+	if !b.valid() {
 		return nil, ErrClosed
 	}
-	if err := buf.ensureMeta(); err != nil {
+	if err := b.ensureMeta(); err != nil {
 		return nil, err
 	}
-	if buf.cachedType.ElementType != ElementString {
+	if b.cachedType.ElementType != ElementString {
 		return nil, &Error{
-			Op:       "ReadStrings",
+			Op:       "TensorBuffer.ReadStrings",
 			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("tensor element type %s does not match ElementString", buf.cachedType.ElementType),
+			Msg:      fmt.Sprintf("tensor element type %s does not match ElementString", b.cachedType.ElementType),
 		}
 	}
 	var out []string
-	if err := buf.ViewBytesRead(func(data []byte) error {
+	if err := b.ViewBytesRead(func(data []byte) error {
 		var decErr error
 		out, decErr = DecodeStringTensor(data)
 		return decErr

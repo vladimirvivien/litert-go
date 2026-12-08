@@ -28,15 +28,23 @@ func SoftmaxInPlace(v []float32) {
 	if len(v) == 0 {
 		return
 	}
-	maxVal := v[0]
+	maxVal := float64(v[0])
 	for _, x := range v[1:] {
-		if x > maxVal {
-			maxVal = x
+		fx := float64(x)
+		if fx > maxVal {
+			maxVal = fx
 		}
+	}
+	if math.IsInf(maxVal, -1) {
+		inv := float32(1.0 / float64(len(v)))
+		for i := range v {
+			v[i] = inv
+		}
+		return
 	}
 	var sum float64
 	for i, x := range v {
-		e := math.Exp(float64(x - maxVal))
+		e := math.Exp(float64(x) - maxVal)
 		v[i] = float32(e)
 		sum += e
 	}
@@ -54,7 +62,7 @@ func SoftmaxInPlace(v []float32) {
 }
 
 // Argmax returns the index of the largest element in v, or -1 if v is empty.
-// Ties select the lowest index.
+// Ties select the lowest index; NaN values sort below finite values and -Inf.
 func Argmax(v []float32) int {
 	if len(v) == 0 {
 		return -1
@@ -62,7 +70,7 @@ func Argmax(v []float32) int {
 	bestIdx := 0
 	bestVal := v[0]
 	for i := 1; i < len(v); i++ {
-		if v[i] > bestVal {
+		if cmp.Compare(v[i], bestVal) > 0 {
 			bestVal = v[i]
 			bestIdx = i
 		}
@@ -159,7 +167,7 @@ func L2NormalizeInPlace(v []float32) {
 		sumSq += fx * fx
 	}
 	norm := math.Sqrt(sumSq)
-	if norm == 0 || math.IsNaN(norm) {
+	if norm == 0 || math.IsNaN(norm) || math.IsInf(norm, 0) {
 		return
 	}
 	inv := 1.0 / norm
@@ -208,19 +216,19 @@ type Detection struct {
 
 // IoU computes intersection-over-union for two boxes.
 func IoU(a, b Box) float32 {
-	yMin := max(a.YMin, b.YMin)
-	xMin := max(a.XMin, b.XMin)
-	yMax := min(a.YMax, b.YMax)
-	xMax := min(a.XMax, b.XMax)
+	yMin := max(float64(a.YMin), float64(b.YMin))
+	xMin := max(float64(a.XMin), float64(b.XMin))
+	yMax := min(float64(a.YMax), float64(b.YMax))
+	xMax := min(float64(a.XMax), float64(b.XMax))
 
-	if yMax <= yMin || xMax <= xMin {
+	if !(yMax > yMin) || !(xMax > xMin) {
 		return 0
 	}
-	inter := float64(yMax-yMin) * float64(xMax-xMin)
+	inter := (yMax - yMin) * (xMax - xMin)
 	areaA := boxArea(a)
 	areaB := boxArea(b)
 	union := areaA + areaB - inter
-	if union <= 0 {
+	if !(union > 0) || math.IsInf(union, 0) {
 		return 0
 	}
 	return float32(inter / union)
@@ -229,7 +237,7 @@ func IoU(a, b Box) float32 {
 func boxArea(b Box) float64 {
 	h := float64(b.YMax) - float64(b.YMin)
 	w := float64(b.XMax) - float64(b.XMin)
-	if h <= 0 || w <= 0 {
+	if !(h > 0) || !(w > 0) {
 		return 0
 	}
 	return h * w
@@ -253,8 +261,8 @@ func nms(dets []Detection, iouThreshold float32, perClass bool) []Detection {
 	}
 	sorted := slices.Clone(dets)
 	slices.SortFunc(sorted, func(a, b Detection) int {
-		if a.Score != b.Score {
-			return cmp.Compare(b.Score, a.Score)
+		if c := cmp.Compare(b.Score, a.Score); c != 0 {
+			return c
 		}
 		return cmp.Compare(a.ClassID, b.ClassID)
 	})

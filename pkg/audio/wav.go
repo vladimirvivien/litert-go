@@ -4,6 +4,7 @@
 package audio
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -16,6 +17,14 @@ const (
 	wavFormatIEEEFloat = 3
 	wavFormatExt       = 0xFFFE
 )
+
+// Standard Microsoft KSDATAFORMAT_SUBTYPE_* GUID tail bytes (bytes 2..15 of the
+// 16-byte SubFormat GUID inside WAVE_FORMAT_EXTENSIBLE).
+var wavExtSubFormatTail = [14]byte{
+	0x00, 0x00, 0x00, 0x00,
+	0x10, 0x00, 0x80, 0x00,
+	0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+}
 
 // PCM holds decoded normalized audio samples in [-1.0, 1.0].
 type PCM struct {
@@ -56,12 +65,13 @@ func DecodeWAVBytes(data []byte) (PCM, error) {
 	off := 12
 	for off+8 <= len(data) {
 		chunkID := string(data[off : off+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
+		chunkSize := uint64(binary.LittleEndian.Uint32(data[off+4 : off+8]))
 		payloadStart := off + 8
-		if chunkSize < 0 || payloadStart+chunkSize > len(data) {
+		if chunkSize > uint64(len(data)-payloadStart) {
 			return PCM{}, fmt.Errorf("audio: truncated WAV chunk %q", chunkID)
 		}
-		payload := data[payloadStart : payloadStart+chunkSize]
+		chunkLen := int(chunkSize)
+		payload := data[payloadStart : payloadStart+chunkLen]
 
 		switch chunkID {
 		case "fmt ":
@@ -70,9 +80,16 @@ func DecodeWAVBytes(data []byte) (PCM, error) {
 			}
 			audioFormat = binary.LittleEndian.Uint16(payload[0:2])
 			channels = int(binary.LittleEndian.Uint16(payload[2:4]))
-			sampleRate = int(binary.LittleEndian.Uint32(payload[4:8]))
+			rawSampleRate := binary.LittleEndian.Uint32(payload[4:8])
+			if rawSampleRate == 0 || rawSampleRate > math.MaxInt32 {
+				return PCM{}, fmt.Errorf("audio: invalid WAV format (channels=%d, sampleRate=%d)", channels, rawSampleRate)
+			}
+			sampleRate = int(rawSampleRate)
 			bitsPerSample = int(binary.LittleEndian.Uint16(payload[14:16]))
-			if audioFormat == wavFormatExt && len(payload) >= 40 {
+			if audioFormat == wavFormatExt {
+				if len(payload) < 40 || !bytes.Equal(payload[26:40], wavExtSubFormatTail[:]) {
+					return PCM{}, fmt.Errorf("audio: unsupported WAVE_FORMAT_EXTENSIBLE subformat")
+				}
 				audioFormat = binary.LittleEndian.Uint16(payload[24:26])
 			}
 			if channels <= 0 || sampleRate <= 0 {
@@ -85,8 +102,8 @@ func DecodeWAVBytes(data []byte) (PCM, error) {
 			hasData = true
 		}
 
-		next := payloadStart + chunkSize
-		if chunkSize%2 == 1 && next < len(data) {
+		next := payloadStart + chunkLen
+		if chunkLen%2 == 1 && next < len(data) {
 			next++
 		}
 		off = next
@@ -161,7 +178,7 @@ func decodePCMSamples(data []byte, format uint16, bits int) ([]float32, error) {
 
 // ToMono mixes interleaved multi-channel PCM frames into a single mono slice.
 func ToMono(samples []float32, channels int) []float32 {
-	if len(samples) == 0 {
+	if len(samples) == 0 || channels < 0 {
 		return nil
 	}
 	if channels <= 1 {
@@ -189,7 +206,11 @@ func ResampleLinear(samples []float32, srcRate, dstRate int) []float32 {
 	if srcRate == dstRate {
 		return slices.Clone(samples)
 	}
-	outLen := max(1, int(math.Round(float64(len(samples))*float64(dstRate)/float64(srcRate))))
+	fLen := math.Round(float64(len(samples)) * float64(dstRate) / float64(srcRate))
+	if math.IsNaN(fLen) || math.IsInf(fLen, 0) || fLen > float64(math.MaxInt) {
+		return nil
+	}
+	outLen := max(1, int(fLen))
 	out := make([]float32, outLen)
 	ratio := float64(srcRate) / float64(dstRate)
 	last := len(samples) - 1
@@ -209,8 +230,20 @@ func ResampleLinear(samples []float32, srcRate, dstRate int) []float32 {
 // PreparePCM converts p to mono and linearly resamples to targetSampleRate Hz.
 // Passing targetSampleRate <= 0 skips resampling.
 func PreparePCM(p PCM, targetSampleRate int) []float32 {
+	if len(p.Samples) == 0 || p.Channels < 0 {
+		return nil
+	}
+	if targetSampleRate > 0 && p.SampleRate <= 0 {
+		return nil
+	}
+	if p.Channels <= 1 {
+		if targetSampleRate <= 0 || p.SampleRate == targetSampleRate {
+			return slices.Clone(p.Samples)
+		}
+		return ResampleLinear(p.Samples, p.SampleRate, targetSampleRate)
+	}
 	mono := ToMono(p.Samples, p.Channels)
-	if targetSampleRate <= 0 {
+	if targetSampleRate <= 0 || p.SampleRate == targetSampleRate {
 		return mono
 	}
 	return ResampleLinear(mono, p.SampleRate, targetSampleRate)

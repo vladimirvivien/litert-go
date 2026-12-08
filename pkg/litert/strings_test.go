@@ -86,10 +86,11 @@ func TestStringTensorDecoderAdversarialBounds(t *testing.T) {
 	}
 
 	// Buffer guards.
-	if err := WriteStrings(nil, []string{"x"}); !errors.Is(err, ErrClosed) {
+	var nilBuf *TensorBuffer
+	if err := nilBuf.WriteStrings([]string{"x"}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil WriteStrings: expected ErrClosed, got %v", err)
 	}
-	if _, err := ReadStrings(nil); !errors.Is(err, ErrClosed) {
+	if _, err := nilBuf.ReadStrings(); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil ReadStrings: expected ErrClosed, got %v", err)
 	}
 }

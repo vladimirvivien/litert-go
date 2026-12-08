@@ -43,6 +43,9 @@ func run() error {
 	defer func() { _ = eng.Close() }()
 
 	sig := eng.DefaultSignature()
+	if sig == nil || len(sig.Inputs()) == 0 {
+		return fmt.Errorf("model signature has no input tensors")
+	}
 	inSpec := sig.Inputs()[0]
 	n, ok := inSpec.Type.NumElements()
 	if !ok || n == 0 {

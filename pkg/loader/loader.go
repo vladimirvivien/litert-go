@@ -30,8 +30,8 @@ func LibraryFilename() string {
 	}
 }
 
-// Resolve determines the full path to the LiteRT shared library and its
-// containing directory. When dir is empty, LITERT_LIB is consulted.
+// Resolve determines the canonical absolute path to the LiteRT shared library
+// and its containing directory. When dir is empty, LITERT_LIB is consulted.
 func Resolve(dir string) (libPath, libDir string, err error) {
 	if dir == "" {
 		dir = os.Getenv(EnvVar)
@@ -39,17 +39,21 @@ func Resolve(dir string) (libPath, libDir string, err error) {
 	if dir == "" {
 		return "", "", fmt.Errorf("loader: library path not set (pass dir or set %s)", EnvVar)
 	}
+	absDir, absErr := filepath.Abs(dir)
+	if absErr != nil {
+		return "", "", fmt.Errorf("loader: resolve %q: %w", dir, absErr)
+	}
 
-	info, statErr := os.Stat(dir)
+	info, statErr := os.Stat(absDir)
 	if statErr != nil {
-		return "", "", fmt.Errorf("loader: stat %q: %w", dir, statErr)
+		return "", "", fmt.Errorf("loader: stat %q: %w", absDir, statErr)
 	}
 	if info.IsDir() {
-		libDir = dir
-		libPath = filepath.Join(dir, LibraryFilename())
+		libDir = absDir
+		libPath = filepath.Join(absDir, LibraryFilename())
 	} else {
-		libPath = dir
-		libDir = filepath.Dir(dir)
+		libPath = absDir
+		libDir = filepath.Dir(absDir)
 	}
 	if _, err := os.Stat(libPath); err != nil {
 		return "", "", fmt.Errorf("loader: missing library %q: %w", libPath, err)
@@ -68,9 +72,12 @@ func Load(dir string) (ffi.Lib, string, error) {
 	if err != nil {
 		return ffi.Lib{}, "", err
 	}
-	setDllDir(libDir)
+	restore := setDllDir(libDir)
 	lib, err := ffi.Load(libPath)
 	if err != nil {
+		if restore != nil {
+			restore()
+		}
 		return ffi.Lib{}, "", fmt.Errorf("loader: load %q: %w", libPath, err)
 	}
 	return lib, libDir, nil

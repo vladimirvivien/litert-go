@@ -99,15 +99,15 @@ func SSD(opts ...SSDOption) OutputSpec[[]Detection] {
 	return OutputSpec[[]Detection]{
 		bind: func(bc bindContext) (boundOutput[[]Detection], error) {
 			if !cfg.noNMS && (math.IsNaN(float64(cfg.nmsIOU)) || cfg.nmsIOU <= 0 || cfg.nmsIOU > 1) {
-				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: NMS IoU threshold must be in (0, 1], got %v", cfg.nmsIOU)
+				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: NMS IoU threshold must be in (0, 1], got %v", litert.ErrInvalidArgument, cfg.nmsIOU)
 			}
 			if cfg.hasThreshold && math.IsNaN(float64(cfg.threshold)) {
-				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: Threshold must not be NaN")
+				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: Threshold must not be NaN", litert.ErrInvalidArgument)
 			}
 
 			outSpecs := bc.sig.outputs
 			if len(outSpecs) < 3 {
-				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: SSD expects >= 3 output tensors, got %d", len(outSpecs))
+				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: SSD expects >= 3 output tensors, got %d", litert.ErrInvalidArgument, len(outSpecs))
 			}
 
 			boxesIdx, classesIdx, scoresIdx, countIdx, err := resolveSSDIndices(cfg, outSpecs, bc.meta)
@@ -126,7 +126,7 @@ func SSD(opts ...SSDOption) OutputSpec[[]Detection] {
 			case cfg.hasThreshold:
 				thresh = cfg.threshold
 				threshSrc = "explicit"
-			case bc.meta != nil && scoresIdx < len(bc.meta.Outputs) && bc.meta.Outputs[scoresIdx].ScoreThresholding != nil:
+			case bc.meta != nil && scoresIdx < len(bc.meta.Outputs) && bc.meta.Outputs[scoresIdx].ScoreThresholding != nil && !math.IsNaN(float64(bc.meta.Outputs[scoresIdx].ScoreThresholding.GlobalThreshold)):
 				thresh = bc.meta.Outputs[scoresIdx].ScoreThresholding.GlobalThreshold
 				threshSrc = "metadata"
 			}
@@ -180,14 +180,14 @@ func resolveSSDIndices(cfg ssdCfg, outSpecs []litert.TensorSpec, meta *litert.Mo
 	if cfg.hasIndices {
 		boxes, classes, scores, count = cfg.boxesIdx, cfg.classesIdx, cfg.scoresIdx, cfg.countIdx
 		if boxes < 0 || boxes >= n || classes < 0 || classes >= n || scores < 0 || scores >= n {
-			return 0, 0, 0, -1, fmt.Errorf("pipeline: SSD output index out of range [0, %d)", n)
+			return 0, 0, 0, -1, fmt.Errorf("pipeline: %w: SSD output index out of range [0, %d)", litert.ErrInvalidArgument, n)
 		}
 		if count >= n {
-			return 0, 0, 0, -1, fmt.Errorf("pipeline: SSD count output index %d out of range [0, %d)", count, n)
+			return 0, 0, 0, -1, fmt.Errorf("pipeline: %w: SSD count output index %d out of range [0, %d)", litert.ErrInvalidArgument, count, n)
 		}
 		seen := map[int]bool{boxes: true, classes: true, scores: true}
 		if len(seen) != 3 || (count >= 0 && seen[count]) {
-			return 0, 0, 0, -1, fmt.Errorf("pipeline: duplicate SSD output indices (%d, %d, %d, %d)", boxes, classes, scores, count)
+			return 0, 0, 0, -1, fmt.Errorf("pipeline: %w: duplicate SSD output indices (%d, %d, %d, %d)", litert.ErrInvalidArgument, boxes, classes, scores, count)
 		}
 		if err = checkSSDFloat32(outSpecs, boxes, classes, scores, count); err != nil {
 			return 0, 0, 0, -1, err
@@ -200,9 +200,11 @@ func resolveSSDIndices(cfg ssdCfg, outSpecs []litert.TensorSpec, meta *litert.Mo
 		count = 3
 	}
 	if !ssdDefaultMatches(outSpecs) {
-		if ib, ic, is, ik, ok := inferReorderedSSD(outSpecs, meta); ok {
-			boxes, classes, scores, count = ib, ic, is, ik
+		ib, ic, is, ik, ok := inferReorderedSSD(outSpecs, meta)
+		if !ok {
+			return 0, 0, 0, -1, fmt.Errorf("pipeline: %w: could not infer SSD output tensor layout; specify OutputIndices(boxes, classes, scores, count) explicitly", litert.ErrInvalidArgument)
 		}
+		boxes, classes, scores, count = ib, ic, is, ik
 	}
 	if err = checkSSDFloat32(outSpecs, boxes, classes, scores, count); err != nil {
 		return 0, 0, 0, -1, err
@@ -220,6 +222,15 @@ func ssdDefaultMatches(outSpecs []litert.TensorSpec) bool {
 	return true
 }
 
+func hasLabelAssocFile(files []litert.AssociatedFile) bool {
+	for _, af := range files {
+		if af.Type == "TENSOR_AXIS_LABELS" || af.Type == "TENSOR_VALUE_LABELS" {
+			return true
+		}
+	}
+	return false
+}
+
 func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata) (boxes, classes, scores, count int, ok bool) {
 	n := len(outSpecs)
 	boxes, classes, scores, count = -1, -1, -1, -1
@@ -227,13 +238,12 @@ func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata)
 	if meta != nil {
 		for i := range min(n, len(meta.Outputs)) {
 			om := meta.Outputs[i]
-			if boxes < 0 && om.Content != nil && om.Content.Type == litert.ContentBoundingBox && lastDimIs(outSpecs[i], 4) {
+			switch {
+			case boxes < 0 && om.Content != nil && om.Content.Type == litert.ContentBoundingBox && canBeBoxesShape(outSpecs[i]):
 				boxes = i
-			}
-			if scores < 0 && om.ScoreThresholding != nil && !lastDimIs(outSpecs[i], 4) {
+			case scores < 0 && om.ScoreThresholding != nil && !lastDimIs(outSpecs[i], 4):
 				scores = i
-			}
-			if classes < 0 && len(om.AssociatedFiles) > 0 {
+			case classes < 0 && hasLabelAssocFile(om.AssociatedFiles) && !lastDimIs(outSpecs[i], 4):
 				classes = i
 			}
 		}
@@ -241,7 +251,21 @@ func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata)
 
 	if boxes < 0 {
 		for i, sp := range outSpecs {
+			if i == scores || i == classes {
+				continue
+			}
 			if lastDimIs(sp, 4) {
+				boxes = i
+				break
+			}
+		}
+	}
+	if boxes < 0 {
+		for i, sp := range outSpecs {
+			if i == scores || i == classes || !canBeBoxesShape(sp) {
+				continue
+			}
+			if hasSSDNameKeyword(sp, meta, i, "box", "loc") {
 				boxes = i
 				break
 			}
@@ -253,12 +277,32 @@ func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata)
 
 	if n >= 4 {
 		for i, sp := range outSpecs {
-			if i == boxes {
+			if i == boxes || i == scores || i == classes {
 				continue
 			}
-			if isCountTensor(sp) || strings.Contains(strings.ToLower(sp.Name), "count") || strings.Contains(strings.ToLower(sp.Name), "num") {
+			if hasSSDNameKeyword(sp, meta, i, "count", "num") {
 				count = i
 				break
+			}
+		}
+		if count < 0 {
+			emptyCount := 0
+			for i, sp := range outSpecs {
+				if i == boxes || i == scores || i == classes {
+					continue
+				}
+				if !sp.Type.Unranked && len(sp.Type.Shape) == 0 {
+					emptyCount++
+				}
+			}
+			for i, sp := range outSpecs {
+				if i == boxes || i == scores || i == classes {
+					continue
+				}
+				if isDistinguishingCountTensor(sp, emptyCount == 1) {
+					count = i
+					break
+				}
 			}
 		}
 	}
@@ -267,11 +311,10 @@ func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata)
 		if i == boxes || i == count || i == scores || i == classes {
 			continue
 		}
-		lower := strings.ToLower(sp.Name)
 		switch {
-		case scores < 0 && (strings.Contains(lower, "score") || strings.Contains(lower, "prob")):
+		case scores < 0 && hasSSDNameKeyword(sp, meta, i, "score", "prob"):
 			scores = i
-		case classes < 0 && (strings.Contains(lower, "class") || strings.Contains(lower, "cat")):
+		case classes < 0 && hasSSDNameKeyword(sp, meta, i, "class", "cat"):
 			classes = i
 		}
 	}
@@ -288,11 +331,46 @@ func inferReorderedSSD(outSpecs []litert.TensorSpec, meta *litert.ModelMetadata)
 	}
 	if scores < 0 && len(rem) > 0 {
 		scores = rem[0]
+		rem = rem[1:]
+	}
+	if n >= 4 && count < 0 && len(rem) > 0 && isCountTensor(outSpecs[rem[0]]) {
+		count = rem[0]
 	}
 	if classes < 0 || scores < 0 {
 		return 0, 0, 0, -1, false
 	}
 	return boxes, classes, scores, count, true
+}
+
+func hasSSDNameKeyword(sp litert.TensorSpec, meta *litert.ModelMetadata, idx int, words ...string) bool {
+	gLower := strings.ToLower(sp.Name)
+	var mLower string
+	if meta != nil && idx >= 0 && idx < len(meta.Outputs) {
+		mLower = strings.ToLower(meta.Outputs[idx].Name)
+	}
+	for _, w := range words {
+		if strings.Contains(gLower, w) || (mLower != "" && strings.Contains(mLower, w)) {
+			return true
+		}
+	}
+	return false
+}
+
+func canBeBoxesShape(sp litert.TensorSpec) bool {
+	if sp.Type.Unranked || len(sp.Type.Shape) == 0 {
+		return true
+	}
+	sh := sp.Type.Shape
+	last := sh[len(sh)-1]
+	return last == 4 || last < 0
+}
+
+func isDistinguishingCountTensor(sp litert.TensorSpec, allowEmptyScalar bool) bool {
+	sh := sp.Type.Shape
+	if len(sh) == 0 {
+		return !sp.Type.Unranked && allowEmptyScalar
+	}
+	return isCountTensor(sp)
 }
 
 func checkSSDFloat32(specs []litert.TensorSpec, boxes, classes, scores, count int) error {
@@ -302,8 +380,8 @@ func checkSSDFloat32(specs []litert.TensorSpec, boxes, classes, scores, count in
 	}
 	for _, i := range idxs {
 		if specs[i].Type.ElementType != litert.ElementFloat32 {
-			return fmt.Errorf("pipeline: SSD output tensor %q must have element type f32, got %s",
-				specs[i].Name, specs[i].Type.ElementType)
+			return fmt.Errorf("pipeline: %w: SSD output tensor %q must have element type f32, got %s",
+				litert.ErrInvalidArgument, specs[i].Name, specs[i].Type.ElementType)
 		}
 	}
 	return nil
@@ -315,6 +393,10 @@ func lastDimIs(sp litert.TensorSpec, want int32) bool {
 }
 
 func isCountTensor(sp litert.TensorSpec) bool {
+	sh := sp.Type.Shape
+	if len(sh) == 1 && sh[0] == -1 {
+		return true
+	}
 	elems, ok := sp.Type.NumElements()
 	return ok && elems == 1
 }
@@ -361,7 +443,7 @@ func firstImageDims(specs []litert.TensorSpec) (w, h int) {
 	if len(specs) == 0 {
 		return 0, 0
 	}
-	pw, ph, _, err := parseImageDims(specs[0].Type.Shape)
+	pw, ph, _, _, err := parseImageDims(specs[0].Type.Shape)
 	if err != nil {
 		return 0, 0
 	}
@@ -401,18 +483,27 @@ func decodeSSDOutputs(
 
 	numDet = len(scores)
 	if countIdx >= 0 && countIdx < len(outBufs) {
+		var rawCount float32
 		if err := outBufs[countIdx].viewReadFloat32(func(src []float32) error {
 			if len(src) > 0 {
-				numDet = int(src[0])
+				rawCount = src[0]
 				hasCount = true
 			}
 			return nil
 		}); err != nil {
 			return nil, err
 		}
-	}
-	if hasCount && numDet < 0 {
-		return nil, fmt.Errorf("pipeline: negative SSD numDetections %d", numDet)
+		if hasCount {
+			fCount := float64(rawCount)
+			if math.IsNaN(fCount) || math.IsInf(fCount, 0) || fCount < 0 {
+				return nil, fmt.Errorf("pipeline: %w: invalid SSD numDetections %v", litert.ErrInvalidArgument, rawCount)
+			}
+			if fCount >= float64(len(scores)) {
+				numDet = len(scores)
+			} else {
+				numDet = int(math.Round(fCount))
+			}
+		}
 	}
 	if numDet > len(scores) {
 		numDet = len(scores)
@@ -420,9 +511,9 @@ func decodeSSDOutputs(
 	if numDet == 0 {
 		return nil, nil
 	}
-	if len(boxes) < numDet*4 || len(classes) < numDet {
-		return nil, fmt.Errorf("pipeline: SSD outputs too short for %d detections (boxes=%d, classes=%d, scores=%d)",
-			numDet, len(boxes), len(classes), len(scores))
+	if len(boxes)/4 < numDet || len(classes) < numDet {
+		return nil, fmt.Errorf("pipeline: %w: SSD outputs too short for %d detections (boxes=%d, classes=%d, scores=%d)",
+			litert.ErrInvalidArgument, numDet, len(boxes), len(classes), len(scores))
 	}
 
 	if !bb.hasMeta {
@@ -430,13 +521,19 @@ func decodeSSDOutputs(
 	}
 
 	pxW, pxH := inW, inH
-	if rm != nil && rm.hasLetterbox && rm.letterbox.DstWidth > 0 && rm.letterbox.DstHeight > 0 {
+	if rm != nil && rm.dstW > 0 && rm.dstH > 0 {
+		pxW, pxH = rm.dstW, rm.dstH
+	} else if rm != nil && rm.hasLetterbox && rm.letterbox.DstWidth > 0 && rm.letterbox.DstHeight > 0 {
 		pxW, pxH = rm.letterbox.DstWidth, rm.letterbox.DstHeight
 	}
 
 	var out []tensor.Detection
 	for i := range numDet {
-		if scores[i] < threshold {
+		if !(scores[i] >= threshold) {
+			continue
+		}
+		clsVal := float64(classes[i])
+		if math.IsNaN(clsVal) || math.IsInf(clsVal, 0) {
 			continue
 		}
 		base := i * 4
@@ -466,7 +563,7 @@ func decodeSSDOutputs(
 
 		out = append(out, tensor.Detection{
 			Box:     box,
-			ClassID: int(classes[i]),
+			ClassID: int(math.Round(clsVal)),
 			Score:   scores[i],
 		})
 	}

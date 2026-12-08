@@ -63,10 +63,11 @@ func (r *pinnedHostRef) release() {
 
 // TensorBuffer owns a native LiteRtTensorBuffer handle.
 type TensorBuffer struct {
-	syms    *capi.Symbols
-	handle  uintptr
-	hostRef *pinnedHostRef
-	closed  atomic.Bool
+	syms     *capi.Symbols
+	handle   uintptr
+	hostRef  *pinnedHostRef
+	closed   atomic.Bool
+	eventGen atomic.Uint64
 
 	metaReady  atomic.Bool
 	metaOnce   sync.Once
@@ -82,15 +83,35 @@ type TensorBuffer struct {
 	unlockArgs [1]uintptr
 }
 
+func encodeRankedTensorTypeForBuffer(op string, tt TensorType) ([]byte, error) {
+	if tt.Unranked {
+		return nil, &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      "cannot create tensor buffer with unranked tensor type",
+		}
+	}
+	rawType, err := capi.EncodeRankedTensorTypeLayout(int32(tt.ElementType), capi.Layout{
+		Rank:       len(tt.Shape),
+		HasStrides: tt.HasStrides,
+		Dimensions: tt.Shape,
+		Strides:    tt.Strides,
+	})
+	if err != nil {
+		return nil, &Error{Op: op, Sentinel: ErrInvalidArgument, Cause: err}
+	}
+	return rawType, nil
+}
+
 // NewManagedBuffer allocates a LiteRT-managed tensor buffer of bufferType,
 // tensorType, and byte size.
 func NewManagedBuffer(env *Environment, bufferType BufferType, tensorType TensorType, size uint64) (*TensorBuffer, error) {
 	if !env.valid() {
 		return nil, ErrClosed
 	}
-	rawType, err := capi.EncodeRankedTensorType(int32(tensorType.ElementType), tensorType.Shape)
+	rawType, err := encodeRankedTensorTypeForBuffer("NewManagedBuffer", tensorType)
 	if err != nil {
-		return nil, &Error{Op: "NewManagedBuffer", Sentinel: ErrInvalidArgument, Cause: err}
+		return nil, err
 	}
 
 	var pin runtime.Pinner
@@ -122,13 +143,23 @@ func NewManagedBuffer(env *Environment, bufferType BufferType, tensorType Tensor
 // NewBufferFromRequirements allocates an alignment-aware managed tensor buffer
 // matching compiled-model BufferRequirements.
 func NewBufferFromRequirements(env *Environment, tensorType TensorType, reqs BufferRequirements) (*TensorBuffer, error) {
-	if len(reqs.SupportedTypes) == 0 {
-		return NewManagedBuffer(env, BufferHostMemory, tensorType, reqs.BufferSize)
+	bt := BufferHostMemory
+	if len(reqs.SupportedTypes) > 0 {
+		bt = reqs.SupportedTypes[0]
 	}
-	bt := reqs.SupportedTypes[0]
 	size := reqs.BufferSize
-	if reqs.Alignment > 1 && size%reqs.Alignment != 0 {
-		size = ((size + reqs.Alignment - 1) / reqs.Alignment) * reqs.Alignment
+	if reqs.Alignment > 1 {
+		if rem := size % reqs.Alignment; rem != 0 {
+			pad := reqs.Alignment - rem
+			if size > math.MaxUint64-pad {
+				return nil, &Error{
+					Op:       "NewBufferFromRequirements",
+					Sentinel: ErrInvalidArgument,
+					Msg:      fmt.Sprintf("aligned buffer size overflows uint64 (size=%d, alignment=%d)", size, reqs.Alignment),
+				}
+			}
+			size += pad
+		}
 	}
 	return NewManagedBuffer(env, bt, tensorType, size)
 }
@@ -159,9 +190,9 @@ func newHostBufferWithSymbols(syms *capi.Symbols, tensorType TensorType, data []
 		}
 	}
 
-	rawType, err := capi.EncodeRankedTensorType(int32(tensorType.ElementType), tensorType.Shape)
+	rawType, err := encodeRankedTensorTypeForBuffer("NewHostBuffer", tensorType)
 	if err != nil {
-		return nil, &Error{Op: "NewHostBuffer", Sentinel: ErrInvalidArgument, Cause: err}
+		return nil, err
 	}
 
 	hostRef := newPinnedHostRef(data)
@@ -195,26 +226,35 @@ func newHostBufferWithSymbols(syms *capi.Symbols, tensorType TensorType, data []
 // Duplicate increments the native tensor buffer reference count and returns an
 // independently closable TensorBuffer sharing the underlying storage.
 func (b *TensorBuffer) Duplicate() (*TensorBuffer, error) {
-	if !b.valid() {
+	if b == nil {
+		return nil, ErrClosed
+	}
+	b.lockMu.Lock()
+	if b.closed.Load() || b.handle == 0 || b.syms == nil {
+		b.lockMu.Unlock()
 		return nil, ErrClosed
 	}
 	var pin runtime.Pinner
-	defer pin.Unpin()
-
 	h := b.handle
 	st, callErr := b.syms.DuplicateTensorBuffer.CallStatus(&pin, capi.Ptr(&pin, &h))
+	pin.Unpin()
 	if err := statusErr("LiteRtDuplicateTensorBuffer", st, callErr); err != nil {
+		b.lockMu.Unlock()
 		return nil, err
 	}
-	if b.hostRef != nil {
-		b.hostRef.retain()
+	hostRef := b.hostRef
+	if hostRef != nil {
+		hostRef.retain()
 	}
+	syms := b.syms
+	b.lockMu.Unlock()
+
 	dup := &TensorBuffer{
-		syms:    b.syms,
-		handle:  b.handle,
-		hostRef: b.hostRef,
+		syms:    syms,
+		handle:  h,
+		hostRef: hostRef,
 	}
-	if b.metaReady.Load() && b.metaErr == nil {
+	if b.metaReady.Load() && b.metaErr == nil && !b.isMutableMeta() {
 		dup.cachedType = cloneTensorType(b.cachedType)
 		dup.packedSize = b.packedSize
 		dup.metaReady.Store(true)
@@ -233,10 +273,12 @@ func (b *TensorBuffer) Close() error {
 		b.lockMu.Unlock()
 		return nil
 	}
+	b.eventGen.Add(1)
 	h := b.handle
 	syms := b.syms
 	hostRef := b.hostRef
 	b.hostRef = nil
+	b.lockAddr = nil
 	if b.lockPinned {
 		b.lockPin.Unpin()
 		b.lockPinned = false
@@ -262,6 +304,10 @@ func cloneTensorType(tt TensorType) TensorType {
 	return tt
 }
 
+func (b *TensorBuffer) isMutableMeta() bool {
+	return b.cachedType.ElementType == ElementString || b.cachedType.IsDynamic()
+}
+
 func (b *TensorBuffer) ensureMeta() error {
 	if !b.valid() {
 		return ErrClosed
@@ -270,13 +316,26 @@ func (b *TensorBuffer) ensureMeta() error {
 		return b.metaErr
 	}
 	b.metaOnce.Do(func() {
-		b.metaErr = b.loadMeta()
+		tt, packed, err := b.fetchMeta()
+		b.cachedType = tt
+		b.packedSize = packed
+		b.metaErr = err
 		b.metaReady.Store(true)
 	})
 	return b.metaErr
 }
 
-func (b *TensorBuffer) loadMeta() error {
+func (b *TensorBuffer) liveMeta() (TensorType, uint64, error) {
+	if err := b.ensureMeta(); err != nil {
+		return TensorType{}, 0, err
+	}
+	if !b.isMutableMeta() {
+		return b.cachedType, b.packedSize, nil
+	}
+	return b.fetchMeta()
+}
+
+func (b *TensorBuffer) fetchMeta() (TensorType, uint64, error) {
 	var pin runtime.Pinner
 	defer pin.Unpin()
 
@@ -287,24 +346,23 @@ func (b *TensorBuffer) loadMeta() error {
 
 	st, callErr := b.syms.GetTensorBufferTensorType.CallStatus(&pin, capi.Ptr(&pin, &h), capi.Ptr(&pin, &rawPtr))
 	if err := statusErr("LiteRtGetTensorBufferTensorType", st, callErr); err != nil {
-		return err
+		return TensorType{}, 0, err
 	}
 	elem, layout, decErr := capi.DecodeRankedTensorType(raw)
 	if decErr != nil {
-		return &Error{Op: "DecodeRankedTensorType", Sentinel: ErrInvalidArgument, Cause: decErr}
+		return TensorType{}, 0, &Error{Op: "DecodeRankedTensorType", Sentinel: ErrInvalidArgument, Cause: decErr}
 	}
 	packed, pErr := b.querySize(b.syms.GetTensorBufferPackedSize, "LiteRtGetTensorBufferPackedSize")
 	if pErr != nil {
-		return pErr
+		return TensorType{}, 0, pErr
 	}
-	b.cachedType = TensorType{
+	tt := TensorType{
 		ElementType: ElementType(elem),
 		Shape:       tensor.Shape(layout.Dimensions),
 		HasStrides:  layout.HasStrides,
 		Strides:     layout.Strides,
 	}
-	b.packedSize = packed
-	return nil
+	return tt, packed, nil
 }
 
 // Type returns the underlying BufferType.
@@ -326,10 +384,11 @@ func (b *TensorBuffer) Type() (BufferType, error) {
 
 // TensorType returns the ranked tensor type stored on the buffer.
 func (b *TensorBuffer) TensorType() (TensorType, error) {
-	if err := b.ensureMeta(); err != nil {
+	tt, _, err := b.liveMeta()
+	if err != nil {
 		return TensorType{}, err
 	}
-	return cloneTensorType(b.cachedType), nil
+	return cloneTensorType(tt), nil
 }
 
 // Size returns the underlying hardware buffer allocation size in bytes.
@@ -342,10 +401,11 @@ func (b *TensorBuffer) Size() (uint64, error) {
 
 // PackedSize returns the packed payload size in bytes used for host read/write.
 func (b *TensorBuffer) PackedSize() (uint64, error) {
-	if err := b.ensureMeta(); err != nil {
+	_, packed, err := b.liveMeta()
+	if err != nil {
 		return 0, err
 	}
-	return b.packedSize, nil
+	return packed, nil
 }
 
 func (b *TensorBuffer) valid() bool {
@@ -381,13 +441,15 @@ func (b *TensorBuffer) Lock(mode LockMode) (unsafe.Pointer, error) {
 	if b == nil {
 		return nil, ErrClosed
 	}
-	if b.syms != nil && b.syms.LockTensorBuffer.CanSyscall() {
-		return b.lockFast(mode)
+	if b.syms != nil {
+		if fnAddr := b.syms.LockTensorBuffer.SyscallAddr(); fnAddr != 0 {
+			return b.lockFast(fnAddr, mode)
+		}
 	}
 	return b.lockSlow(mode)
 }
 
-func (b *TensorBuffer) lockFast(mode LockMode) (unsafe.Pointer, error) {
+func (b *TensorBuffer) lockFast(fnAddr uintptr, mode LockMode) (unsafe.Pointer, error) {
 	b.lockMu.Lock()
 	if b.closed.Load() || b.handle == 0 || b.syms == nil {
 		b.lockMu.Unlock()
@@ -397,11 +459,16 @@ func (b *TensorBuffer) lockFast(mode LockMode) (unsafe.Pointer, error) {
 		b.initLockSlotsLocked()
 	}
 	b.lockArgs[2] = uintptr(mode)
-	st, callErr := b.syms.LockTensorBuffer.CallStatusSyscall(b.lockArgs[:])
+	st := capi.CallStatusAddr(fnAddr, b.lockArgs[:])
 	addr := b.lockAddr
+	b.lockAddr = nil
 	b.lockMu.Unlock()
-	if err := statusErr("LiteRtLockTensorBuffer", st, callErr); err != nil {
+	if err := statusErr("LiteRtLockTensorBuffer", st, nil); err != nil {
 		return nil, err
+	}
+	if addr == nil {
+		_ = b.Unlock()
+		return nil, &Error{Op: "LiteRtLockTensorBuffer", Sentinel: ErrRuntimeFailure, Msg: "null mapped address"}
 	}
 	return addr, nil
 }
@@ -425,6 +492,10 @@ func (b *TensorBuffer) lockSlow(mode LockMode) (unsafe.Pointer, error) {
 	if err := statusErr("LiteRtLockTensorBuffer", st, callErr); err != nil {
 		return nil, err
 	}
+	if addr == nil {
+		_ = b.Unlock()
+		return nil, &Error{Op: "LiteRtLockTensorBuffer", Sentinel: ErrRuntimeFailure, Msg: "null mapped address"}
+	}
 	return addr, nil
 }
 
@@ -433,13 +504,15 @@ func (b *TensorBuffer) Unlock() error {
 	if b == nil {
 		return ErrClosed
 	}
-	if b.syms != nil && b.syms.UnlockTensorBuffer.CanSyscall() {
-		return b.unlockFast()
+	if b.syms != nil {
+		if fnAddr := b.syms.UnlockTensorBuffer.SyscallAddr(); fnAddr != 0 {
+			return b.unlockFast(fnAddr)
+		}
 	}
 	return b.unlockSlow()
 }
 
-func (b *TensorBuffer) unlockFast() error {
+func (b *TensorBuffer) unlockFast(fnAddr uintptr) error {
 	b.lockMu.Lock()
 	if b.closed.Load() || b.handle == 0 || b.syms == nil {
 		b.lockMu.Unlock()
@@ -448,9 +521,9 @@ func (b *TensorBuffer) unlockFast() error {
 	if !b.lockPinned {
 		b.initLockSlotsLocked()
 	}
-	st, callErr := b.syms.UnlockTensorBuffer.CallStatusSyscall(b.unlockArgs[:])
+	st := capi.CallStatusAddr(fnAddr, b.unlockArgs[:])
 	b.lockMu.Unlock()
-	return statusErr("LiteRtUnlockTensorBuffer", st, callErr)
+	return statusErr("LiteRtUnlockTensorBuffer", st, nil)
 }
 
 func (b *TensorBuffer) unlockSlow() error {
@@ -486,14 +559,15 @@ func (b *TensorBuffer) viewBytes(op string, mode LockMode, fn func([]byte) error
 	if fn == nil {
 		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: "nil view callback"}
 	}
-	if metaErr := b.ensureMeta(); metaErr != nil {
+	_, packed, metaErr := b.liveMeta()
+	if metaErr != nil {
 		return metaErr
 	}
-	if b.packedSize == 0 {
+	if packed == 0 {
 		return fn(nil)
 	}
-	if b.packedSize > math.MaxInt {
-		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("packed size %d overflows int", b.packedSize)}
+	if packed > math.MaxInt {
+		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("packed size %d overflows int", packed)}
 	}
 	addr, lockErr := b.Lock(mode)
 	if lockErr != nil {
@@ -504,7 +578,7 @@ func (b *TensorBuffer) viewBytes(op string, mode LockMode, fn func([]byte) error
 			err = errors.Join(err, uErr)
 		}
 	}()
-	n := int(b.packedSize)
+	n := int(packed)
 	return fn(unsafe.Slice((*byte)(addr), n)[:n:n])
 }
 
@@ -619,6 +693,7 @@ func (b *TensorBuffer) Event() (*Event, error) {
 	if !b.valid() {
 		return nil, ErrClosed
 	}
+	gen := b.eventGen.Load()
 	var pin runtime.Pinner
 	defer pin.Unpin()
 
@@ -631,7 +706,7 @@ func (b *TensorBuffer) Event() (*Event, error) {
 	if evHandle == 0 {
 		return nil, nil
 	}
-	return &Event{syms: b.syms, handle: evHandle}, nil
+	return &Event{syms: b.syms, handle: evHandle, buf: b, eventGen: gen}, nil
 }
 
 // ClearEvent detaches any synchronization event attached to the buffer.
@@ -639,6 +714,7 @@ func (b *TensorBuffer) ClearEvent() error {
 	if !b.valid() {
 		return ErrClosed
 	}
+	b.eventGen.Add(1)
 	var pin runtime.Pinner
 	defer pin.Unpin()
 
@@ -661,15 +737,27 @@ func (b *TensorBuffer) Wait(timeout time.Duration) error {
 	return ev.Wait(timeout)
 }
 
-// Event wraps a LiteRtEvent synchronization primitive.
+// Event wraps a LiteRtEvent synchronization primitive borrowed from a TensorBuffer.
 type Event struct {
-	syms   *capi.Symbols
-	handle uintptr
+	syms     *capi.Symbols
+	handle   uintptr
+	buf      *TensorBuffer
+	eventGen uint64
+}
+
+func (e *Event) valid() bool {
+	if e == nil || e.handle == 0 || e.syms == nil {
+		return false
+	}
+	if e.buf != nil && (!e.buf.valid() || e.buf.eventGen.Load() != e.eventGen) {
+		return false
+	}
+	return true
 }
 
 // Wait blocks until the event signals or timeout elapses (< 0 waits forever).
 func (e *Event) Wait(timeout time.Duration) error {
-	if e == nil || e.handle == 0 || e.syms == nil {
+	if !e.valid() {
 		return ErrClosed
 	}
 	var pin runtime.Pinner
@@ -679,6 +767,9 @@ func (e *Event) Wait(timeout time.Duration) error {
 	ms := int64(-1)
 	if timeout >= 0 {
 		ms = timeout.Milliseconds()
+		if timeout > 0 && ms == 0 {
+			ms = 1
+		}
 	}
 	st, callErr := e.syms.WaitEvent.CallStatus(&pin, capi.Ptr(&pin, &h), capi.Ptr(&pin, &ms))
 	return statusErr("LiteRtWaitEvent", st, callErr)
@@ -686,7 +777,7 @@ func (e *Event) Wait(timeout time.Duration) error {
 
 // IsSignaled reports whether the event has already signaled.
 func (e *Event) IsSignaled() (bool, error) {
-	if e == nil || e.handle == 0 || e.syms == nil {
+	if !e.valid() {
 		return false, ErrClosed
 	}
 	var pin runtime.Pinner

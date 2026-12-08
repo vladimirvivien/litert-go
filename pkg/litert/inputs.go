@@ -7,36 +7,75 @@ import (
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
+type hostBufferProvider interface {
+	Buffer() *TensorBuffer
+}
+
+func unwrapBufferInput(val any) (*TensorBuffer, bool) {
+	switch v := val.(type) {
+	case *TensorBuffer:
+		return v, true
+	case hostBufferProvider:
+		return v.Buffer(), true
+	default:
+		return nil, false
+	}
+}
+
 type shapeState struct {
 	cm             *CompiledModel
 	activeShapes   map[int][]tensor.Shape
 	activeOutTypes map[int][]TensorType
+	dirty          map[int]bool
 }
 
 func (s *shapeState) ensureActiveShapes(sig *Signature) []tensor.Shape {
-	if prev, ok := s.activeShapes[sig.Index()]; ok {
+	sigIdx := sig.Index()
+	if prev, ok := s.activeShapes[sigIdx]; ok {
 		return prev
 	}
+	probeLive := s.dirty[sigIdx] || (s.cm != nil && s.cm.everResized[sigIdx])
 	initShapes := make([]tensor.Shape, len(sig.inputs))
 	for i, sp := range sig.inputs {
+		if probeLive && s.cm != nil && s.cm.valid() {
+			if layout, err := s.cm.InputLayout(sigIdx, i); err == nil && len(layout.Shape) > 0 {
+				initShapes[i] = layout.Shape.Clone()
+				continue
+			}
+		}
 		initShapes[i] = sp.Type.Shape.Clone()
 	}
 	if s.activeShapes == nil {
 		s.activeShapes = make(map[int][]tensor.Shape)
 	}
-	s.activeShapes[sig.Index()] = initShapes
+	s.activeShapes[sigIdx] = initShapes
 	return initShapes
+}
+
+func (s *shapeState) markDirty(sigIdx int) {
+	delete(s.activeShapes, sigIdx)
+	delete(s.activeOutTypes, sigIdx)
+	if s.dirty == nil {
+		s.dirty = make(map[int]bool)
+	}
+	s.dirty[sigIdx] = true
 }
 
 func (s *shapeState) applyInputShapes(sig *Signature, targetShapes []tensor.Shape) error {
 	sigIdx := sig.Index()
 	for i, dims := range targetShapes {
+		if dims.IsDynamic() {
+			return &Error{
+				Op:       "applyInputShapes",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("input %d shape %s contains dynamic dimension", i, dims.String()),
+			}
+		}
 		if len(dims) == 0 {
 			continue
 		}
 		if rErr := s.cm.ResizeInputNonStrict(sigIdx, i, dims); rErr != nil {
-			delete(s.activeShapes, sigIdx)
-			delete(s.activeOutTypes, sigIdx)
+			s.markDirty(sigIdx)
 			return rErr
 		}
 	}
@@ -44,19 +83,19 @@ func (s *shapeState) applyInputShapes(sig *Signature, targetShapes []tensor.Shap
 	outSpecs := sig.outputs
 	outTypes := make([]TensorType, len(outSpecs))
 	for i, sp := range outSpecs {
-		outTypes[i] = sp.Type
+		outTypes[i] = cloneTensorType(sp.Type)
 	}
 	if len(outSpecs) > 0 {
-		layouts, lErr := s.cm.OutputLayouts(sigIdx, len(outSpecs), true)
+		layouts, lErr := s.cm.OutputLayouts(sigIdx, true)
 		if lErr != nil {
-			delete(s.activeShapes, sigIdx)
-			delete(s.activeOutTypes, sigIdx)
+			s.markDirty(sigIdx)
 			return lErr
 		}
 		for i := range outSpecs {
-			outTypes[i].Shape = tensor.Shape(layouts[i].Dimensions)
+			outTypes[i].Shape = layouts[i].Shape
 			outTypes[i].HasStrides = layouts[i].HasStrides
 			outTypes[i].Strides = layouts[i].Strides
+			outTypes[i].Unranked = false
 		}
 	}
 	if s.activeShapes == nil {
@@ -67,6 +106,7 @@ func (s *shapeState) applyInputShapes(sig *Signature, targetShapes []tensor.Shap
 	}
 	s.activeShapes[sigIdx] = cloneShapesSlice(targetShapes)
 	s.activeOutTypes[sigIdx] = outTypes
+	delete(s.dirty, sigIdx)
 	return nil
 }
 
@@ -90,7 +130,7 @@ func validateInputShapes(op string, sig *Signature, shapes map[string]tensor.Sha
 	return nil
 }
 
-func (s *shapeState) resolveTargetShapes(op string, sig *Signature, inputs Inputs, optShapes map[string]tensor.Shape) ([]tensor.Shape, []tensor.Shape, error) {
+func (s *shapeState) resolveTargetShapes(op string, sig *Signature, inputs Inputs, optShapes map[string]tensor.Shape, fallbackShapes []tensor.Shape, allowStickyDynamic bool) ([]tensor.Shape, []tensor.Shape, error) {
 	for name := range inputs {
 		if !sig.hasInput(name) {
 			return nil, nil, &Error{
@@ -134,7 +174,9 @@ func (s *shapeState) resolveTargetShapes(op string, sig *Signature, inputs Input
 			targetShapes[i] = optShape
 		case hasValShape:
 			targetShapes[i] = valShape
-		case !prevShapes[i].IsDynamic():
+		case i < len(fallbackShapes) && !fallbackShapes[i].IsDynamic():
+			targetShapes[i] = fallbackShapes[i]
+		case allowStickyDynamic && !prevShapes[i].IsDynamic():
 			targetShapes[i] = prevShapes[i]
 		case !sp.Type.IsDynamic():
 			targetShapes[i] = sp.Type.Shape
@@ -177,27 +219,28 @@ func validateInputLen(op string, sp TensorSpec, targetShape tensor.Shape, val an
 		}
 		return nil
 	}
-	if tb, isBuf := val.(*TensorBuffer); isBuf && !tb.cachedType.Unranked {
-		if !tb.cachedType.Shape.Equal(targetShape) {
+	if tb, isBuf := unwrapBufferInput(val); isBuf {
+		if tt, err := tb.TensorType(); err == nil && !tt.Unranked && !tt.Shape.Equal(targetShape) {
 			return &Error{
 				Op:       op,
 				Sentinel: ErrInvalidArgument,
-				Msg:      fmt.Sprintf("input %q buffer shape %s does not match target shape %s", sp.Name, tb.cachedType.Shape.String(), targetShape.String()),
+				Msg:      fmt.Sprintf("input %q buffer shape %s does not match target shape %s", sp.Name, tt.Shape.String(), targetShape.String()),
 			}
 		}
 	}
 	return nil
 }
 
-func (s *shapeState) runOneShot(ctx context.Context, op string, sig *Signature, inputs Inputs, cfg runConfig) (*Outputs, error) {
+func (s *shapeState) runOneShot(ctx context.Context, op string, sig *Signature, inputs Inputs, cfg runConfig, fallbackShapes []tensor.Shape, allowStickyDynamic bool) (*Outputs, error) {
 	if cfg.runOpts != nil && !cfg.runOpts.valid() {
 		return nil, ErrClosed
 	}
-	prevShapes, targetShapes, err := s.resolveTargetShapes(op, sig, inputs, cfg.inputShapes)
+	prevShapes, targetShapes, err := s.resolveTargetShapes(op, sig, inputs, cfg.inputShapes, fallbackShapes, allowStickyDynamic)
 	if err != nil {
 		return nil, err
 	}
-	if !shapesSliceEqual(prevShapes, targetShapes) {
+	sigIdx := sig.Index()
+	if !shapesSliceEqual(prevShapes, targetShapes) || s.dirty[sigIdx] {
 		if rErr := s.applyInputShapes(sig, targetShapes); rErr != nil {
 			return nil, rErr
 		}
@@ -208,11 +251,10 @@ func (s *shapeState) runOneShot(ctx context.Context, op string, sig *Signature, 
 	owned := make([]*TensorBuffer, 0, len(inSpecs)+len(outSpecs))
 	defer func() { closeBuffers(owned) }()
 
-	sigIdx := sig.Index()
 	inBufs := make([]*TensorBuffer, len(inSpecs))
 	for i, sp := range inSpecs {
 		val := inputs[sp.Name]
-		if tb, isBuf := val.(*TensorBuffer); isBuf {
+		if tb, isBuf := unwrapBufferInput(val); isBuf {
 			inBufs[i] = tb
 			continue
 		}
@@ -265,12 +307,15 @@ func (s *shapeState) runOneShot(ctx context.Context, op string, sig *Signature, 
 	if runErr != nil {
 		return nil, runErr
 	}
-	return readOutputsFromBuffers(outBufs, outSpecs, s.activeOutTypes[sigIdx])
+	return readOutputsFromBuffers(s.cm, sigIdx, outBufs, outSpecs, s.activeOutTypes[sigIdx])
 }
 
-func readOutputsFromBuffers(outBufs []*TensorBuffer, outSpecs []TensorSpec, activeOut []TensorType) (*Outputs, error) {
+func readOutputsFromBuffers(cm *CompiledModel, sigIdx int, outBufs []*TensorBuffer, outSpecs []TensorSpec, activeOut []TensorType) (*Outputs, error) {
 	names := make([]string, len(outSpecs))
 	entries := make(map[string]outputEntry, len(outSpecs))
+	var liveLayouts []Layout
+	queriedLayouts := false
+
 	for i, sp := range outSpecs {
 		names[i] = sp.Name
 		val, readErr := readTypedOutput(outBufs[i], sp)
@@ -283,7 +328,19 @@ func readOutputsFromBuffers(outBufs []*TensorBuffer, outSpecs []TensorSpec, acti
 		} else if i < len(activeOut) && !activeOut[i].IsDynamic() {
 			resolvedType = cloneTensorType(activeOut[i])
 		} else {
-			resolvedType = cloneTensorType(sp.Type)
+			if !queriedLayouts && cm != nil && cm.valid() {
+				queriedLayouts = true
+				liveLayouts, _ = cm.OutputLayouts(sigIdx, false)
+			}
+			if i < len(liveLayouts) && !liveLayouts[i].Shape.IsDynamic() {
+				resolvedType = cloneTensorType(sp.Type)
+				resolvedType.Shape = liveLayouts[i].Shape
+				resolvedType.HasStrides = liveLayouts[i].HasStrides
+				resolvedType.Strides = liveLayouts[i].Strides
+				resolvedType.Unranked = false
+			} else {
+				resolvedType = cloneTensorType(sp.Type)
+			}
 		}
 		entries[sp.Name] = outputEntry{
 			value:      val,
@@ -367,27 +424,29 @@ func inspectShapedTensor[T tensor.Element](op string, sp TensorSpec, ten tensor.
 }
 
 func inspectInput(op string, sp TensorSpec, val any, strictStatic bool) (tensor.Shape, bool, int, error) {
-	switch v := val.(type) {
-	case *TensorBuffer:
-		if !v.valid() {
+	if tb, isBuf := unwrapBufferInput(val); isBuf {
+		if !tb.valid() {
 			return nil, false, 0, ErrClosed
 		}
-		if err := v.ensureMeta(); err != nil {
+		tt, err := tb.TensorType()
+		if err != nil {
 			return nil, false, 0, err
 		}
-		if sp.Type.ElementType != ElementNone && v.cachedType.ElementType != sp.Type.ElementType {
+		if sp.Type.ElementType != ElementNone && tt.ElementType != sp.Type.ElementType {
 			return nil, false, 0, &Error{
 				Op:       op,
 				Sentinel: ErrInvalidArgument,
-				Msg:      fmt.Sprintf("input %q buffer expects %s, got %s", sp.Name, sp.Type.ElementType, v.cachedType.ElementType),
+				Msg:      fmt.Sprintf("input %q buffer expects %s, got %s", sp.Name, sp.Type.ElementType, tt.ElementType),
 			}
 		}
-		if strictStatic && !sp.Type.Unranked && !v.cachedType.Unranked {
-			if err := v.cachedType.Shape.Match(sp.Type.Shape...); err != nil {
+		if strictStatic && !sp.Type.Unranked && !tt.Unranked {
+			if err := tt.Shape.Match(sp.Type.Shape...); err != nil {
 				return nil, false, 0, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("input %q: %v", sp.Name, err)}
 			}
 		}
-		return v.cachedType.Shape, !v.cachedType.Unranked, -1, nil
+		return tt.Shape, !tt.Unranked, -1, nil
+	}
+	switch v := val.(type) {
 	case []byte:
 		if sp.Type.ElementType == ElementUInt8 {
 			if strictStatic && !sp.Type.IsDynamic() {
@@ -574,7 +633,7 @@ func readTypedOutput(buf *TensorBuffer, sp TensorSpec) (any, error) {
 	case ElementBool:
 		return buf.ReadSlice[bool]()
 	case ElementString:
-		return ReadStrings(buf)
+		return buf.ReadStrings()
 	default:
 		return buf.ReadAllBytes()
 	}

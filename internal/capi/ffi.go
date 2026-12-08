@@ -81,39 +81,76 @@ func (l *LazyFun) resolve() error {
 // CanSyscall reports whether l resolved to a valid native entry point usable
 // with CallStatusSyscall.
 func (l *LazyFun) CanSyscall() bool {
-	return l != nil && l.resolve() == nil && l.fun.Addr != 0
+	return l.SyscallAddr() != 0
 }
 
-// CallErr resolves the symbol on first call and invokes it. Sub-8-byte integral
-// return values are routed through a register-width ffi.Arg scratch word so
-// libffi does not overrun narrower caller slots.
-func (l *LazyFun) CallErr(ret any, args ...any) error {
+// SyscallAddr resolves l and returns its native entry point address, or 0 if
+// unavailable.
+func (l *LazyFun) SyscallAddr() uintptr {
+	if l == nil || l.resolve() != nil {
+		return 0
+	}
+	return l.fun.Addr
+}
+
+// CallStatusAddr invokes a resolved pointer/integer-only LiteRtStatus-returning
+// C function at addr via purego.SyscallN with zero heap allocations.
+func CallStatusAddr(addr uintptr, args []uintptr) int32 {
+	r1, _, _ := purego.SyscallN(addr, args...)
+	return int32(r1)
+}
+
+func (l *LazyFun) validateCall(nArgs int) error {
 	if err := l.resolve(); err != nil {
 		return err
 	}
+	if l.fun.Cif == nil || l.fun.Addr == 0 {
+		return &MissingSymbolError{Symbol: l.name, Cause: errors.New("resolved symbol has nil CIF or address")}
+	}
+	if nArgs != int(l.fun.Cif.NArgs) {
+		return fmt.Errorf("capi: %s expects %d args, got %d", l.name, l.fun.Cif.NArgs, nArgs)
+	}
+	return nil
+}
 
-	dst, isPtr := ret.(unsafe.Pointer)
-	if !isPtr || dst == nil || l.ret == nil || l.ret.Size == 0 || l.ret.Size >= 8 {
-		l.fun.Call(ret, args...)
+// CallErr resolves the symbol on first call and invokes it directly via ffi.Call.
+// Sub-8-byte integral return values are routed through a pinned register-width
+// ffi.Arg scratch word so libffi does not overrun narrower caller slots.
+func (l *LazyFun) CallErr(ret unsafe.Pointer, args ...unsafe.Pointer) error {
+	if err := l.validateCall(len(args)); err != nil {
+		return err
+	}
+
+	if ret == nil || l.ret == nil || l.ret.Type == ffi.Void || l.ret.Size == 0 || l.ret.Size >= 8 {
+		ffi.Call(l.fun.Cif, l.fun.Addr, ret, args...)
 		return nil
 	}
 
 	var wide ffi.Arg
-	l.fun.Call(unsafe.Pointer(&wide), args...)
+	var pin runtime.Pinner
+	pin.Pin(&wide)
+	ffi.Call(l.fun.Cif, l.fun.Addr, unsafe.Pointer(&wide), args...)
+	pin.Unpin()
 	n := int(l.ret.Size)
-	copy(unsafe.Slice((*byte)(dst), n), unsafe.Slice((*byte)(unsafe.Pointer(&wide)), n))
+	copy(unsafe.Slice((*byte)(ret), n), unsafe.Slice((*byte)(unsafe.Pointer(&wide)), n))
 	return nil
 }
 
 // CallStatus invokes a LiteRtStatus-returning C function and returns the int32
-// status code without spilling past a 32-bit slot.
-func (l *LazyFun) CallStatus(pin *runtime.Pinner, args ...any) (int32, error) {
-	var st int32
-	pin.Pin(&st)
-	if err := l.CallErr(unsafe.Pointer(&st), args...); err != nil {
+// status code without spilling past a 32-bit slot or boxing arguments.
+func (l *LazyFun) CallStatus(pin *runtime.Pinner, args ...unsafe.Pointer) (int32, error) {
+	if err := l.validateCall(len(args)); err != nil {
 		return 0, err
 	}
-	return st, nil
+	if pin == nil {
+		var localPin runtime.Pinner
+		defer localPin.Unpin()
+		pin = &localPin
+	}
+	var wide ffi.Arg
+	pin.Pin(&wide)
+	ffi.Call(l.fun.Cif, l.fun.Addr, unsafe.Pointer(&wide), args...)
+	return int32(wide), nil
 }
 
 // CallStatusSyscall invokes a pointer/integer-only LiteRtStatus-returning C
@@ -127,12 +164,11 @@ func (l *LazyFun) CallStatusSyscall(args []uintptr) (int32, error) {
 	if l.fun.Addr == 0 {
 		return 0, &MissingSymbolError{Symbol: l.name, Cause: errors.New("resolved symbol has nil address")}
 	}
-	r1, _, _ := purego.SyscallN(l.fun.Addr, args...)
-	return int32(r1), nil
+	return CallStatusAddr(l.fun.Addr, args), nil
 }
 
 // CallVoid invokes a void-returning C function.
-func (l *LazyFun) CallVoid(args ...any) error {
+func (l *LazyFun) CallVoid(args ...unsafe.Pointer) error {
 	return l.CallErr(nil, args...)
 }
 

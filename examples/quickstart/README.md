@@ -4,7 +4,7 @@ Opens a `.tflite` model with automatic LiteRT runtime provisioning, prints the r
 
 ## What this example shows
 
-The program wires the high-level `Engine` API end to end on a static `float32` model:
+The program wires the direct `Engine` API end to end on a static `float32` model:
 
 - `litert.Open` with `WithAutoFetch()`, `WithLibDir`, `WithAccelerator(litert.AccelCPU)`, `WithCPUOptions`, and `WithLogSeverity`
 - `litert.RuntimeABIVersion` to report the loaded C API ABI version
@@ -44,4 +44,4 @@ Output "tfl.l2_normalization" len=768 first=0.036084
 
 ## Notes
 
-`quickstart` assumes the model's first input tensor has a static shape (`NumElements` succeeds and is non-zero) and `float32` element type. For dynamic-shape models or explicit buffer reuse, see [low-level](../low-level/README.md).
+`quickstart` assumes the model's first input tensor has a static shape (`NumElements` succeeds and is non-zero) and `float32` element type. For dynamic-shape models or explicit buffer reuse, see [low-level](../low-level/README.md). For metadata-driven high-level pipelines, see [classify-image](../classify-image/README.md) and [embed-search](../embed-search/README.md).

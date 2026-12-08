@@ -29,7 +29,7 @@ func run() error {
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
 	flag.Parse()
 
-	if *modelPath == "" {
+	if *modelPath == "" || *srcWidth <= 0 || *srcHeight <= 0 || *numFrames <= 0 {
 		return fmt.Errorf("usage: video-frames -model mobilenet.tflite [-width 640 -height 480 -frames 30]")
 	}
 
@@ -51,6 +51,9 @@ func run() error {
 	defer func() { _ = eng.Close() }()
 
 	sig := eng.DefaultSignature()
+	if sig == nil || len(sig.Inputs()) == 0 || len(sig.Outputs()) == 0 {
+		return fmt.Errorf("model signature missing inputs or outputs")
+	}
 	inSpec := sig.Inputs()[0]
 	if len(inSpec.Type.Shape) < 4 {
 		return fmt.Errorf("expected NHWC 4D input shape, got %v", inSpec.Type.Shape)
@@ -69,20 +72,23 @@ func run() error {
 	}
 
 	rawFrame := make([]byte, (*srcWidth)*(*srcHeight)*3)
+	rgba := image.NewRGBA(image.Rect(0, 0, *srcWidth, *srcHeight))
 	outSpec := sig.Outputs()[0]
-	outElems, _ := outSpec.Type.NumElements()
-	outFloat := make([]float32, outElems)
+	var outFloat []float32
+	if outSpec.Type.ElementType == litert.ElementFloat32 {
+		outElems, ok := outSpec.Type.NumElements()
+		if !ok {
+			return fmt.Errorf("output %q has dynamic shape %v", outSpec.Name, outSpec.Type.Shape)
+		}
+		outFloat = make([]float32, outElems)
+	}
 
 	start := time.Now()
 	for frameIdx := range *numFrames {
 		fillGradient(rawFrame, *srcWidth, *srcHeight, frameIdx)
+		copyRGBToRGBA(rgba, rawFrame, *srcWidth, *srcHeight)
 
-		img, frameErr := vision.FromRGB(rawFrame, *srcWidth, *srcHeight, 0)
-		if frameErr != nil {
-			return fmt.Errorf("frame %d: %w", frameIdx, frameErr)
-		}
-
-		if wErr := writePreprocessed(runner.Input(0), img, cfg, inSpec.Type.ElementType); wErr != nil {
+		if wErr := writePreprocessed(runner.Input(0), rgba, cfg, inSpec.Type.ElementType); wErr != nil {
 			return fmt.Errorf("write frame %d: %w", frameIdx, wErr)
 		}
 		if rErr := runner.Run(ctx); rErr != nil {
@@ -95,7 +101,11 @@ func run() error {
 		}
 	}
 	elapsed := time.Since(start)
-	fmt.Printf("Processed %d frames in %v (%.1f FPS)\n", *numFrames, elapsed.Round(time.Millisecond), float64(*numFrames)/elapsed.Seconds())
+	fps := 0.0
+	if elapsed > 0 {
+		fps = float64(*numFrames) / elapsed.Seconds()
+	}
+	fmt.Printf("Processed %d frames in %v (%.1f FPS)\n", *numFrames, elapsed.Round(time.Millisecond), fps)
 	return nil
 }
 
@@ -112,26 +122,38 @@ func fillGradient(rgb []byte, w, h, tick int) {
 	}
 }
 
+func copyRGBToRGBA(dst *image.RGBA, rgb []byte, w, h int) {
+	for y := range h {
+		srcRow := rgb[y*w*3:]
+		dstRow := dst.Pix[y*dst.Stride:]
+		for x := range w {
+			si := x * 3
+			di := x * 4
+			dstRow[di] = srcRow[si]
+			dstRow[di+1] = srcRow[si+1]
+			dstRow[di+2] = srcRow[si+2]
+			dstRow[di+3] = 255
+		}
+	}
+}
+
 func writePreprocessed(buf *litert.TensorBuffer, img image.Image, cfg vision.Config, dtype litert.ElementType) error {
 	switch dtype {
 	case litert.ElementUInt8:
-		data, _, err := vision.PreprocessUint8(img, cfg)
-		if err != nil {
+		return buf.ViewWrite(func(dst []uint8) error {
+			_, err := vision.PreprocessUint8Into(dst, img, cfg)
 			return err
-		}
-		return buf.WriteSlice(data)
+		})
 	case litert.ElementInt8:
-		data, _, err := vision.PreprocessInt8(img, cfg)
-		if err != nil {
+		return buf.ViewWrite(func(dst []int8) error {
+			_, err := vision.PreprocessInt8Into(dst, img, cfg)
 			return err
-		}
-		return buf.WriteSlice(data)
+		})
 	case litert.ElementFloat32:
-		data, _, err := vision.PreprocessFloat32(img, cfg)
-		if err != nil {
+		return buf.ViewWrite(func(dst []float32) error {
+			_, err := vision.PreprocessFloat32Into(dst, img, cfg)
 			return err
-		}
-		return buf.WriteSlice(data)
+		})
 	default:
 		return fmt.Errorf("unsupported input element type %s", dtype)
 	}

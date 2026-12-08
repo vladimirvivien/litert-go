@@ -7,8 +7,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 )
@@ -52,7 +53,9 @@ func run() error {
 
 	sigs := eng.Signatures()
 	if len(sigs) == 0 {
-		sigs = []*litert.Signature{eng.DefaultSignature()}
+		if def := eng.DefaultSignature(); def != nil {
+			sigs = []*litert.Signature{def}
+		}
 	}
 	for _, sig := range sigs {
 		fmt.Printf("\nSignature [%d] %s:\n", sig.Index(), sig.String())
@@ -68,13 +71,8 @@ func run() error {
 		printParsedMetadata(meta)
 	}
 	if files, fErr := litert.ReadAssociatedFiles(*modelPath); fErr == nil && len(files) > 0 {
-		names := make([]string, 0, len(files))
-		for name := range files {
-			names = append(names, name)
-		}
-		sort.Strings(names)
 		fmt.Println("\nAssociated Files:")
-		for _, name := range names {
+		for _, name := range slices.Sorted(maps.Keys(files)) {
 			fmt.Printf("  %s (%d bytes)\n", name, len(files[name]))
 		}
 	}

@@ -61,7 +61,6 @@ func (s Shape) Dim(axis int) (int32, error) {
 // NumElements returns the total scalar element count for a non-negative shape.
 // An empty shape (scalar tensor) has 1 element.
 func (s Shape) NumElements() (int, error) {
-	n := 1
 	hasZero := false
 	for i, d := range s {
 		if d < 0 {
@@ -69,17 +68,17 @@ func (s Shape) NumElements() (int, error) {
 		}
 		if d == 0 {
 			hasZero = true
-			continue
-		}
-		if !hasZero {
-			if n > math.MaxInt/int(d) {
-				return 0, fmt.Errorf("tensor: element count overflow on axis %d", i)
-			}
-			n *= int(d)
 		}
 	}
 	if hasZero {
 		return 0, nil
+	}
+	n := 1
+	for i, d := range s {
+		if n > math.MaxInt/int(d) {
+			return 0, fmt.Errorf("tensor: element count overflow on axis %d", i)
+		}
+		n *= int(d)
 	}
 	return n, nil
 }
@@ -96,12 +95,14 @@ func (s Shape) Strides() ([]int, error) {
 	acc := 1
 	for i := len(s) - 1; i >= 0; i-- {
 		strides[i] = acc
-		d := int(s[i])
-		if d > 0 {
-			if acc > math.MaxInt/d {
-				return nil, fmt.Errorf("tensor: stride overflow on axis %d", i)
+		if i > 0 {
+			d := int(s[i])
+			if d > 0 {
+				if acc > math.MaxInt/d {
+					return nil, fmt.Errorf("tensor: stride overflow on axis %d", i)
+				}
+				acc *= d
 			}
-			acc *= d
 		}
 	}
 	return strides, nil
@@ -136,6 +137,9 @@ func (s Shape) Offset(indices ...int) (int, error) {
 		idx := indices[i]
 		if idx < 0 || idx >= int(d) {
 			return 0, fmt.Errorf("tensor: index %d out of range [0, %d) at axis %d", idx, d, i)
+		}
+		if off > (math.MaxInt-idx)/int(d) {
+			return 0, fmt.Errorf("tensor: offset overflow on axis %d", i)
 		}
 		off = off*int(d) + idx
 	}

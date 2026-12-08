@@ -199,6 +199,46 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected md5 mismatch error")
 	}
+	if _, statErr := os.Stat(filepath.Join(dstDir, "libLiteRt.so")); !os.IsNotExist(statErr) {
+		t.Fatal("MD5 mismatch must not publish corrupt file to final destination")
+	}
+
+	// Verify WithLogf(nil) does not panic and backslash traversal names are ignored.
+	goodBytes := []byte("safe-lib")
+	goodSum := md5.Sum(goodBytes)
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/storage/v1/b/litert/o":
+			items := []bucketObject{
+				{Name: `binaries/2.4.1/linux_x86_64/..\libLiteRtEvil.so`, MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
+				{Name: "binaries/2.4.1/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case "/binaries/2.4.1/linux_x86_64/libLiteRt.so":
+			_, _ = w.Write(goodBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv2.Close()
+
+	safeDir := t.TempDir()
+	if _, fetchErr := Fetch(context.Background(),
+		WithVersion("2.4.1"),
+		WithPlatform("linux_x86_64"),
+		WithDir(safeDir),
+		WithLogf(nil),
+		WithHTTPClient(srv2.Client()),
+		func(c *config) {
+			c.bucketBaseURL = srv2.URL
+			c.storageAPIBase = srv2.URL
+		},
+	); fetchErr != nil {
+		t.Fatalf("Fetch with WithLogf(nil) & traversal item: %v", fetchErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(filepath.Dir(safeDir), "libLiteRtEvil.so")); !os.IsNotExist(statErr) {
+		t.Fatal("backslash path traversal escaped destination directory")
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

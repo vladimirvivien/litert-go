@@ -40,7 +40,7 @@ Running against `testdata/simple_add_dynamic_shape.tflite` resizes both inputs t
 
 ```text
 INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
-Resolved shapes: in=[2 3] out=[2 3]
+Resolved shapes: in=[2, 3] out=[2, 3]
 RunAsync (async=false) output=[30 32 34 36 38 40]
 DelegatedNodes: total=1 accelerators=1
 ```

@@ -46,80 +46,98 @@ func (c openConfig) clone() openConfig {
 }
 
 // OpenOption configures Open and OpenBytes (and OpenFD on Unix).
-type OpenOption func(*openConfig)
+type OpenOption interface {
+	applyOpen(*openConfig)
+}
+
+// CompileOption configures model compilation for Open, OpenBytes (OpenFD on
+// Unix), and WithPoolCompileOptions on Engine.NewRunnerPool.
+type CompileOption interface {
+	OpenOption
+	applyCompile(*openConfig)
+}
+
+type openOptionFunc func(*openConfig)
+
+func (f openOptionFunc) applyOpen(c *openConfig) { f(c) }
+
+type compileOptionFunc func(*openConfig)
+
+func (f compileOptionFunc) applyOpen(c *openConfig)    { f(c) }
+func (f compileOptionFunc) applyCompile(c *openConfig) { f(c) }
 
 // WithLibDir sets the directory searched for libLiteRt before LITERT_LIB.
 func WithLibDir(dir string) OpenOption {
-	return func(c *openConfig) { c.libDir = dir }
+	return openOptionFunc(func(c *openConfig) { c.libDir = dir })
 }
 
 // WithAutoFetch enables automatic download of LiteRT 2.4.1 shared libraries
 // via pkg/libfetch if Init cannot locate an existing installation.
 func WithAutoFetch(opts ...libfetch.Option) OpenOption {
-	return func(c *openConfig) {
+	return openOptionFunc(func(c *openConfig) {
 		c.autoFetch = true
 		c.fetchOpts = append(c.fetchOpts, opts...)
-	}
+	})
 }
 
 // WithAccelerator sets the hardware accelerator selection bitmask (defaults to AccelCPU).
-func WithAccelerator(accel Accelerator) OpenOption {
-	return func(c *openConfig) { c.accel = accel }
+func WithAccelerator(accel Accelerator) CompileOption {
+	return compileOptionFunc(func(c *openConfig) { c.accel = accel })
 }
 
 // WithCPUOptions configures the CPU/XNNPACK accelerator delegate options.
-func WithCPUOptions(cfg CPUOptions) OpenOption {
-	return func(c *openConfig) {
+func WithCPUOptions(cfg CPUOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
 		c.hasCPU = true
 		c.cpuOpts = cfg
-	}
+	})
 }
 
 // WithGPUOptions configures GPU accelerator delegate options.
-func WithGPUOptions(cfg GPUOptions) OpenOption {
-	return func(c *openConfig) {
+func WithGPUOptions(cfg GPUOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
 		c.hasGPU = true
 		c.gpuOpts = cfg
-	}
+	})
 }
 
 // WithRuntimeOptions configures general runtime options.
-func WithRuntimeOptions(cfg RuntimeOptions) OpenOption {
-	return func(c *openConfig) {
+func WithRuntimeOptions(cfg RuntimeOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
 		c.hasRuntime = true
 		c.runtimeOpts = cfg
-	}
+	})
 }
 
 // WithEnvOptions appends raw Environment configuration options.
 func WithEnvOptions(opts ...EnvOption) OpenOption {
-	return func(c *openConfig) { c.envOpts = append(c.envOpts, opts...) }
+	return openOptionFunc(func(c *openConfig) { c.envOpts = append(c.envOpts, opts...) })
 }
 
 // WithLogSeverity sets the minimum LiteRT runtime logging threshold.
 func WithLogSeverity(sev LogSeverity) OpenOption {
-	return func(c *openConfig) {
+	return openOptionFunc(func(c *openConfig) {
 		c.hasLogSeverity = true
 		c.logSeverity = sev
-	}
+	})
 }
 
 // WithCacheDir configures the LiteRT compiler cache directory.
 func WithCacheDir(dir string) OpenOption {
-	return func(c *openConfig) { c.cacheDir = dir }
+	return openOptionFunc(func(c *openConfig) { c.cacheDir = dir })
 }
 
 // WithExternalTensorBinding binds caller-owned host memory data to tensorName
 // inside signatureName during model compilation. The caller must keep data
 // immutable for the lifetime of the resulting Engine (and any RunnerPools).
-func WithExternalTensorBinding(signatureName, tensorName string, data []byte) OpenOption {
-	return func(c *openConfig) {
+func WithExternalTensorBinding(signatureName, tensorName string, data []byte) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
 		c.externalBindings = append(c.externalBindings, externalBinding{
 			signatureName: signatureName,
 			tensorName:    tensorName,
 			data:          data,
 		})
-	}
+	})
 }
 
 type sigSelector struct {
@@ -132,14 +150,15 @@ type sigSelector struct {
 // Engine manages a loaded LiteRT Environment, Model, CompiledModel, and active
 // signature shape state.
 type Engine struct {
-	env        *Environment
-	model      *Model
-	cm         *CompiledModel
-	compileCfg openConfig
-	state      shapeState
-	poolsMu    sync.Mutex
-	pools      map[*RunnerPool]struct{}
-	closed     atomic.Bool
+	env           *Environment
+	model         *Model
+	cm            *CompiledModel
+	compileCfg    openConfig
+	state         shapeState
+	poolsMu       sync.Mutex
+	pools         map[*RunnerPool]struct{}
+	inflightPools sync.WaitGroup
+	closed        atomic.Bool
 }
 
 // Open loads a .tflite file from modelPath, compiles it with opts, and returns
@@ -169,7 +188,7 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 	cfg := openConfig{accel: AccelCPU}
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyOpen(&cfg)
 		}
 	}
 
@@ -285,6 +304,23 @@ func (e *Engine) valid() bool {
 	return e != nil && !e.closed.Load() && e.cm.valid() && e.model.valid() && e.env.valid()
 }
 
+func (e *Engine) beginPoolCreate() bool {
+	if e == nil {
+		return false
+	}
+	e.poolsMu.Lock()
+	defer e.poolsMu.Unlock()
+	if e.closed.Load() || !e.cm.valid() || !e.model.valid() || !e.env.valid() {
+		return false
+	}
+	e.inflightPools.Add(1)
+	return true
+}
+
+func (e *Engine) endPoolCreate() {
+	e.inflightPools.Done()
+}
+
 func (e *Engine) registerPool(p *RunnerPool) bool {
 	e.poolsMu.Lock()
 	defer e.poolsMu.Unlock()
@@ -310,9 +346,18 @@ func (e *Engine) unregisterPool(p *RunnerPool) {
 // Close destroys any active RunnerPools derived from e first, then destroys e's
 // owned runtime resources in LIFO order.
 func (e *Engine) Close() error {
-	if e == nil || e.closed.Swap(true) {
+	if e == nil {
 		return nil
 	}
+	e.poolsMu.Lock()
+	if e.closed.Swap(true) {
+		e.poolsMu.Unlock()
+		return nil
+	}
+	e.poolsMu.Unlock()
+
+	e.inflightPools.Wait()
+
 	e.poolsMu.Lock()
 	var pools []*RunnerPool
 	if len(e.pools) > 0 {
@@ -405,7 +450,7 @@ func (e *Engine) Run(ctx context.Context, inputs Inputs, opts ...RunOption) (*Ou
 	if err != nil {
 		return nil, err
 	}
-	return e.state.runOneShot(ctx, "Engine.Run", sig, inputs, cfg)
+	return e.state.runOneShot(ctx, "Engine.Run", sig, inputs, cfg, nil, true)
 }
 
 // NewRunner pre-allocates owned input and output TensorBuffers for repeated
@@ -456,19 +501,36 @@ func newOwnedRunner(state *shapeState, op string, sig *Signature, inputShapes ma
 		if err := validateInputShapes(op, sig, inputShapes); err != nil {
 			return nil, err
 		}
-		targetShapes := cloneShapesSlice(state.ensureActiveShapes(sig))
-		for i, sp := range sig.inputs {
-			if dims, ok := inputShapes[sp.Name]; ok {
-				targetShapes[i] = dims.Clone()
+	}
+	prevShapes := state.ensureActiveShapes(sig)
+	targetShapes := cloneShapesSlice(prevShapes)
+	for i, sp := range sig.inputs {
+		if dims, ok := inputShapes[sp.Name]; ok {
+			targetShapes[i] = dims.Clone()
+		}
+	}
+	for i, sp := range sig.inputs {
+		if targetShapes[i].IsDynamic() {
+			return nil, &Error{
+				Op:       op,
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("dynamic input %q (%s) requires concrete shape via WithInputShapes", sp.Name, sp.Type.Shape.String()),
 			}
 		}
+	}
+
+	sigIdx := sig.Index()
+	needApply := state.dirty[sigIdx] || !shapesSliceEqual(prevShapes, targetShapes)
+	if !needApply && len(inputShapes) > 0 && len(state.activeOutTypes[sigIdx]) != len(sig.outputs) {
+		needApply = true
+	}
+	if needApply {
 		if rErr := state.applyInputShapes(sig, targetShapes); rErr != nil {
 			return nil, rErr
 		}
 	}
 
 	cm := state.cm
-	sigIdx := sig.Index()
 	inSpecs := sig.inputs
 	outSpecs := sig.outputs
 
@@ -489,9 +551,31 @@ func newOwnedRunner(state *shapeState, op string, sig *Signature, inputShapes ma
 		return nil, err
 	}
 	r.ownedBufs = true
-	r.sig = sig
+	r.sig = cloneSignatureWithResolvedShapes(sig, targetShapes, state.activeOutTypes[sigIdx], inBufs, outBufs)
 	r.setTensorNames(specNames(inSpecs), specNames(outSpecs))
 	return r, nil
+}
+
+func cloneSignatureWithResolvedShapes(sig *Signature, inShapes []tensor.Shape, outTypes []TensorType, inBufs, outBufs []*TensorBuffer) *Signature {
+	resolved := resolveSignatureFromBuffers(sig, inBufs, outBufs)
+	if resolved == nil {
+		return nil
+	}
+	for i := range resolved.inputs {
+		if i < len(inShapes) && !inShapes[i].IsDynamic() {
+			resolved.inputs[i].Type.Shape = inShapes[i].Clone()
+			resolved.inputs[i].Type.Unranked = false
+		}
+	}
+	for i := range resolved.outputs {
+		if i < len(outTypes) && !outTypes[i].Unranked && !outTypes[i].IsDynamic() {
+			resolved.outputs[i].Type.Shape = outTypes[i].Shape.Clone()
+			resolved.outputs[i].Type.HasStrides = outTypes[i].HasStrides
+			resolved.outputs[i].Type.Strides = slices.Clone(outTypes[i].Strides)
+			resolved.outputs[i].Type.Unranked = false
+		}
+	}
+	return resolved
 }
 
 // NewInputBuffer allocates an optimal TensorBuffer for named input tensor.
@@ -545,18 +629,39 @@ func (e *Engine) newNamedBuffer(op string, isInput bool, name string, opts ...Bu
 			Msg:      fmt.Sprintf("WithShape contains dynamic dimension %s", cfg.shape.String()),
 		}
 	}
-	tt := sp.Type
+	tt := cloneTensorType(sp.Type)
+	tt.Unranked = false
 	tt.Shape = cfg.shape.Clone()
-	if isInput {
-		return e.cm.createBufferFromRequirements(
-			e.cm.syms.GetCompiledModelInputBufferRequirements,
-			"LiteRtGetCompiledModelInputBufferRequirements",
-			sig.Index(), idx, tt,
-		)
+	tt.HasStrides = false
+	tt.Strides = nil
+
+	wantBytes, ok := tt.ByteSize()
+	if !ok && tt.ElementType != ElementString {
+		return nil, &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("WithShape %s byte size overflows uint64", cfg.shape.String()),
+		}
 	}
-	return e.cm.createBufferFromRequirements(
-		e.cm.syms.GetCompiledModelOutputBufferRequirements,
-		"LiteRtGetCompiledModelOutputBufferRequirements",
-		sig.Index(), idx, tt,
-	)
+
+	var reqs BufferRequirements
+	var reqErr error
+	if isInput {
+		reqs, reqErr = e.cm.InputBufferRequirements(sig.Index(), idx)
+	} else {
+		reqs, reqErr = e.cm.OutputBufferRequirements(sig.Index(), idx)
+	}
+	if reqErr != nil {
+		if !ok {
+			return nil, reqErr
+		}
+		reqs = BufferRequirements{
+			BufferSize:     wantBytes,
+			SupportedTypes: []BufferType{BufferHostMemory},
+		}
+	}
+	if ok && reqs.BufferSize < wantBytes {
+		reqs.BufferSize = wantBytes
+	}
+	return NewBufferFromRequirements(e.env, tt, reqs)
 }

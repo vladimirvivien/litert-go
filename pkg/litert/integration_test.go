@@ -252,11 +252,11 @@ func TestLiveDynamicResizeHostBufferAndAsync(t *testing.T) {
 			t.Fatalf("ResizeInputNonStrict(%d): %v", i, rErr)
 		}
 	}
-	outLayouts, err := cm.OutputLayouts(sig.Index(), len(sig.Outputs()), true)
+	outLayouts, err := cm.OutputLayouts(sig.Index(), true)
 	if err != nil {
 		t.Fatalf("OutputLayouts: %v", err)
 	}
-	if len(outLayouts) != 1 || len(outLayouts[0].Dimensions) != 2 || outLayouts[0].Dimensions[0] != 2 || outLayouts[0].Dimensions[1] != 3 {
+	if len(outLayouts) != 1 || !outLayouts[0].Shape.Equal(tensor.Shape{2, 3}) {
 		t.Fatalf("unexpected resized output layouts: %+v", outLayouts)
 	}
 
@@ -264,7 +264,7 @@ func TestLiveDynamicResizeHostBufferAndAsync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InputLayout: %v", err)
 	}
-	if len(inLayout.Dimensions) != 2 || inLayout.Dimensions[0] != 2 || inLayout.Dimensions[1] != 3 {
+	if !inLayout.Shape.Equal(tensor.Shape{2, 3}) {
 		t.Fatalf("unexpected input layout: %+v", inLayout)
 	}
 

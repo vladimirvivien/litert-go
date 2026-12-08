@@ -50,6 +50,8 @@ type Scaler interface {
 }
 
 // Config configures image and video-frame preprocessing.
+// Mean and Std are indexed in the configured output ChannelOrder (R, G, B for
+// OrderRGB; B, G, R for OrderBGR).
 type Config struct {
 	Width         int
 	Height        int
@@ -103,12 +105,18 @@ func FromRGB(data []byte, width, height, stride int) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
 		return nil, fmt.Errorf("vision: invalid dimensions %dx%d", width, height)
 	}
+	if width > math.MaxInt/4 {
+		return nil, fmt.Errorf("vision: dimensions %dx%d overflow buffer size", width, height)
+	}
 	minStride := width * 3
 	if stride == 0 {
 		stride = minStride
 	}
 	if stride < minStride {
 		return nil, fmt.Errorf("vision: stride %d smaller than row bytes %d", stride, minStride)
+	}
+	if height-1 > (math.MaxInt-minStride)/stride || height > math.MaxInt/(width*4) {
+		return nil, fmt.Errorf("vision: RGB buffer size overflows int for %dx%d stride=%d", width, height, stride)
 	}
 	need := (height-1)*stride + minStride
 	if len(data) < need {
@@ -137,12 +145,18 @@ func FromRGBA(data []byte, width, height, stride int) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
 		return nil, fmt.Errorf("vision: invalid dimensions %dx%d", width, height)
 	}
+	if width > math.MaxInt/4 {
+		return nil, fmt.Errorf("vision: dimensions %dx%d overflow buffer size", width, height)
+	}
 	minStride := width * 4
 	if stride == 0 {
 		stride = minStride
 	}
 	if stride < minStride {
 		return nil, fmt.Errorf("vision: stride %d smaller than row bytes %d", stride, minStride)
+	}
+	if height-1 > (math.MaxInt-minStride)/stride || height > math.MaxInt/minStride {
+		return nil, fmt.Errorf("vision: RGBA buffer size overflows int for %dx%d stride=%d", width, height, stride)
 	}
 	need := (height-1)*stride + minStride
 	if len(data) < need {
@@ -165,13 +179,16 @@ func FromYCbCr420(y, cb, cr []byte, width, height, yStride, cStride int) (*image
 	if yStride == 0 {
 		yStride = width
 	}
-	cWidth := (width + 1) / 2
-	cHeight := (height + 1) / 2
+	cWidth := width/2 + width%2
+	cHeight := height/2 + height%2
 	if cStride == 0 {
 		cStride = cWidth
 	}
 	if yStride < width || cStride < cWidth {
 		return nil, fmt.Errorf("vision: invalid plane strides y=%d c=%d for %dx%d", yStride, cStride, width, height)
+	}
+	if height-1 > (math.MaxInt-width)/yStride || cHeight-1 > (math.MaxInt-cWidth)/cStride {
+		return nil, fmt.Errorf("vision: YCbCr420 plane sizes overflow int for %dx%d", width, height)
 	}
 	needY := (height-1)*yStride + width
 	needC := (cHeight-1)*cStride + cWidth
@@ -195,11 +212,14 @@ func FromYCbCr420(y, cb, cr []byte, width, height, yStride, cStride int) (*image
 // NHWC float32 order using (pixel - Mean[c]) / Std[c]. When Std is zero-valued,
 // {255, 255, 255} is applied to scale bytes into [0, 1].
 func PreprocessFloat32(img image.Image, cfg Config) ([]float32, LetterboxInfo, error) {
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		_, err := PreprocessFloat32Into(nil, img, cfg)
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
 		return nil, LetterboxInfo{}, err
 	}
-	out := make([]float32, preprocessLen(cfg))
+	if _, stdErr := resolveFloat32Std(cfg); stdErr != nil {
+		return nil, LetterboxInfo{}, stdErr
+	}
+	out := make([]float32, need)
 	info, err := PreprocessFloat32Into(out, img, cfg)
 	if err != nil {
 		return nil, LetterboxInfo{}, err
@@ -207,32 +227,51 @@ func PreprocessFloat32(img image.Image, cfg Config) ([]float32, LetterboxInfo, e
 	return out, info, nil
 }
 
-// PreprocessFloat32Into resizes img according to cfg and writes normalized
-// float32 pixels directly into dst without allocating the output slice.
-func PreprocessFloat32Into(dst []float32, img image.Image, cfg Config) (LetterboxInfo, error) {
-	if err := validatePreprocessTarget(img, cfg); err != nil {
-		return LetterboxInfo{}, err
+func resolveFloat32Std(cfg Config) ([3]float32, error) {
+	isBadMean := func(v float32) bool {
+		return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0)
+	}
+	isBadStd := func(v float32) bool {
+		return v == 0 || math.IsNaN(float64(v)) || math.IsInf(float64(v), 0)
 	}
 	var std [3]float32
 	if cfg.Grayscale {
+		if isBadMean(cfg.Mean[0]) {
+			return [3]float32{}, fmt.Errorf("vision: Mean[0] must be finite for grayscale, got %v", cfg.Mean)
+		}
 		std0 := cfg.Std[0]
 		if cfg.Std == ([3]float32{}) {
 			std0 = 255
-		} else if std0 == 0 {
-			return LetterboxInfo{}, fmt.Errorf("vision: Std[0] must be non-zero for grayscale, got %v", cfg.Std)
+		} else if isBadStd(std0) {
+			return [3]float32{}, fmt.Errorf("vision: Std[0] must be finite and non-zero for grayscale, got %v", cfg.Std)
 		}
 		std[0] = std0
-	} else {
-		std = cfg.Std
-		if std == ([3]float32{}) {
-			std = [3]float32{255, 255, 255}
-		}
-		if std[0] == 0 || std[1] == 0 || std[2] == 0 {
-			return LetterboxInfo{}, fmt.Errorf("vision: Std channels must be non-zero, got %v", cfg.Std)
-		}
+		return std, nil
 	}
+	if isBadMean(cfg.Mean[0]) || isBadMean(cfg.Mean[1]) || isBadMean(cfg.Mean[2]) {
+		return [3]float32{}, fmt.Errorf("vision: Mean channels must be finite, got %v", cfg.Mean)
+	}
+	std = cfg.Std
+	if std == ([3]float32{}) {
+		std = [3]float32{255, 255, 255}
+	}
+	if isBadStd(std[0]) || isBadStd(std[1]) || isBadStd(std[2]) {
+		return [3]float32{}, fmt.Errorf("vision: Std channels must be finite and non-zero, got %v", cfg.Std)
+	}
+	return std, nil
+}
 
-	need := preprocessLen(cfg)
+// PreprocessFloat32Into resizes img according to cfg and writes normalized
+// float32 pixels directly into dst without allocating the output slice.
+func PreprocessFloat32Into(dst []float32, img image.Image, cfg Config) (LetterboxInfo, error) {
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
+		return LetterboxInfo{}, err
+	}
+	std, err := resolveFloat32Std(cfg)
+	if err != nil {
+		return LetterboxInfo{}, err
+	}
 	if len(dst) < need {
 		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
 	}
@@ -276,11 +315,11 @@ func PreprocessFloat32Into(dst []float32, img image.Image, cfg Config) (Letterbo
 
 // PreprocessUint8 resizes img according to cfg into NHWC uint8 [0, 255] bytes.
 func PreprocessUint8(img image.Image, cfg Config) ([]uint8, LetterboxInfo, error) {
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		_, err := PreprocessUint8Into(nil, img, cfg)
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
 		return nil, LetterboxInfo{}, err
 	}
-	out := make([]uint8, preprocessLen(cfg))
+	out := make([]uint8, need)
 	info, err := PreprocessUint8Into(out, img, cfg)
 	if err != nil {
 		return nil, LetterboxInfo{}, err
@@ -291,10 +330,10 @@ func PreprocessUint8(img image.Image, cfg Config) ([]uint8, LetterboxInfo, error
 // PreprocessUint8Into resizes img according to cfg and writes NHWC uint8
 // [0, 255] bytes directly into dst without allocating the output slice.
 func PreprocessUint8Into(dst []uint8, img image.Image, cfg Config) (LetterboxInfo, error) {
-	if err := validatePreprocessTarget(img, cfg); err != nil {
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
 		return LetterboxInfo{}, err
 	}
-	need := preprocessLen(cfg)
 	if len(dst) < need {
 		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
 	}
@@ -334,11 +373,11 @@ func PreprocessUint8Into(dst []uint8, img image.Image, cfg Config) (LetterboxInf
 // PreprocessInt8 resizes img according to cfg into NHWC signed int8 [-128, 127]
 // bytes by centering each uint8 channel around 128.
 func PreprocessInt8(img image.Image, cfg Config) ([]int8, LetterboxInfo, error) {
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		_, err := PreprocessInt8Into(nil, img, cfg)
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
 		return nil, LetterboxInfo{}, err
 	}
-	out := make([]int8, preprocessLen(cfg))
+	out := make([]int8, need)
 	info, err := PreprocessInt8Into(out, img, cfg)
 	if err != nil {
 		return nil, LetterboxInfo{}, err
@@ -349,10 +388,10 @@ func PreprocessInt8(img image.Image, cfg Config) ([]int8, LetterboxInfo, error) 
 // PreprocessInt8Into resizes img according to cfg and writes NHWC signed int8
 // [-128, 127] bytes directly into dst without allocating the output slice.
 func PreprocessInt8Into(dst []int8, img image.Image, cfg Config) (LetterboxInfo, error) {
-	if err := validatePreprocessTarget(img, cfg); err != nil {
+	need, err := validatePreprocessTarget(img, cfg)
+	if err != nil {
 		return LetterboxInfo{}, err
 	}
-	need := preprocessLen(cfg)
 	if len(dst) < need {
 		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
 	}
@@ -389,21 +428,36 @@ func PreprocessInt8Into(dst []int8, img image.Image, cfg Config) (LetterboxInfo,
 	return info, nil
 }
 
-func validatePreprocessTarget(img image.Image, cfg Config) error {
+func validatePreprocessTarget(img image.Image, cfg Config) (int, error) {
 	if img == nil {
-		return fmt.Errorf("vision: nil image")
+		return 0, fmt.Errorf("vision: nil image")
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return fmt.Errorf("vision: invalid target dimensions %dx%d", cfg.Width, cfg.Height)
+		return 0, fmt.Errorf("vision: invalid target dimensions %dx%d", cfg.Width, cfg.Height)
 	}
-	return nil
-}
-
-func preprocessLen(cfg Config) int {
+	switch cfg.ResizeMode {
+	case ResizeStretch, ResizeLetterbox, ResizeCenterCrop:
+	default:
+		return 0, fmt.Errorf("vision: unknown ResizeMode %d", cfg.ResizeMode)
+	}
+	switch cfg.Interpolation {
+	case InterpBilinear, InterpNearest:
+	default:
+		return 0, fmt.Errorf("vision: unknown Interpolation %d", cfg.Interpolation)
+	}
+	switch cfg.ChannelOrder {
+	case OrderRGB, OrderBGR:
+	default:
+		return 0, fmt.Errorf("vision: unknown ChannelOrder %d", cfg.ChannelOrder)
+	}
+	ch := 3
 	if cfg.Grayscale {
-		return cfg.Width * cfg.Height
+		ch = 1
 	}
-	return cfg.Width * cfg.Height * 3
+	if cfg.Width > math.MaxInt/4 || cfg.Height > math.MaxInt/(cfg.Width*4) {
+		return 0, fmt.Errorf("vision: target dimensions %dx%d overflow buffer size", cfg.Width, cfg.Height)
+	}
+	return cfg.Width * cfg.Height * ch, nil
 }
 
 func lumaByte(r, g, b uint8) uint8 {
@@ -475,10 +529,10 @@ func prepareCanvas(img image.Image, cfg Config) (*image.RGBA, LetterboxInfo, err
 		srcAspect := float64(srcW) / float64(srcH)
 		cropX, cropY, cropW, cropH := 0, 0, srcW, srcH
 		if srcAspect > targetAspect {
-			cropW = max(1, int(math.Round(float64(srcH)*targetAspect)))
+			cropW = min(srcW, max(1, int(math.Round(float64(srcH)*targetAspect))))
 			cropX = (srcW - cropW) / 2
 		} else if srcAspect < targetAspect {
-			cropH = max(1, int(math.Round(float64(srcW)/targetAspect)))
+			cropH = min(srcH, max(1, int(math.Round(float64(srcW)/targetAspect))))
 			cropY = (srcH - cropH) / 2
 		}
 		cropped := &image.RGBA{
@@ -599,11 +653,10 @@ func scaleInto(dst, src *image.RGBA, interp Interpolation, scaler Scaler) {
 			p11 := row1[xt.i1 : xt.i1+4 : xt.i1+4]
 
 			dx := x * 4
-			d := dstRow[dx : dx+4 : dx+4]
+			d := dstRow[dx : dx+3 : dx+3]
 			d[0] = uint8(float64(p00[0])*w00 + float64(p10[0])*w10 + float64(p01[0])*w01 + float64(p11[0])*w11 + 0.5)
 			d[1] = uint8(float64(p00[1])*w00 + float64(p10[1])*w10 + float64(p01[1])*w01 + float64(p11[1])*w11 + 0.5)
 			d[2] = uint8(float64(p00[2])*w00 + float64(p10[2])*w10 + float64(p01[2])*w01 + float64(p11[2])*w11 + 0.5)
-			d[3] = uint8(float64(p00[3])*w00 + float64(p10[3])*w10 + float64(p01[3])*w01 + float64(p11[3])*w11 + 0.5)
 		}
 	}
 }

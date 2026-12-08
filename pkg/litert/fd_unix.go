@@ -32,6 +32,13 @@ func OpenModelFromFD(env *Environment, fd int, offset, size uint64) (*Model, err
 			Msg:      "size must be positive",
 		}
 	}
+	if offset > math.MaxUint64-size {
+		return nil, &Error{
+			Op:       "OpenModelFromFD",
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("offset %d + size %d overflows uint64", offset, size),
+		}
+	}
 
 	var pin runtime.Pinner
 	defer pin.Unpin()

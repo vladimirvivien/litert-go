@@ -22,8 +22,11 @@ type CompiledModel struct {
 	sigs             []*Signature
 	defaultSig       *Signature
 	externalPins     []*pinnedHostRef
+	resizedSigs      map[int]bool
+	everResized      map[int]bool
 	pin              runtime.Pinner
 	cancel           cancelSlot
+	cancelPinned     bool
 	cancelRegistered bool
 	closed           atomic.Bool
 }
@@ -63,12 +66,8 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 		env:    env,
 		model:  model,
 	}
-	if opts != nil && len(opts.externalPins) > 0 {
-		cm.externalPins = make([]*pinnedHostRef, len(opts.externalPins))
-		for i, ref := range opts.externalPins {
-			ref.retain()
-			cm.externalPins[i] = ref
-		}
+	if opts != nil {
+		cm.externalPins = opts.retainExternalPins()
 	}
 	trackHandle(cm)
 
@@ -84,7 +83,59 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 	}
 	cm.sigs = sigs
 	cm.defaultSig = defaultSig
+	cm.enrichStaticOutputShapes()
 	return cm, nil
+}
+
+// enrichStaticOutputShapes populates concrete post-allocation output shapes for
+// signatures whose inputs are static but whose FlatBuffer output shapes are
+// empty or unranked (for example TFLite_Detection_PostProcess SSD models).
+func (c *CompiledModel) enrichStaticOutputShapes() {
+	seen := make(map[*Signature]struct{}, len(c.sigs)+1)
+	enrich := func(s *Signature) {
+		if s == nil {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		for _, sp := range s.inputs {
+			if sp.Type.IsDynamic() {
+				return
+			}
+		}
+		needsEnrich := false
+		for _, sp := range s.outputs {
+			if sp.Type.Unranked || len(sp.Type.Shape) == 0 {
+				needsEnrich = true
+				break
+			}
+		}
+		if !needsEnrich {
+			return
+		}
+		layouts, err := c.OutputLayouts(s.index, false)
+		if err != nil {
+			return
+		}
+		for i := range min(len(s.outputs), len(layouts)) {
+			if !s.outputs[i].Type.Unranked && len(s.outputs[i].Type.Shape) > 0 {
+				continue
+			}
+			sh := layouts[i].Shape
+			if len(sh) > 0 && !sh.IsDynamic() {
+				s.outputs[i].Type.Shape = sh
+				s.outputs[i].Type.HasStrides = layouts[i].HasStrides
+				s.outputs[i].Type.Strides = layouts[i].Strides
+				s.outputs[i].Type.Unranked = false
+			}
+		}
+	}
+	for _, s := range c.sigs {
+		enrich(s)
+	}
+	enrich(c.defaultSig)
 }
 
 // Close destroys the compiled model and releases pinned cancellation and
@@ -144,6 +195,18 @@ func (c *CompiledModel) Signature(key string) (*Signature, error) {
 		return c.defaultSig, nil
 	}
 	return nil, &Error{Op: "CompiledModel.Signature", Sentinel: ErrNotFound, Msg: fmt.Sprintf("signature %q not found", key)}
+}
+
+// ParsedMetadata reads and parses the embedded "TFLITE_METADATA" FlatBuffer
+// from c's underlying model.
+func (c *CompiledModel) ParsedMetadata() (*ModelMetadata, error) {
+	if !c.valid() {
+		return nil, ErrClosed
+	}
+	if c.model == nil {
+		return nil, &Error{Op: "CompiledModel.ParsedMetadata", Sentinel: ErrNotFound, Msg: "model metadata unavailable"}
+	}
+	return c.model.ParsedMetadata()
 }
 
 func (c *CompiledModel) signatureAt(op string, sig int) (*Signature, error) {
@@ -401,7 +464,7 @@ func (c *CompiledModel) ResizeInput(sig, input int, dims []int32) error {
 }
 
 // ResizeInputNonStrict resizes a signature input even when its declared shape
-// is static; follow with OutputLayouts(sig, numOutputs, true).
+// is static; follow with OutputLayouts(sig, true).
 func (c *CompiledModel) ResizeInputNonStrict(sig, input int, dims []int32) error {
 	if !c.valid() {
 		return ErrClosed
@@ -412,6 +475,9 @@ func (c *CompiledModel) ResizeInputNonStrict(sig, input int, dims []int32) error
 func (c *CompiledModel) resizeInput(fn *capi.LazyFun, op string, sig, input int, dims []int32) error {
 	if sig < 0 || input < 0 || len(dims) == 0 {
 		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: "invalid signature, input index, or empty dims"}
+	}
+	if tensor.Shape(dims).IsDynamic() {
+		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("resize dims %s contain dynamic dimension", tensor.Shape(dims).String())}
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
@@ -431,17 +497,36 @@ func (c *CompiledModel) resizeInput(fn *capi.LazyFun, op string, sig, input int,
 		capi.Ptr(&pin, &dimsPtr),
 		capi.Ptr(&pin, &nd),
 	)
-	return statusErr(op, st, callErr)
+	if err := statusErr(op, st, callErr); err != nil {
+		return err
+	}
+	if c.resizedSigs == nil {
+		c.resizedSigs = make(map[int]bool)
+	}
+	if c.everResized == nil {
+		c.everResized = make(map[int]bool)
+	}
+	c.resizedSigs[sig] = true
+	c.everResized[sig] = true
+	return nil
+}
+
+func layoutFromCAPI(l capi.Layout) Layout {
+	return Layout{
+		Shape:      tensor.Shape(l.Dimensions),
+		HasStrides: l.HasStrides,
+		Strides:    l.Strides,
+	}
 }
 
 // InputLayout returns the current resolved input layout (shape & strides) after
 // any ResizeInput calls.
-func (c *CompiledModel) InputLayout(sig, input int) (capi.Layout, error) {
+func (c *CompiledModel) InputLayout(sig, input int) (Layout, error) {
 	if !c.valid() {
-		return capi.Layout{}, ErrClosed
+		return Layout{}, ErrClosed
 	}
 	if sig < 0 || input < 0 {
-		return capi.Layout{}, &Error{Op: "InputLayout", Sentinel: ErrInvalidArgument}
+		return Layout{}, &Error{Op: "InputLayout", Sentinel: ErrInvalidArgument}
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
@@ -461,29 +546,37 @@ func (c *CompiledModel) InputLayout(sig, input int) (capi.Layout, error) {
 		capi.Ptr(&pin, &rawPtr),
 	)
 	if err := statusErr("LiteRtGetCompiledModelInputTensorLayout", st, callErr); err != nil {
-		return capi.Layout{}, err
+		return Layout{}, err
 	}
 	layout, decErr := capi.DecodeLayout(raw)
 	if decErr != nil {
-		return capi.Layout{}, &Error{Op: "DecodeLayout", Sentinel: ErrInvalidArgument, Cause: decErr}
+		return Layout{}, &Error{Op: "DecodeLayout", Sentinel: ErrInvalidArgument, Cause: decErr}
 	}
-	return layout, nil
+	return layoutFromCAPI(layout), nil
 }
 
 // OutputLayouts returns current output layouts for sig. Set updateAllocation
 // true after resizing inputs to propagate shape updates through the graph.
-func (c *CompiledModel) OutputLayouts(sig, numOutputs int, updateAllocation bool) ([]capi.Layout, error) {
+func (c *CompiledModel) OutputLayouts(sig int, updateAllocation bool) ([]Layout, error) {
 	if !c.valid() {
 		return nil, ErrClosed
 	}
-	if sig < 0 || numOutputs <= 0 {
-		return nil, &Error{Op: "OutputLayouts", Sentinel: ErrInvalidArgument, Msg: "numOutputs must be positive"}
+	s, err := c.signatureAt("OutputLayouts", sig)
+	if err != nil {
+		return nil, err
+	}
+	numOutputs := len(s.outputs)
+	if numOutputs == 0 {
+		if updateAllocation {
+			delete(c.resizedSigs, sig)
+		}
+		return nil, nil
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
 
 	h := c.handle
-	s := uint64(sig)
+	sigIdx := uint64(sig)
 	n := uint64(numOutputs)
 	raw := make([]byte, numOutputs*capi.LayoutSize)
 	pin.Pin(&raw[0])
@@ -496,7 +589,7 @@ func (c *CompiledModel) OutputLayouts(sig, numOutputs int, updateAllocation bool
 	st, callErr := c.syms.GetCompiledModelOutputTensorLayouts.CallStatus(
 		&pin,
 		capi.Ptr(&pin, &h),
-		capi.Ptr(&pin, &s),
+		capi.Ptr(&pin, &sigIdx),
 		capi.Ptr(&pin, &n),
 		capi.Ptr(&pin, &rawPtr),
 		capi.Ptr(&pin, &upd),
@@ -504,14 +597,17 @@ func (c *CompiledModel) OutputLayouts(sig, numOutputs int, updateAllocation bool
 	if err := statusErr("LiteRtGetCompiledModelOutputTensorLayouts", st, callErr); err != nil {
 		return nil, err
 	}
-	layouts := make([]capi.Layout, numOutputs)
+	layouts := make([]Layout, numOutputs)
 	for i := range numOutputs {
 		off := i * capi.LayoutSize
 		l, decErr := capi.DecodeLayout(raw[off : off+capi.LayoutSize])
 		if decErr != nil {
 			return nil, &Error{Op: "DecodeLayout", Sentinel: ErrInvalidArgument, Cause: decErr}
 		}
-		layouts[i] = l
+		layouts[i] = layoutFromCAPI(l)
+	}
+	if updateAllocation {
+		delete(c.resizedSigs, sig)
 	}
 	return layouts, nil
 }
@@ -608,11 +704,17 @@ func (c *CompiledModel) CreateInputBuffer(sig, input int) (*TensorBuffer, error)
 	if input < 0 || input >= len(s.inputs) {
 		return nil, &Error{Op: "CreateInputBuffer", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("input index %d out of range", input)}
 	}
-	tt := s.inputs[input].Type
-	if layout, lErr := c.InputLayout(sig, input); lErr == nil {
-		shape := tensor.Shape(layout.Dimensions)
-		if !shape.IsDynamic() {
-			tt.Shape = shape
+	tt := cloneTensorType(s.inputs[input].Type)
+	if layout, lErr := c.InputLayout(sig, input); lErr == nil && !layout.Shape.IsDynamic() {
+		tt.Shape = layout.Shape
+		tt.HasStrides = layout.HasStrides
+		tt.Strides = layout.Strides
+	}
+	if tt.IsDynamic() || tt.Unranked {
+		return nil, &Error{
+			Op:       "CreateInputBuffer",
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("input %q (%s) has dynamic or unranked shape; call ResizeInput first", s.inputs[input].Name, tt.Shape.String()),
 		}
 	}
 	return c.createBufferFromRequirements(
@@ -635,11 +737,17 @@ func (c *CompiledModel) CreateOutputBuffer(sig, output int) (*TensorBuffer, erro
 	if output < 0 || output >= len(s.outputs) {
 		return nil, &Error{Op: "CreateOutputBuffer", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("output index %d out of range", output)}
 	}
-	tt := s.outputs[output].Type
-	if layouts, lErr := c.OutputLayouts(sig, len(s.outputs), false); lErr == nil && output < len(layouts) {
-		shape := tensor.Shape(layouts[output].Dimensions)
-		if !shape.IsDynamic() {
-			tt.Shape = shape
+	tt := cloneTensorType(s.outputs[output].Type)
+	if layouts, lErr := c.OutputLayouts(sig, c.resizedSigs[sig]); lErr == nil && output < len(layouts) && !layouts[output].Shape.IsDynamic() {
+		tt.Shape = layouts[output].Shape
+		tt.HasStrides = layouts[output].HasStrides
+		tt.Strides = layouts[output].Strides
+	}
+	if tt.IsDynamic() || tt.Unranked {
+		return nil, &Error{
+			Op:       "CreateOutputBuffer",
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("output %q (%s) has dynamic or unranked shape; call ResizeInput first", s.outputs[output].Name, tt.Shape.String()),
 		}
 	}
 	return c.createBufferFromRequirements(
@@ -679,17 +787,24 @@ func (c *CompiledModel) CreateOutputBuffers(sig int) ([]*TensorBuffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	var layouts []capi.Layout
+	var layouts []Layout
 	if len(s.outputs) > 0 {
-		layouts, _ = c.OutputLayouts(sig, len(s.outputs), false)
+		layouts, _ = c.OutputLayouts(sig, c.resizedSigs[sig])
 	}
 	bufs := make([]*TensorBuffer, len(s.outputs))
 	for i, sp := range s.outputs {
-		tt := sp.Type
-		if i < len(layouts) {
-			shape := tensor.Shape(layouts[i].Dimensions)
-			if !shape.IsDynamic() {
-				tt.Shape = shape
+		tt := cloneTensorType(sp.Type)
+		if i < len(layouts) && !layouts[i].Shape.IsDynamic() {
+			tt.Shape = layouts[i].Shape
+			tt.HasStrides = layouts[i].HasStrides
+			tt.Strides = layouts[i].Strides
+		}
+		if tt.IsDynamic() || tt.Unranked {
+			closeBuffers(bufs[:i])
+			return nil, &Error{
+				Op:       "CreateOutputBuffers",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("output %q (%s) has dynamic or unranked shape; call ResizeInput first", sp.Name, tt.Shape.String()),
 			}
 		}
 		b, bErr := c.createBufferFromRequirements(
@@ -741,9 +856,16 @@ func (c *CompiledModel) createBufferFromRequirements(reqFn *capi.LazyFun, reqOp 
 	if sig < 0 || idx < 0 {
 		return nil, &Error{Op: reqOp, Sentinel: ErrInvalidArgument}
 	}
-	rawType, err := capi.EncodeRankedTensorType(int32(tensorType.ElementType), tensorType.Shape)
+	if tensorType.IsDynamic() {
+		return nil, &Error{
+			Op:       "CreateManagedTensorBufferFromRequirements",
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("cannot create tensor buffer with dynamic shape %s", tensorType.Shape.String()),
+		}
+	}
+	rawType, err := encodeRankedTensorTypeForBuffer("CreateManagedTensorBufferFromRequirements", tensorType)
 	if err != nil {
-		return nil, &Error{Op: "CreateManagedTensorBufferFromRequirements", Sentinel: ErrInvalidArgument, Cause: err}
+		return nil, err
 	}
 
 	var pin runtime.Pinner
@@ -802,12 +924,12 @@ func (c *CompiledModel) runSync(ctx context.Context, op string, sig int, inputs,
 	if sig < 0 {
 		return &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
 	}
-	stop, err := c.armCancel(ctx)
+	cleanup, err := c.armCancel(op, ctx)
 	if err != nil {
 		return err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 
 	var pin runtime.Pinner
@@ -857,7 +979,7 @@ func (c *CompiledModel) runSync(ctx context.Context, op string, sig int, inputs,
 			capi.Ptr(&pin, &outPtr),
 		)
 	}
-	return statusErr(cOp, st, callErr)
+	return statusErrCtx(ctx, cOp, st, callErr)
 }
 
 // RunAsync executes signature sig asynchronously when supported by the backend.
@@ -888,12 +1010,12 @@ func (c *CompiledModel) runAsync(ctx context.Context, op string, sig int, inputs
 	if sig < 0 {
 		return false, &Error{Op: op, Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("negative signature %d", sig)}
 	}
-	stop, err := c.armCancel(ctx)
+	cleanup, err := c.armCancel(op, ctx)
 	if err != nil {
 		return false, err
 	}
-	if stop != nil {
-		defer func() { _ = stop() }()
+	if cleanup != nil {
+		defer cleanup()
 	}
 
 	for _, b := range outputs {
@@ -954,7 +1076,7 @@ func (c *CompiledModel) runAsync(ctx context.Context, op string, sig int, inputs
 			capi.Out(&pin, &asyncFlag),
 		)
 	}
-	if runErr := statusErr(cOp, st, callErr); runErr != nil {
+	if runErr := statusErrCtx(ctx, cOp, st, callErr); runErr != nil {
 		return false, runErr
 	}
 	return asyncFlag != 0, nil

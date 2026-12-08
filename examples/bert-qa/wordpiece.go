@@ -2,9 +2,10 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -318,12 +319,11 @@ func topNLogitIndices(logits []float32, lo, hi, n int) []int {
 	for i := lo; i < hi; i++ {
 		indices = append(indices, i)
 	}
-	sort.Slice(indices, func(i, j int) bool {
-		li, lj := logits[indices[i]], logits[indices[j]]
-		if li != lj {
-			return li > lj
+	slices.SortFunc(indices, func(a, b int) int {
+		if c := cmp.Compare(logits[b], logits[a]); c != 0 {
+			return c
 		}
-		return indices[i] < indices[j]
+		return cmp.Compare(a, b)
 	})
 	if len(indices) > n {
 		return indices[:n]
@@ -335,17 +335,15 @@ func rankAnswers(candidates []answer, topK int) []answer {
 	if len(candidates) == 0 || topK <= 0 {
 		return nil
 	}
-	sorted := append([]answer(nil), candidates...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].Score != sorted[j].Score {
-			return sorted[i].Score > sorted[j].Score
+	sorted := slices.Clone(candidates)
+	slices.SortFunc(sorted, func(a, b answer) int {
+		if c := cmp.Compare(b.Score, a.Score); c != 0 {
+			return c
 		}
-		lenI := sorted[i].ByteEnd - sorted[i].ByteStart
-		lenJ := sorted[j].ByteEnd - sorted[j].ByteStart
-		if lenI != lenJ {
-			return lenI < lenJ
+		if c := cmp.Compare(a.ByteEnd-a.ByteStart, b.ByteEnd-b.ByteStart); c != 0 {
+			return c
 		}
-		return sorted[i].ByteStart < sorted[j].ByteStart
+		return cmp.Compare(a.ByteStart, b.ByteStart)
 	})
 
 	seen := make(map[string]struct{}, topK)

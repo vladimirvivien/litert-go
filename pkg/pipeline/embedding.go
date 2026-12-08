@@ -46,7 +46,7 @@ func Embedding(opts ...EmbeddingOption) OutputSpec[[]float32] {
 			switch dtype {
 			case litert.ElementFloat32, litert.ElementUInt8, litert.ElementInt8:
 			default:
-				return boundOutput[[]float32]{}, fmt.Errorf("pipeline: unsupported embedding element type %s on %q", dtype, sp.Name)
+				return boundOutput[[]float32]{}, fmt.Errorf("pipeline: %w: unsupported embedding element type %s on %q", litert.ErrInvalidArgument, dtype, sp.Name)
 			}
 
 			q := tensor.QuantParams{

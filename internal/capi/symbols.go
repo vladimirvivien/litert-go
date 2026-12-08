@@ -43,11 +43,9 @@ type Symbols struct {
 	GetSignatureKey                 *LazyFun
 	GetNumSignatureInputs           *LazyFun
 	GetSignatureInputName           *LazyFun
-	GetSignatureInputTensor         *LazyFun
 	GetSignatureInputTensorByIndex  *LazyFun
 	GetNumSignatureOutputs          *LazyFun
 	GetSignatureOutputName          *LazyFun
-	GetSignatureOutputTensor        *LazyFun
 	GetSignatureOutputTensorByIndex *LazyFun
 	GetTensorName                   *LazyFun
 	GetTensorTypeId                 *LazyFun
@@ -118,7 +116,6 @@ type Symbols struct {
 	DestroyTensorBuffer                          *LazyFun
 	WaitEvent                                    *LazyFun
 	IsEventSignaled                              *LazyFun
-	DestroyEvent                                 *LazyFun
 }
 
 // NewLibrarySymbols binds a Symbols table against a loaded ffi.Lib.
@@ -174,11 +171,9 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		GetSignatureKey:                 fn("LiteRtGetSignatureKey", s32, ptr, ptr),
 		GetNumSignatureInputs:           fn("LiteRtGetNumSignatureInputs", s32, ptr, ptr),
 		GetSignatureInputName:           fn("LiteRtGetSignatureInputName", s32, ptr, u64, ptr),
-		GetSignatureInputTensor:         fn("LiteRtGetSignatureInputTensor", s32, ptr, ptr, ptr),
 		GetSignatureInputTensorByIndex:  fn("LiteRtGetSignatureInputTensorByIndex", s32, ptr, u64, ptr),
 		GetNumSignatureOutputs:          fn("LiteRtGetNumSignatureOutputs", s32, ptr, ptr),
 		GetSignatureOutputName:          fn("LiteRtGetSignatureOutputName", s32, ptr, u64, ptr),
-		GetSignatureOutputTensor:        fn("LiteRtGetSignatureOutputTensor", s32, ptr, ptr, ptr),
 		GetSignatureOutputTensorByIndex: fn("LiteRtGetSignatureOutputTensorByIndex", s32, ptr, u64, ptr),
 		GetTensorName:                   fn("LiteRtGetTensorName", s32, ptr, ptr),
 		GetTensorTypeId:                 fn("LiteRtGetTensorTypeId", s32, ptr, ptr),
@@ -246,6 +241,5 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		DestroyTensorBuffer:                          fn("LiteRtDestroyTensorBuffer", void, ptr),
 		WaitEvent:                                    fn("LiteRtWaitEvent", s32, ptr, s64),
 		IsEventSignaled:                              fn("LiteRtIsEventSignaled", s32, ptr, ptr),
-		DestroyEvent:                                 fn("LiteRtDestroyEvent", void, ptr),
 	}
 }

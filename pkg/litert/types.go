@@ -2,6 +2,9 @@ package litert
 
 import (
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
@@ -15,6 +18,31 @@ const (
 	AccelGPU  Accelerator = 1 << 1
 	AccelNPU  Accelerator = 1 << 2
 )
+
+// String formats a as a human-readable accelerator flag combination.
+func (a Accelerator) String() string {
+	if a == AccelNone {
+		return "none"
+	}
+	var parts []string
+	rem := a
+	if rem&AccelCPU != 0 {
+		parts = append(parts, "CPU")
+		rem &^= AccelCPU
+	}
+	if rem&AccelGPU != 0 {
+		parts = append(parts, "GPU")
+		rem &^= AccelGPU
+	}
+	if rem&AccelNPU != 0 {
+		parts = append(parts, "NPU")
+		rem &^= AccelNPU
+	}
+	if rem != 0 {
+		parts = append(parts, fmt.Sprintf("0x%x", int32(rem)))
+	}
+	return strings.Join(parts, "|")
+}
 
 // BufferType identifies a LiteRtTensorBuffer backing storage kind.
 type BufferType int32
@@ -56,6 +84,82 @@ const (
 	BufferVulkanPacked      BufferType = 46
 )
 
+// String returns a concise name for the buffer storage kind.
+func (b BufferType) String() string {
+	switch b {
+	case BufferUnknown:
+		return "unknown"
+	case BufferHostMemory:
+		return "host_memory"
+	case BufferAHWB:
+		return "ahwb"
+	case BufferION:
+		return "ion"
+	case BufferDMABuf:
+		return "dmabuf"
+	case BufferFastRPC:
+		return "fastrpc"
+	case BufferGLBuffer:
+		return "gl_buffer"
+	case BufferGLTexture:
+		return "gl_texture"
+	case BufferOpenCLBuffer:
+		return "opencl_buffer"
+	case BufferOpenCLBufferFP16:
+		return "opencl_buffer_fp16"
+	case BufferOpenCLTexture:
+		return "opencl_texture"
+	case BufferOpenCLTextureFP16:
+		return "opencl_texture_fp16"
+	case BufferOpenCLPacked:
+		return "opencl_packed"
+	case BufferOpenCLImage:
+		return "opencl_image"
+	case BufferOpenCLImageFP16:
+		return "opencl_image_fp16"
+	case BufferWebGPUBuffer:
+		return "webgpu_buffer"
+	case BufferWebGPUBufferFP16:
+		return "webgpu_buffer_fp16"
+	case BufferWebGPUTexture:
+		return "webgpu_texture"
+	case BufferWebGPUTextureFP16:
+		return "webgpu_texture_fp16"
+	case BufferWebGPUImage:
+		return "webgpu_image"
+	case BufferWebGPUImageFP16:
+		return "webgpu_image_fp16"
+	case BufferWebGPUPacked:
+		return "webgpu_packed"
+	case BufferMetalBuffer:
+		return "metal_buffer"
+	case BufferMetalBufferFP16:
+		return "metal_buffer_fp16"
+	case BufferMetalTexture:
+		return "metal_texture"
+	case BufferMetalTextureFP16:
+		return "metal_texture_fp16"
+	case BufferMetalPacked:
+		return "metal_packed"
+	case BufferVulkanBuffer:
+		return "vulkan_buffer"
+	case BufferVulkanBufferFP16:
+		return "vulkan_buffer_fp16"
+	case BufferVulkanTexture:
+		return "vulkan_texture"
+	case BufferVulkanTextureFP16:
+		return "vulkan_texture_fp16"
+	case BufferVulkanImage:
+		return "vulkan_image"
+	case BufferVulkanImageFP16:
+		return "vulkan_image_fp16"
+	case BufferVulkanPacked:
+		return "vulkan_packed"
+	default:
+		return fmt.Sprintf("BufferType(%d)", int32(b))
+	}
+}
+
 // LockMode controls host mapping access for TensorBuffer.Lock.
 type LockMode int32
 
@@ -64,6 +168,20 @@ const (
 	LockWrite     LockMode = 1
 	LockReadWrite LockMode = 2
 )
+
+// String returns the canonical name for the lock mode.
+func (m LockMode) String() string {
+	switch m {
+	case LockRead:
+		return "read"
+	case LockWrite:
+		return "write"
+	case LockReadWrite:
+		return "read_write"
+	default:
+		return fmt.Sprintf("LockMode(%d)", int32(m))
+	}
+}
 
 // LogSeverity selects the minimum runtime log threshold.
 type LogSeverity int64
@@ -76,6 +194,26 @@ const (
 	LogFatal   LogSeverity = 4
 	LogNone    LogSeverity = 5
 )
+
+// String returns the canonical name for the log severity.
+func (s LogSeverity) String() string {
+	switch s {
+	case LogVerbose:
+		return "verbose"
+	case LogInfo:
+		return "info"
+	case LogWarning:
+		return "warning"
+	case LogError:
+		return "error"
+	case LogFatal:
+		return "fatal"
+	case LogNone:
+		return "none"
+	default:
+		return fmt.Sprintf("LogSeverity(%d)", int64(s))
+	}
+}
 
 // ElementType represents a LiteRtElementType tensor scalar dtype.
 type ElementType int32
@@ -182,6 +320,25 @@ func (e ElementType) ByteSize() (int, bool) {
 	}
 }
 
+// Layout describes a tensor's resolved dimensions and optional explicit strides.
+type Layout struct {
+	Shape      tensor.Shape
+	HasStrides bool
+	Strides    []uint32
+}
+
+// Rank returns the number of dimensions in l.Shape.
+func (l Layout) Rank() int { return len(l.Shape) }
+
+// Clone returns an independent copy of l.
+func (l Layout) Clone() Layout {
+	return Layout{
+		Shape:      l.Shape.Clone(),
+		HasStrides: l.HasStrides,
+		Strides:    slices.Clone(l.Strides),
+	}
+}
+
 // TensorType describes an element type, shape, and optional explicit strides.
 type TensorType struct {
 	ElementType ElementType
@@ -222,7 +379,12 @@ func (tt TensorType) ByteSize() (uint64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return uint64(n) * uint64(elemBytes), true
+	un := uint64(n)
+	ue := uint64(elemBytes)
+	if ue > 0 && un > math.MaxUint64/ue {
+		return 0, false
+	}
+	return un * ue, true
 }
 
 // String formats tt compactly (for example "f32[1, 224, 224, 3]" or "f32[*]").
@@ -242,6 +404,22 @@ const (
 	QuantPerChannel QuantizationType = 2
 	QuantBlockWise  QuantizationType = 3
 )
+
+// String returns the canonical name for the quantization scheme.
+func (q QuantizationType) String() string {
+	switch q {
+	case QuantNone:
+		return "none"
+	case QuantPerTensor:
+		return "per_tensor"
+	case QuantPerChannel:
+		return "per_channel"
+	case QuantBlockWise:
+		return "block_wise"
+	default:
+		return fmt.Sprintf("QuantizationType(%d)", int32(q))
+	}
+}
 
 // Quantization holds per-tensor, per-channel, or block-wise affine quantization parameters.
 type Quantization struct {

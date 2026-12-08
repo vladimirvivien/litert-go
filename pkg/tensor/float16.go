@@ -112,45 +112,58 @@ func (h Float16) String() string {
 	return strconv.FormatFloat(float64(h.Float32()), 'g', -1, 32)
 }
 
-func convertSlice[In, Out any](src []In, fn func(In) Out) []Out {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make([]Out, len(src))
-	for i, v := range src {
-		dst[i] = fn(v)
-	}
-	return dst
-}
-
-func convertSliceInto[In, Out any](dst []Out, src []In, fn func(In) Out) error {
-	if len(dst) != len(src) {
-		return fmt.Errorf("tensor: dst length %d != src length %d", len(dst), len(src))
-	}
-	for i, v := range src {
-		dst[i] = fn(v)
-	}
-	return nil
+func errSliceLenMismatch(dstLen, srcLen int) error {
+	return fmt.Errorf("tensor: dst length %d != src length %d", dstLen, srcLen)
 }
 
 // Float32ToFloat16 converts src into a newly allocated Float16 slice.
 func Float32ToFloat16(src []float32) []Float16 {
-	return convertSlice(src, Float16FromFloat32)
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]Float16, len(src))
+	_ = Float32ToFloat16Into(dst, src)
+	return dst
 }
 
 // Float32ToFloat16Into converts src into pre-allocated dst without allocating.
 func Float32ToFloat16Into(dst []Float16, src []float32) error {
-	return convertSliceInto(dst, src, Float16FromFloat32)
+	if len(dst) != len(src) {
+		return errSliceLenMismatch(len(dst), len(src))
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	_ = dst[len(src)-1]
+	for i, v := range src {
+		dst[i] = Float16FromFloat32(v)
+	}
+	return nil
 }
 
 // Float16ToFloat32 promotes src into a newly allocated float32 slice.
 func Float16ToFloat32(src []Float16) []float32 {
-	return convertSlice(src, Float16.Float32)
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]float32, len(src))
+	_ = Float16ToFloat32Into(dst, src)
+	return dst
 }
 
 // Float16ToFloat32Into promotes src into pre-allocated dst without allocating.
 func Float16ToFloat32Into(dst []float32, src []Float16) error {
-	return convertSliceInto(dst, src, Float16.Float32)
+	if len(dst) != len(src) {
+		return errSliceLenMismatch(len(dst), len(src))
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	_ = dst[len(src)-1]
+	for i, v := range src {
+		dst[i] = v.Float32()
+	}
+	return nil
 }
 
 // BFloat16 represents a Google Brain 16-bit floating-point value (8 exponent
@@ -204,20 +217,50 @@ func (b BFloat16) String() string {
 
 // Float32ToBFloat16 converts src into a newly allocated BFloat16 slice.
 func Float32ToBFloat16(src []float32) []BFloat16 {
-	return convertSlice(src, BFloat16FromFloat32)
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]BFloat16, len(src))
+	_ = Float32ToBFloat16Into(dst, src)
+	return dst
 }
 
 // Float32ToBFloat16Into converts src into pre-allocated dst without allocating.
 func Float32ToBFloat16Into(dst []BFloat16, src []float32) error {
-	return convertSliceInto(dst, src, BFloat16FromFloat32)
+	if len(dst) != len(src) {
+		return errSliceLenMismatch(len(dst), len(src))
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	_ = dst[len(src)-1]
+	for i, v := range src {
+		dst[i] = BFloat16FromFloat32(v)
+	}
+	return nil
 }
 
 // BFloat16ToFloat32 promotes src into a newly allocated float32 slice.
 func BFloat16ToFloat32(src []BFloat16) []float32 {
-	return convertSlice(src, BFloat16.Float32)
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]float32, len(src))
+	_ = BFloat16ToFloat32Into(dst, src)
+	return dst
 }
 
 // BFloat16ToFloat32Into promotes src into pre-allocated dst without allocating.
 func BFloat16ToFloat32Into(dst []float32, src []BFloat16) error {
-	return convertSliceInto(dst, src, BFloat16.Float32)
+	if len(dst) != len(src) {
+		return errSliceLenMismatch(len(dst), len(src))
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	_ = dst[len(src)-1]
+	for i, v := range src {
+		dst[i] = v.Float32()
+	}
+	return nil
 }

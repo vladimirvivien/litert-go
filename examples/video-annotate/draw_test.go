@@ -81,6 +81,17 @@ func TestAnnotateStream(t *testing.T) {
 			t.Fatalf("err = %v, want %v", err, wantErr)
 		}
 	})
+
+	t.Run("truncated trailing frame returns error", func(t *testing.T) {
+		rawIn := make([]byte, 32*24*3-5)
+		var out bytes.Buffer
+		_, _, err := annotateStream(bytes.NewReader(rawIn), &out, 32, 24, func(_ image.Image) ([]pipeline.Detection, error) {
+			return nil, nil
+		})
+		if err == nil {
+			t.Fatal("expected truncated frame error")
+		}
+	})
 }
 
 func TestDrawDetection(t *testing.T) {

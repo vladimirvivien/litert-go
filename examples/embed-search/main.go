@@ -64,6 +64,9 @@ func run() error {
 	}
 
 	sig := eng.DefaultSignature()
+	if sig == nil || len(sig.Inputs()) == 0 {
+		return fmt.Errorf("model signature has no input tensors")
+	}
 	inCount, ok := sig.Inputs()[0].Type.NumElements()
 	if !ok || inCount == 0 {
 		return fmt.Errorf("expected statically sized input tensor, got %v", sig.Inputs()[0].Type.Shape)

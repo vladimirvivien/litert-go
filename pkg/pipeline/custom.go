@@ -1,7 +1,7 @@
 package pipeline
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
@@ -103,7 +103,7 @@ func Input[In any](fn func(bufs *InputBuffers, in In) error) InputSpec[In] {
 	return InputSpec[In]{
 		bind: func(bc bindContext) (boundInput[In], error) {
 			if fn == nil {
-				return boundInput[In]{}, errors.New("pipeline: nil custom Input callback")
+				return boundInput[In]{}, fmt.Errorf("pipeline: %w: nil custom Input callback", litert.ErrInvalidArgument)
 			}
 			_ = bc
 			return boundInput[In]{
@@ -127,7 +127,7 @@ func Output[Out any](fn func(res *Result) (Out, error)) OutputSpec[Out] {
 	return OutputSpec[Out]{
 		bind: func(bc bindContext) (boundOutput[Out], error) {
 			if fn == nil {
-				return boundOutput[Out]{}, errors.New("pipeline: nil custom Output callback")
+				return boundOutput[Out]{}, fmt.Errorf("pipeline: %w: nil custom Output callback", litert.ErrInvalidArgument)
 			}
 			_ = bc
 			return boundOutput[Out]{

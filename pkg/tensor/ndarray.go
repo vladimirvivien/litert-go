@@ -56,13 +56,26 @@ func From1D[T Element](v []T) Tensor[T] {
 	}
 }
 
+func checkDimInt32(axis, d int) error {
+	if d > math.MaxInt32 {
+		return fmt.Errorf("tensor: dimension %d at axis %d overflows int32", d, axis)
+	}
+	return nil
+}
+
 // From2D copies a rectangular nested slice v into a contiguous 2D Tensor[T].
 func From2D[T Element](v [][]T) (Tensor[T], error) {
 	d0 := len(v)
+	if err := checkDimInt32(0, d0); err != nil {
+		return Tensor[T]{}, err
+	}
 	if d0 == 0 {
 		return Tensor[T]{Shape: Shape{0, 0}}, nil
 	}
 	d1 := len(v[0])
+	if err := checkDimInt32(1, d1); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := 1; i < d0; i++ {
 		if len(v[i]) != d1 {
 			return Tensor[T]{}, fmt.Errorf("tensor: jagged 2D slice at index %d: got length %d, want %d", i, len(v[i]), d1)
@@ -85,10 +98,16 @@ func From2D[T Element](v [][]T) (Tensor[T], error) {
 // From3D copies a rectangular 3D nested slice v into a contiguous 3D Tensor[T].
 func From3D[T Element](v [][][]T) (Tensor[T], error) {
 	d0 := len(v)
+	if err := checkDimInt32(0, d0); err != nil {
+		return Tensor[T]{}, err
+	}
 	if d0 == 0 {
 		return Tensor[T]{Shape: Shape{0, 0, 0}}, nil
 	}
 	d1 := len(v[0])
+	if err := checkDimInt32(1, d1); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := 1; i < d0; i++ {
 		if len(v[i]) != d1 {
 			return Tensor[T]{}, fmt.Errorf("tensor: jagged 3D slice at index %d: got length %d, want %d", i, len(v[i]), d1)
@@ -98,6 +117,9 @@ func From3D[T Element](v [][][]T) (Tensor[T], error) {
 		return Tensor[T]{Shape: Shape{int32(d0), 0, 0}}, nil
 	}
 	d2 := len(v[0][0])
+	if err := checkDimInt32(2, d2); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := range d0 {
 		for j := range d1 {
 			if len(v[i][j]) != d2 {
@@ -124,10 +146,16 @@ func From3D[T Element](v [][][]T) (Tensor[T], error) {
 // From4D copies a rectangular 4D nested slice v into a contiguous 4D Tensor[T].
 func From4D[T Element](v [][][][]T) (Tensor[T], error) {
 	d0 := len(v)
+	if err := checkDimInt32(0, d0); err != nil {
+		return Tensor[T]{}, err
+	}
 	if d0 == 0 {
 		return Tensor[T]{Shape: Shape{0, 0, 0, 0}}, nil
 	}
 	d1 := len(v[0])
+	if err := checkDimInt32(1, d1); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := 1; i < d0; i++ {
 		if len(v[i]) != d1 {
 			return Tensor[T]{}, fmt.Errorf("tensor: jagged 4D slice at index %d: got length %d, want %d", i, len(v[i]), d1)
@@ -137,6 +165,9 @@ func From4D[T Element](v [][][][]T) (Tensor[T], error) {
 		return Tensor[T]{Shape: Shape{int32(d0), 0, 0, 0}}, nil
 	}
 	d2 := len(v[0][0])
+	if err := checkDimInt32(2, d2); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := range d0 {
 		for j := range d1 {
 			if len(v[i][j]) != d2 {
@@ -148,6 +179,9 @@ func From4D[T Element](v [][][][]T) (Tensor[T], error) {
 		return Tensor[T]{Shape: Shape{int32(d0), int32(d1), 0, 0}}, nil
 	}
 	d3 := len(v[0][0][0])
+	if err := checkDimInt32(3, d3); err != nil {
+		return Tensor[T]{}, err
+	}
 	for i := range d0 {
 		for j := range d1 {
 			for k := range d2 {
@@ -194,7 +228,7 @@ func (t Tensor[T]) At(indices ...int) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	if off >= len(t.Data) {
+	if off < 0 || off >= len(t.Data) {
 		return zero, fmt.Errorf("tensor: offset %d exceeds data length %d for shape %s", off, len(t.Data), t.Shape.String())
 	}
 	return t.Data[off], nil
@@ -206,7 +240,7 @@ func (t Tensor[T]) Set(val T, indices ...int) error {
 	if err != nil {
 		return err
 	}
-	if off >= len(t.Data) {
+	if off < 0 || off >= len(t.Data) {
 		return fmt.Errorf("tensor: offset %d exceeds data length %d for shape %s", off, len(t.Data), t.Shape.String())
 	}
 	t.Data[off] = val
@@ -292,6 +326,9 @@ func (t Tensor[T]) Slice(index int) (Tensor[T], error) {
 	if index < 0 || index >= d0 {
 		return Tensor[T]{}, fmt.Errorf("tensor: slice index %d out of range [0, %d)", index, d0)
 	}
+	if stride > 0 && index > (math.MaxInt-stride)/stride {
+		return Tensor[T]{}, fmt.Errorf("tensor: slice offset overflows int for index %d and stride %d", index, stride)
+	}
 	start := index * stride
 	end := start + stride
 	if end > len(t.Data) {
@@ -312,6 +349,9 @@ func (t Tensor[T]) SliceRange(start, end int) (Tensor[T], error) {
 	}
 	if start < 0 || end < start || end > d0 {
 		return Tensor[T]{}, fmt.Errorf("tensor: slice range [%d:%d] out of range [0, %d]", start, end, d0)
+	}
+	if stride > 0 && end > math.MaxInt/stride {
+		return Tensor[T]{}, fmt.Errorf("tensor: slice range [%d:%d] overflows int for stride %d", start, end, stride)
 	}
 	dataStart := start * stride
 	dataEnd := end * stride

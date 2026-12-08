@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"unicode/utf8"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
@@ -42,6 +43,9 @@ func drawDetection(dst *image.RGBA, box tensor.Box, label string, score float32,
 	if w <= 0 || h <= 0 {
 		return
 	}
+	if !isFinite32(box.XMin) || !isFinite32(box.YMin) || !isFinite32(box.XMax) || !isFinite32(box.YMax) {
+		return
+	}
 
 	x0 := clampInt(b.Min.X+int(math.Round(float64(box.XMin)*float64(w))), b.Min.X, b.Max.X-1)
 	y0 := clampInt(b.Min.Y+int(math.Round(float64(box.YMin)*float64(h))), b.Min.Y, b.Max.Y-1)
@@ -64,7 +68,7 @@ func drawDetection(dst *image.RGBA, box tensor.Box, label string, score float32,
 
 	tag := fmt.Sprintf("%s %.2f", label, score)
 	pad := 3 * scale
-	textW := len(tag)*6*scale - scale
+	textW := utf8.RuneCountInString(tag)*6*scale - scale
 	pillW := textW + 2*pad
 	pillH := 7*scale + 2*pad
 
@@ -91,7 +95,7 @@ func drawRectOutline(dst *image.RGBA, x0, y0, x1, y1, thickness int, c color.RGB
 	if thickness < 1 {
 		thickness = 1
 	}
-	t := min(thickness, min(x1-x0, y1-y0))
+	t := min(thickness, x1-x0, y1-y0)
 	fillRect(dst, x0, y0, x1, y0+t, c)
 	fillRect(dst, x0, y1-t, x1, y1, c)
 	fillRect(dst, x0, y0, x0+t, y1, c)
@@ -109,7 +113,7 @@ func fillRect(dst *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
 	}
 	for py := cy0; py < cy1; py++ {
 		rowStart := (py-b.Min.Y)*dst.Stride + (cx0-b.Min.X)*4
-		for px := 0; px < cx1-cx0; px++ {
+		for px := range cx1 - cx0 {
 			off := rowStart + px*4
 			dst.Pix[off] = c.R
 			dst.Pix[off+1] = c.G
@@ -117,6 +121,11 @@ func fillRect(dst *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
 			dst.Pix[off+3] = c.A
 		}
 	}
+}
+
+func isFinite32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 func drawText(dst *image.RGBA, x, y int, text string, c color.RGBA, scale int) {

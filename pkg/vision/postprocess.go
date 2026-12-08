@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/draw"
 	"math"
+	"strconv"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
@@ -25,9 +26,11 @@ func ClassifyTopK(scores []float32, labels []string, k int) []Classification {
 	}
 	out := make([]Classification, len(top))
 	for i, item := range top {
-		label := fmt.Sprintf("class_%d", item.Index)
+		var label string
 		if item.Index >= 0 && item.Index < len(labels) && labels[item.Index] != "" {
 			label = labels[item.Index]
+		} else {
+			label = "class_" + strconv.Itoa(item.Index)
 		}
 		out[i] = Classification{
 			Index: item.Index,
@@ -47,13 +50,17 @@ func DecodeDetections(boxes, classes, scores []float32, numDetections int, score
 	if numDetections == 0 {
 		return nil, nil
 	}
-	if len(boxes) < numDetections*4 || len(classes) < numDetections || len(scores) < numDetections {
+	if len(boxes)/4 < numDetections || len(classes) < numDetections || len(scores) < numDetections {
 		return nil, fmt.Errorf("vision: detection outputs too short for %d detections (boxes=%d, classes=%d, scores=%d)",
 			numDetections, len(boxes), len(classes), len(scores))
 	}
 	var out []tensor.Detection
 	for i := range numDetections {
-		if scores[i] < scoreThreshold {
+		if !(scores[i] >= scoreThreshold) {
+			continue
+		}
+		clsVal := float64(classes[i])
+		if math.IsNaN(clsVal) || math.IsInf(clsVal, 0) {
 			continue
 		}
 		base := i * 4
@@ -64,7 +71,7 @@ func DecodeDetections(boxes, classes, scores []float32, numDetections int, score
 				YMax: boxes[base+2],
 				XMax: boxes[base+3],
 			},
-			ClassID: int(classes[i]),
+			ClassID: int(math.Round(clsVal)),
 			Score:   scores[i],
 		})
 	}
@@ -74,7 +81,8 @@ func DecodeDetections(boxes, classes, scores []float32, numDetections int, score
 // UnletterboxBox maps a normalized [0, 1] bounding box from letterboxed input
 // coordinates back into normalized [0, 1] source-image coordinates.
 func UnletterboxBox(box tensor.Box, info LetterboxInfo) tensor.Box {
-	if info.Scale <= 0 || info.SrcWidth <= 0 || info.SrcHeight <= 0 || info.DstWidth <= 0 || info.DstHeight <= 0 {
+	scale := float64(info.Scale)
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 || info.SrcWidth <= 0 || info.SrcHeight <= 0 || info.DstWidth <= 0 || info.DstHeight <= 0 {
 		return box
 	}
 	unscaleX := func(normX float32) float32 {
@@ -160,7 +168,13 @@ func ArgmaxMask(logits []float32, height, width, numClasses int) ([]uint8, error
 	if height <= 0 || width <= 0 || numClasses <= 0 || numClasses > 256 {
 		return nil, fmt.Errorf("vision: invalid segmentation mask dimensions (%dx%d, classes=%d)", height, width, numClasses)
 	}
+	if height > math.MaxInt/width {
+		return nil, fmt.Errorf("vision: segmentation mask dimensions %dx%d overflow int", height, width)
+	}
 	pixels := height * width
+	if pixels > math.MaxInt/numClasses {
+		return nil, fmt.Errorf("vision: segmentation logits size (%d*%d) overflows int", pixels, numClasses)
+	}
 	if len(logits) != pixels*numClasses {
 		return nil, fmt.Errorf("vision: logits length %d != %d*%d*%d", len(logits), height, width, numClasses)
 	}

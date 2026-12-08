@@ -16,6 +16,7 @@ type poolSlot struct {
 	state        shapeState
 	runner       *Runner
 	runnerShapes []tensor.Shape
+	runnerStale  bool
 	inUse        atomic.Bool
 }
 
@@ -28,6 +29,7 @@ func (s *poolSlot) close() error {
 		rErr = s.runner.closeInternal()
 		s.runner = nil
 		s.runnerShapes = nil
+		s.runnerStale = false
 	}
 	if s.cm != nil {
 		cmErr = s.cm.Close()
@@ -51,29 +53,35 @@ func closePoolSlots(slots []*poolSlot) error {
 // WithPoolCompileOptions(WithCPUOptions(CPUOptions{NumThreads: k})), size
 // poolSize * k <= runtime.GOMAXPROCS(0) to avoid XNNPACK thread oversubscription.
 type RunnerPool struct {
-	eng       *Engine
-	sig       *Signature
-	slots     []*poolSlot
-	avail     chan *poolSlot
-	closing   chan struct{}
-	closed    atomic.Bool
-	closeOnce sync.Once
-	closeErr  error
+	eng          *Engine
+	sig          *Signature
+	allowAcquire bool
+	baseShapes   []tensor.Shape
+	slots        []*poolSlot
+	avail        chan *poolSlot
+	closing      chan struct{}
+	closed       atomic.Bool
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 // NewRunnerPool creates a concurrent pool of size independent execution slots
 // sharing e's loaded Model weights and Environment.
 func (e *Engine) NewRunnerPool(size int, opts ...PoolOption) (*RunnerPool, error) {
-	if !e.valid() {
-		return nil, ErrClosed
-	}
 	if size <= 0 {
+		if !e.valid() {
+			return nil, ErrClosed
+		}
 		return nil, &Error{
 			Op:       "Engine.NewRunnerPool",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("pool size %d must be positive", size),
 		}
 	}
+	if !e.beginPoolCreate() {
+		return nil, ErrClosed
+	}
+	defer e.endPoolCreate()
 
 	var cfg poolConfig
 	for _, o := range opts {
@@ -88,14 +96,21 @@ func (e *Engine) NewRunnerPool(size int, opts ...PoolOption) (*RunnerPool, error
 	if err := validateInputShapes("Engine.NewRunnerPool", sig, cfg.inputShapes); err != nil {
 		return nil, err
 	}
+	eagerRunner := hasConcreteShapes(sig, cfg.inputShapes)
+	if len(cfg.inputShapes) > 0 && !eagerRunner {
+		return nil, &Error{
+			Op:       "Engine.NewRunnerPool",
+			Sentinel: ErrInvalidArgument,
+			Msg:      "WithInputShapes on NewRunnerPool must specify concrete shapes for every dynamic input",
+		}
+	}
 
 	slotCfg := e.compileCfg.clone()
 	for _, o := range cfg.compileOpts {
 		if o != nil {
-			o(&slotCfg)
+			o.applyCompile(&slotCfg)
 		}
 	}
-	eagerRunner := hasConcreteShapes(sig, cfg.inputShapes)
 
 	slots := make([]*poolSlot, 0, size)
 	for range size {
@@ -131,12 +146,23 @@ func (e *Engine) NewRunnerPool(size int, opts ...PoolOption) (*RunnerPool, error
 		slots = append(slots, slot)
 	}
 
+	poolSig := sig
+	var baseShapes []tensor.Shape
+	if eagerRunner && len(slots) > 0 && slots[0].runner != nil {
+		if resolved := slots[0].runner.Signature(); resolved != nil {
+			poolSig = resolved
+		}
+		baseShapes = cloneShapesSlice(slots[0].runnerShapes)
+	}
+
 	p := &RunnerPool{
-		eng:     e,
-		sig:     sig,
-		slots:   slots,
-		avail:   make(chan *poolSlot, size),
-		closing: make(chan struct{}),
+		eng:          e,
+		sig:          poolSig,
+		allowAcquire: eagerRunner,
+		baseShapes:   baseShapes,
+		slots:        slots,
+		avail:        make(chan *poolSlot, size),
+		closing:      make(chan struct{}),
 	}
 	for _, s := range slots {
 		s.pool = p
@@ -214,18 +240,27 @@ func (p *RunnerPool) releaseSlot(slot *poolSlot) {
 // Acquire leases a pre-bound Runner from the pool for zero-allocation execution.
 // Callers must return the Runner via Release once finished. If the pool was
 // constructed for a dynamic-shape signature without WithInputShapes, pass
-// WithInputShapes on NewRunnerPool or use RunnerPool.Run instead.
+// WithInputShapes on NewRunnerPool or use RunnerPool.Do / RunnerPool.Run with
+// per-call shapes instead.
 func (p *RunnerPool) Acquire(ctx context.Context) (*Runner, error) {
-	slot, err := p.acquireSlot(ctx)
-	if err != nil {
-		return nil, err
+	if p == nil || p.closed.Load() {
+		return nil, ErrClosed
 	}
-	if slot.runner == nil {
-		p.releaseSlot(slot)
+	if !p.allowAcquire {
 		return nil, &Error{
 			Op:       "RunnerPool.Acquire",
 			Sentinel: ErrInvalidArgument,
 			Msg:      "dynamic signature requires WithInputShapes on NewRunnerPool before Acquire",
+		}
+	}
+	slot, err := p.acquireSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if slot.runner == nil || slot.runnerStale || !shapesSliceEqual(slot.runnerShapes, p.baseShapes) {
+		if rErr := rebuildSlotRunner(slot, "RunnerPool.Acquire", p.sig, p.baseShapes); rErr != nil {
+			p.releaseSlot(slot)
+			return nil, rErr
 		}
 	}
 	return slot.runner, nil
@@ -241,19 +276,76 @@ func (p *RunnerPool) Release(r *Runner) {
 }
 
 // Do acquires a pooled Runner, passes it to fn, and guarantees Release on return.
-func (p *RunnerPool) Do(ctx context.Context, fn func(r *Runner) error) error {
+// Optional RunnerOptions (such as WithInputShape / WithInputShapes) resize and
+// cache the leased slot's Runner buffers for dynamic-shape models.
+func (p *RunnerPool) Do(ctx context.Context, fn func(r *Runner) error, opts ...RunnerOption) error {
 	if p == nil || p.closed.Load() {
 		return ErrClosed
 	}
 	if fn == nil {
 		return &Error{Op: "RunnerPool.Do", Sentinel: ErrInvalidArgument, Msg: "nil callback"}
 	}
-	r, err := p.Acquire(ctx)
+	var cfg runnerConfig
+	for _, o := range opts {
+		if o != nil {
+			o.applyRunner(&cfg)
+		}
+	}
+	if cfg.sig.hasKey || cfg.sig.hasIndex {
+		reqSig, err := p.eng.cm.resolveSignature("RunnerPool.Do", cfg.sig)
+		if err != nil {
+			return err
+		}
+		if reqSig.Index() != p.sig.Index() {
+			return &Error{
+				Op:       "RunnerPool.Do",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("RunnerPool is bound to signature %q (index %d), not %q (index %d)", p.sig.Key(), p.sig.Index(), reqSig.Key(), reqSig.Index()),
+			}
+		}
+	}
+	if len(cfg.inputShapes) == 0 {
+		r, err := p.Acquire(ctx)
+		if err != nil {
+			return err
+		}
+		defer p.Release(r)
+		return fn(r)
+	}
+
+	if err := validateInputShapes("RunnerPool.Do", p.sig, cfg.inputShapes); err != nil {
+		return err
+	}
+	targetShapes := make([]tensor.Shape, len(p.sig.inputs))
+	for i, sp := range p.sig.inputs {
+		switch {
+		case cfg.inputShapes[sp.Name] != nil:
+			targetShapes[i] = cfg.inputShapes[sp.Name].Clone()
+		case p.allowAcquire && i < len(p.baseShapes):
+			targetShapes[i] = p.baseShapes[i].Clone()
+		case !sp.Type.IsDynamic():
+			targetShapes[i] = sp.Type.Shape.Clone()
+		default:
+			return &Error{
+				Op:       "RunnerPool.Do",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("dynamic input %q (%s) requires concrete shape via WithInputShapes", sp.Name, sp.Type.Shape.String()),
+			}
+		}
+	}
+
+	slot, err := p.acquireSlot(ctx)
 	if err != nil {
 		return err
 	}
-	defer p.Release(r)
-	return fn(r)
+	defer p.releaseSlot(slot)
+
+	if slot.runner == nil || slot.runnerStale || !shapesSliceEqual(slot.runnerShapes, targetShapes) {
+		if rErr := rebuildSlotRunner(slot, "RunnerPool.Do", p.sig, targetShapes); rErr != nil {
+			return rErr
+		}
+	}
+	return fn(slot.runner)
 }
 
 // Run executes inference thread-safely on an acquired pool slot, reusing the
@@ -291,16 +383,18 @@ func (p *RunnerPool) Run(ctx context.Context, inputs Inputs, opts ...RunOption) 
 		return runSlotPooled(ctx, slot, sig, inputs, cfg)
 	}
 
-	out, err := slot.state.runOneShot(ctx, "RunnerPool.Run", sig, inputs, cfg)
+	var fallbackShapes []tensor.Shape
+	if sig.Index() == p.sig.Index() && p.allowAcquire {
+		fallbackShapes = p.baseShapes
+	}
+	out, err := slot.state.runOneShot(ctx, "RunnerPool.Run", sig, inputs, cfg, fallbackShapes, false)
+	if sig.Index() == p.sig.Index() {
+		if slot.state.dirty[sig.Index()] || !shapesSliceEqual(slot.runnerShapes, slot.state.activeShapes[sig.Index()]) {
+			slot.runnerStale = true
+		}
+	}
 	if err != nil {
 		return nil, err
-	}
-	if sig.Index() == p.sig.Index() && slot.runner != nil {
-		if active := slot.state.activeShapes[sig.Index()]; len(active) > 0 && !shapesSliceEqual(slot.runnerShapes, active) {
-			if rErr := rebuildSlotRunner(slot, sig, active); rErr != nil {
-				return nil, rErr
-			}
-		}
 	}
 	return out, nil
 }
@@ -310,41 +404,46 @@ func canReusePooledRunner(sig *Signature, inputs Inputs) bool {
 		if sp.Type.ElementType == ElementString {
 			return false
 		}
-		if _, isBuf := inputs[sp.Name].(*TensorBuffer); isBuf {
+		if _, isBuf := unwrapBufferInput(inputs[sp.Name]); isBuf {
 			return false
 		}
 	}
 	return true
 }
 
-func rebuildSlotRunner(slot *poolSlot, sig *Signature, targetShapes []tensor.Shape) error {
-	if !shapesSliceEqual(slot.state.ensureActiveShapes(sig), targetShapes) {
+func rebuildSlotRunner(slot *poolSlot, op string, sig *Signature, targetShapes []tensor.Shape) error {
+	if !shapesSliceEqual(slot.state.ensureActiveShapes(sig), targetShapes) || slot.state.dirty[sig.Index()] {
+		slot.runnerStale = true
 		if rErr := slot.state.applyInputShapes(sig, targetShapes); rErr != nil {
 			return rErr
 		}
 	}
+	newR, err := newOwnedRunner(&slot.state, op, sig, nil)
+	if err != nil {
+		slot.runnerStale = true
+		return err
+	}
 	if slot.runner != nil {
 		_ = slot.runner.closeInternal()
-		slot.runner = nil
-		slot.runnerShapes = nil
-	}
-	newR, err := newOwnedRunner(&slot.state, "RunnerPool.Run", sig, nil)
-	if err != nil {
-		return err
 	}
 	newR.slot = slot
 	slot.runner = newR
 	slot.runnerShapes = cloneShapesSlice(targetShapes)
+	slot.runnerStale = false
 	return nil
 }
 
 func runSlotPooled(ctx context.Context, slot *poolSlot, sig *Signature, inputs Inputs, cfg runConfig) (*Outputs, error) {
-	_, targetShapes, err := slot.state.resolveTargetShapes("RunnerPool.Run", sig, inputs, cfg.inputShapes)
+	var fallbackShapes []tensor.Shape
+	if slot.pool != nil && slot.pool.allowAcquire {
+		fallbackShapes = slot.pool.baseShapes
+	}
+	_, targetShapes, err := slot.state.resolveTargetShapes("RunnerPool.Run", sig, inputs, cfg.inputShapes, fallbackShapes, false)
 	if err != nil {
 		return nil, err
 	}
-	if slot.runner == nil || !shapesSliceEqual(slot.runnerShapes, targetShapes) {
-		if rErr := rebuildSlotRunner(slot, sig, targetShapes); rErr != nil {
+	if slot.runner == nil || slot.runnerStale || !shapesSliceEqual(slot.runnerShapes, targetShapes) {
+		if rErr := rebuildSlotRunner(slot, "RunnerPool.Run", sig, targetShapes); rErr != nil {
 			return nil, rErr
 		}
 	}
@@ -365,7 +464,7 @@ func runSlotPooled(ctx context.Context, slot *poolSlot, sig *Signature, inputs I
 	if runErr != nil {
 		return nil, runErr
 	}
-	return readOutputsFromBuffers(r.outBufs, sig.outputs, slot.state.activeOutTypes[sig.Index()])
+	return readOutputsFromBuffers(slot.cm, sig.Index(), r.outBufs, sig.outputs, slot.state.activeOutTypes[sig.Index()])
 }
 
 // Size returns the configured slot capacity of the pool.

@@ -2,4 +2,4 @@
 
 package loader
 
-func setDllDir(string) {}
+func setDllDir(string) func() { return nil }

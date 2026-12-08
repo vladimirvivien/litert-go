@@ -449,7 +449,7 @@ func TestBufferViewsTensorsHostBufferAndByName(t *testing.T) {
 			t.Fatal(rErr)
 		}
 	}
-	if _, lErr := dynCM.OutputLayouts(0, len(dynCM.DefaultSignature().Outputs()), true); lErr != nil {
+	if _, lErr := dynCM.OutputLayouts(0, true); lErr != nil {
 		t.Fatal(lErr)
 	}
 	inBufs, err := dynCM.CreateInputBuffers(0)

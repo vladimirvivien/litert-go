@@ -95,15 +95,25 @@ func Image(opts ...ImageOption) InputSpec[image.Image] {
 				return boundInput[image.Image]{}, err
 			}
 
-			w, h, ch, err := parseImageDims(sp.Type.Shape)
+			w, h, ch, dynBatch, err := parseImageDims(sp.Type.Shape)
 			if err != nil {
 				return boundInput[image.Image]{}, err
 			}
+			var staticShapes map[string]tensor.Shape
+			if dynBatch {
+				if !bc.canResize {
+					return boundInput[image.Image]{}, fmt.Errorf("pipeline: %w: dynamic batch image tensor %q (%s) requires *litert.Engine or *litert.RunnerPool, or a pre-resized *litert.Runner",
+						litert.ErrInvalidArgument, sp.Name, sp.Type.Shape.String())
+				}
+				staticShapes = map[string]tensor.Shape{
+					sp.Name: {1, int32(h), int32(w), int32(ch)},
+				}
+			}
 			if ch != 1 && ch != 3 {
-				return boundInput[image.Image]{}, fmt.Errorf("pipeline: image tensor %q must have 1 or 3 channels, got %d", sp.Name, ch)
+				return boundInput[image.Image]{}, fmt.Errorf("pipeline: %w: image tensor %q must have 1 or 3 channels, got %d", litert.ErrInvalidArgument, sp.Name, ch)
 			}
 			if cfg.hasGrayscale && ch != 1 {
-				return boundInput[image.Image]{}, fmt.Errorf("pipeline: Grayscale() requires 1-channel image tensor, %q has %d", sp.Name, ch)
+				return boundInput[image.Image]{}, fmt.Errorf("pipeline: %w: Grayscale() requires 1-channel image tensor, %q has %d", litert.ErrInvalidArgument, sp.Name, ch)
 			}
 			grayscale := cfg.hasGrayscale || ch == 1
 
@@ -111,7 +121,7 @@ func Image(opts ...ImageOption) InputSpec[image.Image] {
 			switch dtype {
 			case litert.ElementFloat32, litert.ElementUInt8, litert.ElementInt8:
 			default:
-				return boundInput[image.Image]{}, fmt.Errorf("pipeline: unsupported image tensor element type %s on %q", dtype, sp.Name)
+				return boundInput[image.Image]{}, fmt.Errorf("pipeline: %w: unsupported image tensor element type %s on %q", litert.ErrInvalidArgument, dtype, sp.Name)
 			}
 
 			mean, std, normSrc, err := resolveImageNormalization(cfg, bc.meta, idx, grayscale, dtype)
@@ -149,7 +159,8 @@ func Image(opts ...ImageOption) InputSpec[image.Image] {
 			}
 
 			return boundInput[image.Image]{
-				desc: desc,
+				staticShapes: staticShapes,
+				desc:         desc,
 				write: func(ec *execCtx, rm *runMeta, img image.Image) error {
 					buf := ec.inBufs[idx]
 					var (
@@ -179,6 +190,8 @@ func Image(opts ...ImageOption) InputSpec[image.Image] {
 					if wErr != nil {
 						return wErr
 					}
+					rm.dstW = w
+					rm.dstH = h
 					if vCfg.ResizeMode == vision.ResizeLetterbox {
 						rm.hasLetterbox = true
 						rm.letterbox = lb
@@ -190,22 +203,24 @@ func Image(opts ...ImageOption) InputSpec[image.Image] {
 	}
 }
 
-func parseImageDims(shape tensor.Shape) (w, h, ch int, err error) {
+func parseImageDims(shape tensor.Shape) (w, h, ch int, dynBatch bool, err error) {
 	switch len(shape) {
 	case 4:
-		if shape[0] != -1 && shape[0] != 1 {
-			return 0, 0, 0, fmt.Errorf("pipeline: image batch dimension must be 1 or dynamic, got %d", shape[0])
+		if shape[0] == -1 {
+			dynBatch = true
+		} else if shape[0] != 1 {
+			return 0, 0, 0, false, fmt.Errorf("pipeline: %w: image batch dimension must be 1 or dynamic, got %d", litert.ErrInvalidArgument, shape[0])
 		}
 		h, w, ch = int(shape[1]), int(shape[2]), int(shape[3])
 	case 3:
 		h, w, ch = int(shape[0]), int(shape[1]), int(shape[2])
 	default:
-		return 0, 0, 0, fmt.Errorf("pipeline: expected 3D or 4D NHWC image shape, got %v", shape)
+		return 0, 0, 0, false, fmt.Errorf("pipeline: %w: expected 3D or 4D NHWC image shape, got %v", litert.ErrInvalidArgument, shape)
 	}
 	if h <= 0 || w <= 0 {
-		return 0, 0, 0, fmt.Errorf("pipeline: dynamic or non-positive image dimensions %dx%d in shape %v", w, h, shape)
+		return 0, 0, 0, false, fmt.Errorf("pipeline: %w: dynamic or non-positive image dimensions %dx%d in shape %v; specify concrete spatial dimensions via WithInputShape", litert.ErrInvalidArgument, w, h, shape)
 	}
-	return w, h, ch, nil
+	return w, h, ch, dynBatch, nil
 }
 
 func resolveImageNormalization(
@@ -216,7 +231,10 @@ func resolveImageNormalization(
 	dtype litert.ElementType,
 ) (mean, std [3]float32, src string, err error) {
 	if cfg.hasMeanStd {
-		if err = validateMeanStd(cfg.std, grayscale, "explicit MeanStd"); err != nil {
+		if dtype != litert.ElementFloat32 {
+			return [3]float32{}, [3]float32{}, "", fmt.Errorf("pipeline: %w: MeanStd is only supported for float32 image tensors, got %s", litert.ErrInvalidArgument, dtype)
+		}
+		if err = validateMeanStd(cfg.mean, cfg.std, grayscale, "explicit MeanStd"); err != nil {
 			return [3]float32{}, [3]float32{}, "", err
 		}
 		return cfg.mean, cfg.std, "explicit", nil
@@ -246,7 +264,7 @@ func normStatsToMeanStd(norm *litert.NormalizationStats, grayscale bool) (mean, 
 		std = [3]float32{norm.Std[0], norm.Std[0], norm.Std[0]}
 	} else {
 		if len(norm.Std) < 3 {
-			return [3]float32{}, [3]float32{}, false, fmt.Errorf("pipeline: expected 1 or 3 normalization Std values, got %d", len(norm.Std))
+			return [3]float32{}, [3]float32{}, false, fmt.Errorf("pipeline: %w: expected 1 or 3 normalization Std values, got %d", litert.ErrInvalidArgument, len(norm.Std))
 		}
 		std = [3]float32{norm.Std[0], norm.Std[1], norm.Std[2]}
 	}
@@ -256,28 +274,37 @@ func normStatsToMeanStd(norm *litert.NormalizationStats, grayscale bool) (mean, 
 		mean = [3]float32{norm.Mean[0], norm.Mean[0], norm.Mean[0]}
 	default:
 		if len(norm.Mean) < 3 {
-			return [3]float32{}, [3]float32{}, false, fmt.Errorf("pipeline: expected 1 or 3 normalization Mean values, got %d", len(norm.Mean))
+			return [3]float32{}, [3]float32{}, false, fmt.Errorf("pipeline: %w: expected 1 or 3 normalization Mean values, got %d", litert.ErrInvalidArgument, len(norm.Mean))
 		}
 		mean = [3]float32{norm.Mean[0], norm.Mean[1], norm.Mean[2]}
 	}
-	if err = validateMeanStd(std, grayscale, "TFLITE_METADATA Normalization"); err != nil {
+	if err = validateMeanStd(mean, std, grayscale, "TFLITE_METADATA Normalization"); err != nil {
 		return [3]float32{}, [3]float32{}, false, err
 	}
 	return mean, std, true, nil
 }
 
-func validateMeanStd(std [3]float32, grayscale bool, label string) error {
-	check := func(v float32) bool {
+func validateMeanStd(mean, std [3]float32, grayscale bool, label string) error {
+	badStd := func(v float32) bool {
 		return v == 0 || math.IsNaN(float64(v)) || math.IsInf(float64(v), 0)
 	}
+	badMean := func(v float32) bool {
+		return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0)
+	}
 	if grayscale {
-		if check(std[0]) {
-			return fmt.Errorf("pipeline: %s Std[0] must be finite and non-zero, got %v", label, std)
+		if badMean(mean[0]) {
+			return fmt.Errorf("pipeline: %w: %s Mean[0] must be finite, got %v", litert.ErrInvalidArgument, label, mean)
+		}
+		if badStd(std[0]) {
+			return fmt.Errorf("pipeline: %w: %s Std[0] must be finite and non-zero, got %v", litert.ErrInvalidArgument, label, std)
 		}
 		return nil
 	}
-	if check(std[0]) || check(std[1]) || check(std[2]) {
-		return fmt.Errorf("pipeline: %s Std channels must all be finite and non-zero, got %v", label, std)
+	if badMean(mean[0]) || badMean(mean[1]) || badMean(mean[2]) {
+		return fmt.Errorf("pipeline: %w: %s Mean channels must all be finite, got %v", litert.ErrInvalidArgument, label, mean)
+	}
+	if badStd(std[0]) || badStd(std[1]) || badStd(std[2]) {
+		return fmt.Errorf("pipeline: %w: %s Std channels must all be finite and non-zero, got %v", litert.ErrInvalidArgument, label, std)
 	}
 	return nil
 }

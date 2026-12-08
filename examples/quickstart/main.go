@@ -46,6 +46,9 @@ func run() error {
 	}
 
 	sig := eng.DefaultSignature()
+	if sig == nil || len(sig.Inputs()) == 0 || len(sig.Outputs()) == 0 {
+		return fmt.Errorf("model signature missing inputs or outputs")
+	}
 	inSpec := sig.Inputs()[0]
 	outSpec := sig.Outputs()[0]
 
@@ -66,6 +69,10 @@ func run() error {
 	res, err := outputs.FirstSlice[float32]()
 	if err != nil {
 		return err
+	}
+	if len(res) == 0 {
+		fmt.Printf("Output %q len=0\n", outSpec.Name)
+		return nil
 	}
 	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
 	return nil

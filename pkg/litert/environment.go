@@ -3,6 +3,7 @@ package litert
 import (
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -62,6 +63,7 @@ func EnvBoolOption(tag EnvOptionTag, value bool) EnvOption {
 type Environment struct {
 	syms     *capi.Symbols
 	handle   uintptr
+	mu       sync.Mutex
 	pin      runtime.Pinner
 	retained [][]byte
 	closed   atomic.Bool
@@ -88,21 +90,23 @@ func newEnvironmentWithSymbols(syms *capi.Symbols, opts ...EnvOption) (*Environm
 	numOpts := int32(len(opts))
 	callPin.Pin(&numOpts)
 
-	var optsPtr unsafe.Pointer
+	var (
+		optsPtr unsafe.Pointer
+		kept    [][]byte
+		buf     []byte
+	)
 	if len(opts) > 0 {
-		vals, kept, err := serializeEnvOptions(&env.pin, opts)
+		vals, k, err := serializeEnvOptions(&callPin, opts)
 		if err != nil {
-			env.pin.Unpin()
 			return nil, err
 		}
-		buf, err := capi.EncodeEnvOptions(vals)
+		encoded, err := capi.EncodeEnvOptions(vals)
 		if err != nil {
-			env.pin.Unpin()
-			return nil, err
+			return nil, &Error{Op: "NewEnvironment", Sentinel: ErrInvalidArgument, Cause: err}
 		}
-		env.retained = append(env.retained, kept...)
-		env.retained = append(env.retained, buf)
-		env.pin.Pin(&buf[0])
+		kept = k
+		buf = encoded
+		callPin.Pin(&buf[0])
 		optsPtr = unsafe.Pointer(&buf[0])
 	}
 	callPin.Pin(&optsPtr)
@@ -115,9 +119,15 @@ func newEnvironmentWithSymbols(syms *capi.Symbols, opts ...EnvOption) (*Environm
 		capi.Out(&callPin, &handle),
 	)
 	if err := statusErr("LiteRtCreateEnvironment", st, callErr); err != nil {
-		env.pin.Unpin()
-		env.retained = nil
 		return nil, err
+	}
+	for _, b := range kept {
+		env.pin.Pin(&b[0])
+	}
+	if len(buf) > 0 {
+		env.pin.Pin(&buf[0])
+		env.retained = append(env.retained, kept...)
+		env.retained = append(env.retained, buf)
 	}
 	env.handle = handle
 	trackHandle(env)
@@ -145,7 +155,11 @@ func serializeEnvOptions(pin *runtime.Pinner, opts []EnvOption) ([]capi.EnvOptio
 				v.IntVal = 1
 			}
 		default:
-			return nil, nil, fmt.Errorf("litert: unknown EnvOptionKind %d", o.Kind)
+			return nil, nil, &Error{
+				Op:       "EnvOption",
+				Sentinel: ErrInvalidArgument,
+				Msg:      fmt.Sprintf("unknown EnvOptionKind %d", o.Kind),
+			}
 		}
 		vals[i] = v
 	}
@@ -158,6 +172,12 @@ func (e *Environment) valid() bool {
 
 // AddOptions applies additional options to an open Environment.
 func (e *Environment) AddOptions(overwrite bool, opts ...EnvOption) error {
+	if e == nil {
+		return ErrClosed
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
 	if !e.valid() {
 		return ErrClosed
 	}
@@ -165,20 +185,18 @@ func (e *Environment) AddOptions(overwrite bool, opts ...EnvOption) error {
 		return nil
 	}
 
-	vals, kept, err := serializeEnvOptions(&e.pin, opts)
+	var callPin runtime.Pinner
+	defer callPin.Unpin()
+
+	vals, kept, err := serializeEnvOptions(&callPin, opts)
 	if err != nil {
 		return err
 	}
 	buf, err := capi.EncodeEnvOptions(vals)
 	if err != nil {
-		return err
+		return &Error{Op: "Environment.AddOptions", Sentinel: ErrInvalidArgument, Cause: err}
 	}
-	e.retained = append(e.retained, kept...)
-	e.retained = append(e.retained, buf)
-	e.pin.Pin(&buf[0])
-
-	var callPin runtime.Pinner
-	defer callPin.Unpin()
+	callPin.Pin(&buf[0])
 
 	h := e.handle
 	numOpts := int32(len(opts))
@@ -194,7 +212,16 @@ func (e *Environment) AddOptions(overwrite bool, opts ...EnvOption) error {
 		capi.Ptr(&callPin, &optsPtr),
 		capi.Ptr(&callPin, &ow),
 	)
-	return statusErr("LiteRtAddEnvironmentOptions", st, callErr)
+	if err := statusErr("LiteRtAddEnvironmentOptions", st, callErr); err != nil {
+		return err
+	}
+	for _, b := range kept {
+		e.pin.Pin(&b[0])
+	}
+	e.pin.Pin(&buf[0])
+	e.retained = append(e.retained, kept...)
+	e.retained = append(e.retained, buf)
+	return nil
 }
 
 // SupportsFP16 reports whether the runtime environment supports FP16 compute.
@@ -240,19 +267,31 @@ func (e *Environment) HasGPUEnvironment() (bool, error) {
 // Close destroys the native environment and releases retained option buffers.
 // Close is safe to call multiple times.
 func (e *Environment) Close() error {
-	if e == nil || e.closed.Swap(true) {
+	if e == nil {
 		return nil
 	}
+	e.mu.Lock()
+	if e.closed.Swap(true) {
+		e.mu.Unlock()
+		return nil
+	}
+	h := e.handle
+	syms := e.syms
+	e.mu.Unlock()
+
 	untrackHandle(e)
 
 	var err error
-	if e.handle != 0 && e.syms != nil {
+	if h != 0 && syms != nil {
 		var pin runtime.Pinner
-		h := e.handle
-		err = statusErr("LiteRtDestroyEnvironment", 0, e.syms.DestroyEnvironment.CallVoid(capi.Ptr(&pin, &h)))
+		hh := h
+		err = statusErr("LiteRtDestroyEnvironment", 0, syms.DestroyEnvironment.CallVoid(capi.Ptr(&pin, &hh)))
 		pin.Unpin()
 	}
+
+	e.mu.Lock()
 	e.pin.Unpin()
 	e.retained = nil
+	e.mu.Unlock()
 	return err
 }
