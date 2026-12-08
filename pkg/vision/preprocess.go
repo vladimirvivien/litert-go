@@ -60,6 +60,9 @@ type Config struct {
 	Std           [3]float32
 	PadColor      color.RGBA
 	Scaler        Scaler
+	// Grayscale outputs 1-channel Rec.601 luma instead of 3-channel RGB/BGR,
+	// using Mean[0] and Std[0] for float32 normalization and ignoring ChannelOrder.
+	Grayscale bool
 }
 
 // LetterboxInfo records source/destination geometry for mapping detection boxes
@@ -192,85 +195,219 @@ func FromYCbCr420(y, cb, cr []byte, width, height, yStride, cStride int) (*image
 // NHWC float32 order using (pixel - Mean[c]) / Std[c]. When Std is zero-valued,
 // {255, 255, 255} is applied to scale bytes into [0, 1].
 func PreprocessFloat32(img image.Image, cfg Config) ([]float32, LetterboxInfo, error) {
-	std := cfg.Std
-	if std == [3]float32{} {
-		std = [3]float32{255, 255, 255}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		_, err := PreprocessFloat32Into(nil, img, cfg)
+		return nil, LetterboxInfo{}, err
 	}
-	if std[0] == 0 || std[1] == 0 || std[2] == 0 {
-		return nil, LetterboxInfo{}, fmt.Errorf("vision: Std channels must be non-zero, got %v", cfg.Std)
+	out := make([]float32, preprocessLen(cfg))
+	info, err := PreprocessFloat32Into(out, img, cfg)
+	if err != nil {
+		return nil, LetterboxInfo{}, err
+	}
+	return out, info, nil
+}
+
+// PreprocessFloat32Into resizes img according to cfg and writes normalized
+// float32 pixels directly into dst without allocating the output slice.
+func PreprocessFloat32Into(dst []float32, img image.Image, cfg Config) (LetterboxInfo, error) {
+	if err := validatePreprocessTarget(img, cfg); err != nil {
+		return LetterboxInfo{}, err
+	}
+	var std [3]float32
+	if cfg.Grayscale {
+		std0 := cfg.Std[0]
+		if cfg.Std == ([3]float32{}) {
+			std0 = 255
+		} else if std0 == 0 {
+			return LetterboxInfo{}, fmt.Errorf("vision: Std[0] must be non-zero for grayscale, got %v", cfg.Std)
+		}
+		std[0] = std0
+	} else {
+		std = cfg.Std
+		if std == ([3]float32{}) {
+			std = [3]float32{255, 255, 255}
+		}
+		if std[0] == 0 || std[1] == 0 || std[2] == 0 {
+			return LetterboxInfo{}, fmt.Errorf("vision: Std channels must be non-zero, got %v", cfg.Std)
+		}
+	}
+
+	need := preprocessLen(cfg)
+	if len(dst) < need {
+		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
 	}
 
 	rgba, info, err := prepareCanvas(img, cfg)
 	if err != nil {
-		return nil, LetterboxInfo{}, err
+		return LetterboxInfo{}, err
+	}
+
+	w := cfg.Width
+	if cfg.Grayscale {
+		inv0 := 1.0 / std[0]
+		mean0 := cfg.Mean[0]
+		for y := range cfg.Height {
+			row := rgba.Pix[y*rgba.Stride:]
+			dstIdx := y * w
+			for x := range w {
+				p := row[x*4 : x*4+4 : x*4+4]
+				dst[dstIdx+x] = (float32(lumaByte(p[0], p[1], p[2])) - mean0) * inv0
+			}
+		}
+		return info, nil
 	}
 
 	rOff, bOff := channelOffsets(cfg.ChannelOrder)
 	inv0, inv1, inv2 := 1.0/std[0], 1.0/std[1], 1.0/std[2]
 	mean0, mean1, mean2 := cfg.Mean[0], cfg.Mean[1], cfg.Mean[2]
-	w := cfg.Width
-	out := make([]float32, w*cfg.Height*3)
 	for y := range cfg.Height {
 		row := rgba.Pix[y*rgba.Stride:]
 		dstIdx := y * w * 3
 		for x := range w {
 			p := row[x*4 : x*4+4 : x*4+4]
-			out[dstIdx] = (float32(p[rOff]) - mean0) * inv0
-			out[dstIdx+1] = (float32(p[1]) - mean1) * inv1
-			out[dstIdx+2] = (float32(p[bOff]) - mean2) * inv2
+			dst[dstIdx] = (float32(p[rOff]) - mean0) * inv0
+			dst[dstIdx+1] = (float32(p[1]) - mean1) * inv1
+			dst[dstIdx+2] = (float32(p[bOff]) - mean2) * inv2
 			dstIdx += 3
 		}
 	}
-	return out, info, nil
+	return info, nil
 }
 
 // PreprocessUint8 resizes img according to cfg into NHWC uint8 [0, 255] bytes.
 func PreprocessUint8(img image.Image, cfg Config) ([]uint8, LetterboxInfo, error) {
-	rgba, info, err := prepareCanvas(img, cfg)
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		_, err := PreprocessUint8Into(nil, img, cfg)
+		return nil, LetterboxInfo{}, err
+	}
+	out := make([]uint8, preprocessLen(cfg))
+	info, err := PreprocessUint8Into(out, img, cfg)
 	if err != nil {
 		return nil, LetterboxInfo{}, err
 	}
+	return out, info, nil
+}
+
+// PreprocessUint8Into resizes img according to cfg and writes NHWC uint8
+// [0, 255] bytes directly into dst without allocating the output slice.
+func PreprocessUint8Into(dst []uint8, img image.Image, cfg Config) (LetterboxInfo, error) {
+	if err := validatePreprocessTarget(img, cfg); err != nil {
+		return LetterboxInfo{}, err
+	}
+	need := preprocessLen(cfg)
+	if len(dst) < need {
+		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
+	}
+	rgba, info, err := prepareCanvas(img, cfg)
+	if err != nil {
+		return LetterboxInfo{}, err
+	}
+
+	w := cfg.Width
+	if cfg.Grayscale {
+		for y := range cfg.Height {
+			row := rgba.Pix[y*rgba.Stride:]
+			dstIdx := y * w
+			for x := range w {
+				p := row[x*4 : x*4+4 : x*4+4]
+				dst[dstIdx+x] = lumaByte(p[0], p[1], p[2])
+			}
+		}
+		return info, nil
+	}
 
 	rOff, bOff := channelOffsets(cfg.ChannelOrder)
-	w := cfg.Width
-	out := make([]uint8, w*cfg.Height*3)
 	for y := range cfg.Height {
 		row := rgba.Pix[y*rgba.Stride:]
 		dstIdx := y * w * 3
 		for x := range w {
 			p := row[x*4 : x*4+4 : x*4+4]
-			out[dstIdx] = p[rOff]
-			out[dstIdx+1] = p[1]
-			out[dstIdx+2] = p[bOff]
+			dst[dstIdx] = p[rOff]
+			dst[dstIdx+1] = p[1]
+			dst[dstIdx+2] = p[bOff]
 			dstIdx += 3
 		}
 	}
-	return out, info, nil
+	return info, nil
 }
 
 // PreprocessInt8 resizes img according to cfg into NHWC signed int8 [-128, 127]
 // bytes by centering each uint8 channel around 128.
 func PreprocessInt8(img image.Image, cfg Config) ([]int8, LetterboxInfo, error) {
-	rgba, info, err := prepareCanvas(img, cfg)
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		_, err := PreprocessInt8Into(nil, img, cfg)
+		return nil, LetterboxInfo{}, err
+	}
+	out := make([]int8, preprocessLen(cfg))
+	info, err := PreprocessInt8Into(out, img, cfg)
 	if err != nil {
 		return nil, LetterboxInfo{}, err
 	}
+	return out, info, nil
+}
+
+// PreprocessInt8Into resizes img according to cfg and writes NHWC signed int8
+// [-128, 127] bytes directly into dst without allocating the output slice.
+func PreprocessInt8Into(dst []int8, img image.Image, cfg Config) (LetterboxInfo, error) {
+	if err := validatePreprocessTarget(img, cfg); err != nil {
+		return LetterboxInfo{}, err
+	}
+	need := preprocessLen(cfg)
+	if len(dst) < need {
+		return LetterboxInfo{}, fmt.Errorf("vision: dst length %d < required %d", len(dst), need)
+	}
+	rgba, info, err := prepareCanvas(img, cfg)
+	if err != nil {
+		return LetterboxInfo{}, err
+	}
+
+	w := cfg.Width
+	if cfg.Grayscale {
+		for y := range cfg.Height {
+			row := rgba.Pix[y*rgba.Stride:]
+			dstIdx := y * w
+			for x := range w {
+				p := row[x*4 : x*4+4 : x*4+4]
+				dst[dstIdx+x] = int8(int(lumaByte(p[0], p[1], p[2])) - 128)
+			}
+		}
+		return info, nil
+	}
 
 	rOff, bOff := channelOffsets(cfg.ChannelOrder)
-	w := cfg.Width
-	out := make([]int8, w*cfg.Height*3)
 	for y := range cfg.Height {
 		row := rgba.Pix[y*rgba.Stride:]
 		dstIdx := y * w * 3
 		for x := range w {
 			p := row[x*4 : x*4+4 : x*4+4]
-			out[dstIdx] = int8(int(p[rOff]) - 128)
-			out[dstIdx+1] = int8(int(p[1]) - 128)
-			out[dstIdx+2] = int8(int(p[bOff]) - 128)
+			dst[dstIdx] = int8(int(p[rOff]) - 128)
+			dst[dstIdx+1] = int8(int(p[1]) - 128)
+			dst[dstIdx+2] = int8(int(p[bOff]) - 128)
 			dstIdx += 3
 		}
 	}
-	return out, info, nil
+	return info, nil
+}
+
+func validatePreprocessTarget(img image.Image, cfg Config) error {
+	if img == nil {
+		return fmt.Errorf("vision: nil image")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return fmt.Errorf("vision: invalid target dimensions %dx%d", cfg.Width, cfg.Height)
+	}
+	return nil
+}
+
+func preprocessLen(cfg Config) int {
+	if cfg.Grayscale {
+		return cfg.Width * cfg.Height
+	}
+	return cfg.Width * cfg.Height * 3
+}
+
+func lumaByte(r, g, b uint8) uint8 {
+	return uint8((299*uint32(r) + 587*uint32(g) + 114*uint32(b) + 500) / 1000)
 }
 
 func channelOffsets(order ChannelOrder) (rOff, bOff int) {

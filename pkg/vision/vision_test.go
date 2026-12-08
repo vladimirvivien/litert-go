@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
@@ -304,5 +305,195 @@ func BenchmarkPreprocessFloat32(b *testing.B) {
 		if err != nil || len(out) != 224*224*3 {
 			b.Fatalf("PreprocessFloat32 failed: len=%d err=%v", len(out), err)
 		}
+	}
+}
+
+type nonSubImage struct {
+	inner image.Image
+}
+
+func (n nonSubImage) ColorModel() color.Model { return n.inner.ColorModel() }
+func (n nonSubImage) Bounds() image.Rectangle { return n.inner.Bounds() }
+func (n nonSubImage) At(x, y int) color.Color { return n.inner.At(x, y) }
+
+func TestPreprocessIntoVariants(t *testing.T) {
+	src := makeCheckerboard(12, 8)
+	cfgs := []vision.Config{
+		{Width: 6, Height: 6, ResizeMode: vision.ResizeStretch},
+		{Width: 6, Height: 6, ResizeMode: vision.ResizeLetterbox, ChannelOrder: vision.OrderBGR, PadColor: color.RGBA{R: 114, G: 114, B: 114, A: 255}},
+		{Width: 4, Height: 4, ResizeMode: vision.ResizeCenterCrop, Grayscale: true},
+	}
+
+	for _, cfg := range cfgs {
+		ch := 3
+		if cfg.Grayscale {
+			ch = 1
+		}
+		need := cfg.Width * cfg.Height * ch
+
+		wantF, wantInfoF, err := vision.PreprocessFloat32(src, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dstF := make([]float32, need+3)
+		dstF[need], dstF[need+1], dstF[need+2] = 9, 8, 7
+		gotInfoF, err := vision.PreprocessFloat32Into(dstF, src, cfg)
+		if err != nil || gotInfoF != wantInfoF || !slices.Equal(dstF[:need], wantF) {
+			t.Fatalf("PreprocessFloat32Into mismatch: info=%+v/%+v err=%v", gotInfoF, wantInfoF, err)
+		}
+		if dstF[need] != 9 || dstF[need+1] != 8 || dstF[need+2] != 7 {
+			t.Fatalf("PreprocessFloat32Into touched sentinel tail: %v", dstF[need:])
+		}
+
+		wantU, wantInfoU, err := vision.PreprocessUint8(src, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dstU := make([]uint8, need+2)
+		dstU[need], dstU[need+1] = 200, 201
+		gotInfoU, err := vision.PreprocessUint8Into(dstU, src, cfg)
+		if err != nil || gotInfoU != wantInfoU || !slices.Equal(dstU[:need], wantU) {
+			t.Fatalf("PreprocessUint8Into mismatch: info=%+v/%+v err=%v", gotInfoU, wantInfoU, err)
+		}
+		if dstU[need] != 200 || dstU[need+1] != 201 {
+			t.Fatalf("PreprocessUint8Into touched sentinel tail: %v", dstU[need:])
+		}
+
+		wantI, wantInfoI, err := vision.PreprocessInt8(src, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dstI := make([]int8, need+2)
+		dstI[need], dstI[need+1] = 42, -42
+		gotInfoI, err := vision.PreprocessInt8Into(dstI, src, cfg)
+		if err != nil || gotInfoI != wantInfoI || !slices.Equal(dstI[:need], wantI) {
+			t.Fatalf("PreprocessInt8Into mismatch: info=%+v/%+v err=%v", gotInfoI, wantInfoI, err)
+		}
+		if dstI[need] != 42 || dstI[need+1] != -42 {
+			t.Fatalf("PreprocessInt8Into touched sentinel tail: %v", dstI[need:])
+		}
+	}
+
+	// Short destinations and invalid arguments.
+	validCfg := vision.Config{Width: 4, Height: 4}
+	if _, err := vision.PreprocessFloat32Into(make([]float32, 4*4*3-1), src, validCfg); err == nil {
+		t.Fatal("expected short float32 dst error")
+	}
+	if _, err := vision.PreprocessUint8Into(make([]uint8, 4*4*3-1), src, validCfg); err == nil {
+		t.Fatal("expected short uint8 dst error")
+	}
+	if _, err := vision.PreprocessInt8Into(make([]int8, 4*4*3-1), src, validCfg); err == nil {
+		t.Fatal("expected short int8 dst error")
+	}
+	if _, err := vision.PreprocessUint8Into(make([]uint8, 16), nil, validCfg); err == nil {
+		t.Fatal("expected nil image error")
+	}
+	if _, _, err := vision.PreprocessUint8(src, vision.Config{Width: 0, Height: 4}); err == nil {
+		t.Fatal("expected invalid target dimensions error")
+	}
+}
+
+func TestPreprocessGrayscale(t *testing.T) {
+	// 5x1 strip: Red, Green, Blue, White, Black
+	img := image.NewRGBA(image.Rect(0, 0, 5, 1))
+	img.SetRGBA(0, 0, color.RGBA{R: 255, G: 0, B: 0, A: 255})
+	img.SetRGBA(1, 0, color.RGBA{R: 0, G: 255, B: 0, A: 255})
+	img.SetRGBA(2, 0, color.RGBA{R: 0, G: 0, B: 255, A: 255})
+	img.SetRGBA(3, 0, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+	img.SetRGBA(4, 0, color.RGBA{R: 0, G: 0, B: 0, A: 255})
+
+	// Rec.601 luma: (299*r + 587*g + 114*b + 500) / 1000 -> [76, 150, 29, 255, 0]
+	wantU8 := []uint8{76, 150, 29, 255, 0}
+
+	u8RGB, _, err := vision.PreprocessUint8(img, vision.Config{Width: 5, Height: 1, Grayscale: true, ChannelOrder: vision.OrderRGB})
+	if err != nil || !slices.Equal(u8RGB, wantU8) {
+		t.Fatalf("Grayscale RGB uint8 = %v, want %v (err=%v)", u8RGB, wantU8, err)
+	}
+	// ChannelOrder must be ignored in Grayscale mode.
+	u8BGR, _, err := vision.PreprocessUint8(img, vision.Config{Width: 5, Height: 1, Grayscale: true, ChannelOrder: vision.OrderBGR})
+	if err != nil || !slices.Equal(u8BGR, wantU8) {
+		t.Fatalf("Grayscale BGR uint8 = %v, want %v (err=%v)", u8BGR, wantU8, err)
+	}
+
+	// Signed int8 centering around 128.
+	i8, _, err := vision.PreprocessInt8(img, vision.Config{Width: 5, Height: 1, Grayscale: true})
+	wantI8 := []int8{-52, 22, -99, 127, -128}
+	if err != nil || !slices.Equal(i8, wantI8) {
+		t.Fatalf("Grayscale int8 = %v, want %v (err=%v)", i8, wantI8, err)
+	}
+
+	// Custom Mean[0] / Std[0] normalization.
+	f32, _, err := vision.PreprocessFloat32(img, vision.Config{
+		Width:     5,
+		Height:    1,
+		Grayscale: true,
+		Mean:      [3]float32{127.5},
+		Std:       [3]float32{127.5},
+	})
+	if err != nil || len(f32) != 5 {
+		t.Fatalf("Grayscale float32 failed: len=%d err=%v", len(f32), err)
+	}
+	if math.Abs(float64(f32[3]-1.0)) > 1e-5 || math.Abs(float64(f32[4]+1.0)) > 1e-5 {
+		t.Fatalf("Grayscale normalized extremes = (%v, %v), want (1, -1)", f32[3], f32[4])
+	}
+
+	// Zero Std[0] when Std is non-zero overall must fail in grayscale mode.
+	if _, _, badErr := vision.PreprocessFloat32(img, vision.Config{
+		Width:     5,
+		Height:    1,
+		Grayscale: true,
+		Std:       [3]float32{0, 1, 1},
+	}); badErr == nil {
+		t.Fatal("expected error for Std[0] == 0 in grayscale mode")
+	}
+}
+
+func TestCropBox(t *testing.T) {
+	// 100x80 image offset from (10, 20) to verify non-zero Bounds().Min handling.
+	src := image.NewRGBA(image.Rect(10, 20, 110, 100))
+	for y := 20; y < 100; y++ {
+		for x := 10; x < 110; x++ {
+			c := color.RGBA{R: 10, G: 20, B: 30, A: 255}
+			if x >= 60 && y >= 60 {
+				c = color.RGBA{R: 200, G: 150, B: 100, A: 255}
+			}
+			src.SetRGBA(x, y, c)
+		}
+	}
+
+	// Fast SubImage path on bottom-right quadrant ([0.5, 0.5, 1.0, 1.0]).
+	qSub := vision.CropBox(src, tensor.Box{YMin: 0.5, XMin: 0.5, YMax: 1.0, XMax: 1.0})
+	if qSub == nil || qSub.Bounds().Dx() != 50 || qSub.Bounds().Dy() != 40 {
+		t.Fatalf("CropBox fast path bounds = %v, want 50x40", qSub)
+	}
+	u8, _, err := vision.PreprocessUint8(qSub, vision.Config{Width: 2, Height: 2, Interpolation: vision.InterpNearest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u8[0] != 200 || u8[1] != 150 || u8[2] != 100 {
+		t.Fatalf("cropped quadrant pixels = %v, want [200 150 100]", u8[:3])
+	}
+
+	// Fallback copy path (no SubImage method) and out-of-range clamping.
+	qCopy := vision.CropBox(nonSubImage{inner: src}, tensor.Box{YMin: 0.4, XMin: 0.4, YMax: 2.0, XMax: 2.0})
+	if qCopy == nil || qCopy.Bounds().Dx() != 60 || qCopy.Bounds().Dy() != 48 {
+		t.Fatalf("CropBox fallback bounds = %v, want 60x48", qCopy)
+	}
+
+	// Degenerate / invalid cases return nil without panicking.
+	if got := vision.CropBox(nil, tensor.Box{YMin: 0, XMin: 0, YMax: 1, XMax: 1}); got != nil {
+		t.Fatalf("expected nil for nil image, got %v", got)
+	}
+	if got := vision.CropBox(image.NewRGBA(image.Rectangle{}), tensor.Box{YMin: 0, XMin: 0, YMax: 1, XMax: 1}); got != nil {
+		t.Fatalf("expected nil for empty bounds image, got %v", got)
+	}
+	if got := vision.CropBox(src, tensor.Box{YMin: 0.5, XMin: 0.8, YMax: 0.9, XMax: 0.2}); got != nil {
+		t.Fatalf("expected nil for inverted box, got %v", got)
+	}
+	if got := vision.CropBox(src, tensor.Box{YMin: 0.5, XMin: 0.5, YMax: 0.5, XMax: 0.9}); got != nil {
+		t.Fatalf("expected nil for zero-height box, got %v", got)
+	}
+	if got := vision.CropBox(src, tensor.Box{YMin: float32(math.NaN()), XMin: 0, YMax: 1, XMax: 1}); got != nil {
+		t.Fatalf("expected nil for NaN box, got %v", got)
 	}
 }

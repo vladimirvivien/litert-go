@@ -2,6 +2,9 @@ package vision
 
 import (
 	"fmt"
+	"image"
+	"image/draw"
+	"math"
 
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
@@ -93,13 +96,62 @@ func UnletterboxBox(box tensor.Box, info LetterboxInfo) tensor.Box {
 }
 
 func clampUnit(v float64) float32 {
-	if v <= 0 {
+	if math.IsNaN(v) || v <= 0 {
 		return 0
 	}
 	if v >= 1 {
 		return 1
 	}
 	return float32(v)
+}
+
+// CropBox crops the normalized [0, 1] bounding box region from img. Returns nil
+// if img is nil/empty, any coordinate is NaN, or the clamped box has zero area.
+func CropBox(img image.Image, box tensor.Box) image.Image {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	if math.IsNaN(float64(box.YMin)) || math.IsNaN(float64(box.XMin)) ||
+		math.IsNaN(float64(box.YMax)) || math.IsNaN(float64(box.XMax)) {
+		return nil
+	}
+
+	yMin := clampUnit(float64(box.YMin))
+	xMin := clampUnit(float64(box.XMin))
+	yMax := clampUnit(float64(box.YMax))
+	xMax := clampUnit(float64(box.XMax))
+	if yMax <= yMin || xMax <= xMin {
+		return nil
+	}
+
+	x0 := b.Min.X + int(math.Floor(float64(xMin)*float64(w)))
+	y0 := b.Min.Y + int(math.Floor(float64(yMin)*float64(h)))
+	x1 := b.Min.X + int(math.Ceil(float64(xMax)*float64(w)))
+	y1 := b.Min.Y + int(math.Ceil(float64(yMax)*float64(h)))
+	if x1 <= x0 || y1 <= y0 {
+		return nil
+	}
+
+	rect := image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}.Intersect(b)
+	if rect.Empty() {
+		return nil
+	}
+
+	type subImager interface {
+		SubImage(r image.Rectangle) image.Image
+	}
+	if si, ok := img.(subImager); ok {
+		return si.SubImage(rect)
+	}
+
+	out := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(out, out.Bounds(), img, rect.Min, draw.Src)
+	return out
 }
 
 // ArgmaxMask converts dense per-pixel segmentation logits [H * W * numClasses]
