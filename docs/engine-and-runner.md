@@ -63,7 +63,8 @@ for _, in := range sig.Inputs() {
 * `sig.InputNames()` / `sig.OutputNames()` return ordered tensor names, `sig.Input(i)` / `sig.Output(i)` look up by index, and `sig.InputSpec(name)` / `sig.OutputSpec(name)` look up by name.
 * `sig.String()` and `sp.String()` format signatures and tensor specs concisely (e.g., `serving_default(x: f32[1, 4]) -> (sum: f32[1, 4])`).
 * `sig.ValidateInputs(inputs)` validates input keys, element types, element counts, and shapes against `sig`.
-* `eng.Metadata(key)` reads raw metadata entries; `eng.ParsedMetadata()` parses `"TFLITE_METADATA"` and hydrates ZIP trailer files; `eng.AssociatedFile(name)` extracts an embedded file by name.
+* `eng.Metadata(key)` reads raw metadata entries; `eng.ParsedMetadata()` parses `"TFLITE_METADATA"` (including `ContentProperties`, `NormalizationStats`, and `ScoreThresholding`) and hydrates ZIP trailer files; `eng.Labels()` and `eng.AssociatedFile(name)` extract embedded label maps and auxiliary assets directly (with `ModelMetadata.OutputLabels`, `ModelMetadata.Labels`, `ModelMetadata.AssociatedFileByType`, and `ModelMetadata.InputNormalization` helpers).
+* `runner.Signature()`, `runner.ParsedMetadata()`, `pool.Signature()`, and `pool.ParsedMetadata()` expose signature and metadata lookup directly on `Runner` and `RunnerPool`.
 
 ### `TensorType` and `Quantization` Helpers
 
@@ -87,13 +88,13 @@ if err != nil {
 	return err
 }
 
-sums, err := litert.OutputSlice[float32](outputs, "sum")
+sums, err := outputs.Slice[float32]("sum")
 if err != nil {
 	return err
 }
 ```
 
-For single-output models, `litert.FirstSlice[T](outputs)` or `litert.FirstTensor[T](outputs)` extracts the sole output directly without specifying a tensor name. Multi-output and metadata methods include `litert.OutputTensor[T](outputs, name)`, `outputs.Strings(name)` (`ElementString`), `outputs.Bytes(name)`, `outputs.Any(name)`, `outputs.Shape(name)`, and `outputs.ElementType(name)`.
+For single-output models, `outputs.FirstSlice[T]()` or `outputs.FirstTensor[T]()` extracts the sole output directly without specifying a tensor name. Multi-output and metadata methods include `outputs.Tensor[T](name)`, `outputs.Strings(name)` (`ElementString`), `outputs.Bytes(name)`, `outputs.Any(name)`, `outputs.Shape(name)`, and `outputs.ElementType(name)`.
 
 Passing a `tensor.Tensor[T]` inside `litert.Inputs` validates static dimensions or triggers automatic dynamic resizing before execution. Select non-default signatures using `litert.WithSignature(key)` or `litert.WithSignatureIndex(i)`, or pass per-invocation options via `litert.WithRunOptions(opts)`.
 
@@ -114,17 +115,19 @@ defer func() { _ = runner.Close() }()
 
 out := make([]float32, outElems)
 for _, inputVec := range batches {
-	if err := litert.WriteSlice(runner.Input(0), inputVec); err != nil {
+	if err := runner.Input(0).WriteSlice(inputVec); err != nil {
 		return err
 	}
 	if err := runner.Run(ctx); err != nil {
 		return err
 	}
-	if err := litert.ReadSliceInto(runner.Output(0), out); err != nil {
+	if err := runner.Output(0).ReadSliceInto(out); err != nil {
 		return err
 	}
 }
 ```
+
+For scoped single-shot reusable-runner execution with guaranteed cleanup, call `eng.Do(ctx, func(r *litert.Runner) error { ... }, opts...)`.
 
 ### Selecting Signatures & Dynamic Shapes
 
@@ -147,23 +150,23 @@ Access bound buffers by position (`runner.Input(i)`, `runner.Output(i)`, `runner
 
 ### Typed Slice, Shaped Tensor & In-Place View I/O
 
-`WriteSlice`, `ReadSlice`, `ReadSliceInto`, `WriteTensor`, `ReadTensor`, `ViewWrite`, and `ViewRead` validate at runtime that Go element type `T` matches the buffer's `ElementType` and size:
+Generic methods on `*TensorBuffer` (`WriteSlice`, `ReadSlice`, `ReadSliceInto`, `WriteTensor`, `ReadTensor`, `ViewWrite`, and `ViewRead`) validate at runtime that Go element type `T` matches the buffer's `ElementType` and size:
 
 ```go
 // Copy a typed Go slice into an input TensorBuffer.
-err := litert.WriteSlice(runner.Input(0), []float32{1, 2, 3})
+err := runner.Input(0).WriteSlice([]float32{1, 2, 3})
 
 // Or map native buffer memory directly without copying via a scoped view.
-err = litert.ViewWrite(runner.Input(0), func(dst []float32) error {
+err = runner.Input(0).ViewWrite(func(dst []float32) error {
 	dst[0], dst[1], dst[2] = 1, 2, 3
 	return nil
 })
 
 // Copy results into an existing pre-allocated Go slice.
-err = litert.ReadSliceInto(runner.Output(0), dst)
+err = runner.Output(0).ReadSliceInto(dst)
 
 // Or allocate a shaped tensor.Tensor[T] with resolved runtime dimensions.
-ten, err := litert.ReadTensor[float32](runner.Output(0))
+ten, err := runner.Output(0).ReadTensor[float32]()
 ```
 
 The `litert.Element` (`tensor.Scalar`) constraint permits `float32`, `float64`, `tensor.Float16`, `tensor.BFloat16`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, and `bool`. String tensors use `WriteStrings` and `ReadStrings`.
@@ -242,7 +245,7 @@ defer func() { _ = pool.Close() }()
 
 // Lease a pre-bound Runner safely inside a scoped closure:
 err = pool.Do(ctx, func(r *litert.Runner) error {
-	if err := litert.WriteSlice(r.Input(0), inputVec); err != nil {
+	if err := r.Input(0).WriteSlice(inputVec); err != nil {
 		return err
 	}
 	return r.Run(ctx)

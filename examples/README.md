@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Fourteen runnable CLI programs under `examples/` demonstrate model inspection, preprocessing, zero-allocation runners, zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1`.
+Fourteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1`.
 
 ## Running examples
 
@@ -29,33 +29,38 @@ go run ./examples/quickstart
 
 When passing `-lib` on Windows, use an absolute directory path (such as `$PWD\.cache\litert-2.4.1`) or rely on `WithAutoFetch()` so Windows resolves sibling accelerator and shader-compiler DLLs from the same directory.
 
-## Fixture-backed examples
+## High-Level Pipeline Examples (`pkg/pipeline`)
 
-Seven programs run immediately against the compact `.tflite` models included in [testdata/](../testdata/README.md) without downloading external models.
+These domain programs use `pipeline.New(...)` over `*litert.Engine` or `*litert.Runner`, reading tensor metadata (`ContentProperties`, normalization, thresholds, embedded labels) automatically and streaming preprocessed data into native buffers. (`embed-search` runs directly against `testdata/simple_l2_norm.tflite`.)
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
-| [quickstart](./quickstart/README.md) | `litert.Open`, `WithAutoFetch`, `RuntimeABIVersion`, `Engine.Run`, `FirstSlice[float32]` | [main.go](./quickstart/main.go) |
-| [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Signatures`, quantization metadata, `ParsedMetadata`, `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
-| [embed](./embed/README.md) | `Engine.Run`, `FirstSlice[float32]`, `tensor.L2Normalize`, `tensor.CosineSimilarity` | [main.go](./embed/main.go) |
-| [embed-search](./embed-search/README.md) | `litert.OpenBytes`, `Engine.NewRunner`, `WriteSlice`, `ReadSliceInto`, `CosineSimilarity` | [main.go](./embed-search/main.go) |
+| [classify-image](./classify-image/README.md) | `pipeline.New`, `pipeline.Image(Resize(ResizeCenterCrop))`, `pipeline.Scores(TopK, LabelsFile)` | [main.go](./classify-image/main.go) |
+| [detect-objects](./detect-objects/README.md) | `pipeline.New`, `pipeline.Image(Resize(ResizeLetterbox))`, `pipeline.SSD(Threshold, NMS, LabelsFile)` | [main.go](./detect-objects/main.go) |
+| [video-annotate](./video-annotate/README.md) | `stdin` `rgb24` -> `stdout` `rgba` filter, `eng.NewRunner()`, `pipeline.New(runner, Image, SSD)`, box overlay | [main.go](./video-annotate/main.go) |
+| [classify-audio](./classify-audio/README.md) | `audio.DecodeWAVBytes`, `pipeline.Audio(SampleRate, AutoMel)`, `pipeline.Scores(TopK, ScoreSoftmax)` | [main.go](./classify-audio/main.go) |
+| [embed-search](./embed-search/README.md) | `litert.OpenBytes`, `eng.NewRunner()`, `pipeline.New(runner, Vector[float32](), Embedding(L2Normalize()))`, `CosineSimilarity` | [main.go](./embed-search/main.go) |
+
+## Lower-Level Runtime & Custom Multi-Tensor Examples (`pkg/litert`)
+
+These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `CompiledModel`/`Environment`, metadata inspection, and custom multi-tensor loops (`bert-qa`) without high-level pipeline wrappers. (`quickstart`, `inspect`, `embed`, `zerocopy`, `low-level`, and `benchmark` run directly against [testdata/](../testdata/README.md) fixtures.)
+
+| Example | API surface exercised | Source |
+| :--- | :--- | :--- |
+| [quickstart](./quickstart/README.md) | `litert.Open`, `WithAutoFetch`, `RuntimeABIVersion`, `Engine.Run`, `outputs.FirstSlice[float32]()` | [main.go](./quickstart/main.go) |
+| [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Signatures`, quantization, `ParsedMetadata` (`ContentProperties`, `ScoreThresholding`), `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
+| [embed](./embed/README.md) | `Engine.Run`, `outputs.FirstSlice[float32]()`, `tensor.L2Normalize`, `tensor.CosineSimilarity` | [main.go](./embed/main.go) |
+| [video-frames](./video-frames/README.md) | `vision.FromRGB`, `Preprocess*` (`InterpBilinear`), `Engine.NewRunner`, `buf.WriteSlice`/`buf.ReadSliceInto` | [main.go](./video-frames/main.go) |
+| [bert-qa](./bert-qa/README.md) | WordPiece tokenization, sliding windows, HTTP/file `-src`, named tensor binding on `litert.Runner`, `meta.AssociatedFileByType` | [main.go](./bert-qa/main.go) |
 | [zerocopy](./zerocopy/README.md) | `AllocHostBuffer[float32]`, `HostBuffer.Buffer`, `litert.NewRunner`, `Runner.Run` | [main.go](./zerocopy/main.go) |
-| [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `ViewRead`/`ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
+| [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `buf.ViewRead`/`buf.ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
 | [benchmark](./benchmark/README.md) | `Engine.NewRunner`, warmup and p50/mean/p95 latency, `FullyAccelerated`, `DelegationMetrics` | [main.go](./benchmark/main.go) |
 
-## Runtime fetcher and domain examples
-
-Use `libfetch` for standalone binary downloads and supply your own `.tflite` vision, audio, or text model for the remaining domain programs.
+## Runtime Fetcher
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
 | [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `WithVersion`, `WithDir`, `WithPlatform`, `WithLogf` | [main.go](./libfetch/main.go) |
-| [classify-image](./classify-image/README.md) | `vision.DecodeBytes`, `ResizeCenterCrop`, `Engine.Run`, embedded labels, `ClassifyTopK` | [main.go](./classify-image/main.go) |
-| [detect-objects](./detect-objects/README.md) | `ResizeLetterbox`, `DecodeDetections`, `tensor.NMS`, `UnletterboxBox` | [main.go](./detect-objects/main.go) |
-| [video-frames](./video-frames/README.md) | `vision.FromRGB`, `Preprocess*` (`InterpBilinear`), `Engine.NewRunner`, `WriteSlice`/`ReadSliceInto` | [main.go](./video-frames/main.go) |
-| [video-annotate](./video-annotate/README.md) | `stdin` `rgb24` -> `stdout` `rgba` filter, `Engine.NewRunner`, `ResizeLetterbox`, `DecodeDetections`, `tensor.NMS` | [main.go](./video-annotate/main.go) |
-| [classify-audio](./classify-audio/README.md) | `audio.DecodeWAVBytes`, `PreparePCM`, `MelExtractor`, `Engine.Run`, `ClassifyTopK` | [main.go](./classify-audio/main.go) |
-| [bert-qa](./bert-qa/README.md) | WordPiece tokenization, sliding windows, HTTP/file `-src`, named tensor binding, `Engine.NewRunner` | [main.go](./bert-qa/main.go) |
 
 ## Included test fixtures
 

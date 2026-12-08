@@ -5,11 +5,10 @@ import (
 	"errors"
 	"image"
 	"image/color"
-	"slices"
 	"testing"
 
+	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
-	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
 func TestAnnotateStream(t *testing.T) {
@@ -21,18 +20,19 @@ func TestAnnotateStream(t *testing.T) {
 			rawIn[i] = 16
 		}
 
-		detect := func(_ *image.RGBA) ([]tensor.Detection, vision.LetterboxInfo, error) {
-			return []tensor.Detection{
+		detect := func(_ image.Image) ([]pipeline.Detection, error) {
+			return []pipeline.Detection{
 				{
 					Box:     tensor.Box{YMin: 0.25, XMin: 0.25, YMax: 0.75, XMax: 0.75},
 					ClassID: 0,
 					Score:   0.92,
+					Label:   "car",
 				},
-			}, vision.LetterboxInfo{}, nil
+			}, nil
 		}
 
 		var out bytes.Buffer
-		frames, dets, err := annotateStream(bytes.NewReader(rawIn), &out, w, h, detect, []string{"car"})
+		frames, dets, err := annotateStream(bytes.NewReader(rawIn), &out, w, h, detect)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -60,7 +60,7 @@ func TestAnnotateStream(t *testing.T) {
 
 	t.Run("empty input exits cleanly with zero frames", func(t *testing.T) {
 		var out bytes.Buffer
-		frames, dets, err := annotateStream(bytes.NewReader(nil), &out, 64, 48, nil, nil)
+		frames, dets, err := annotateStream(bytes.NewReader(nil), &out, 64, 48, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -72,11 +72,11 @@ func TestAnnotateStream(t *testing.T) {
 	t.Run("propagates detector error", func(t *testing.T) {
 		wantErr := errors.New("boom")
 		rawIn := make([]byte, 32*24*3)
-		detect := func(_ *image.RGBA) ([]tensor.Detection, vision.LetterboxInfo, error) {
-			return nil, vision.LetterboxInfo{}, wantErr
+		detect := func(_ image.Image) ([]pipeline.Detection, error) {
+			return nil, wantErr
 		}
 		var out bytes.Buffer
-		_, _, err := annotateStream(bytes.NewReader(rawIn), &out, 32, 24, detect, nil)
+		_, _, err := annotateStream(bytes.NewReader(rawIn), &out, 32, 24, detect)
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("err = %v, want %v", err, wantErr)
 		}
@@ -115,21 +115,12 @@ func TestDrawDetection(t *testing.T) {
 	})
 }
 
-func TestClassColorAndSplitLabels(t *testing.T) {
+func TestClassColor(t *testing.T) {
 	if classColor(-1) != classColor(len(detectionPalette)-1) {
 		t.Fatalf("negative classColor wrap mismatch: %v vs %v", classColor(-1), classColor(len(detectionPalette)-1))
 	}
 	if classColor(3) != classColor(3+len(detectionPalette)) {
 		t.Fatalf("classColor should repeat deterministically by palette length")
-	}
-
-	got := splitLabels([]byte("person\r\nbicycle \r\n car\n"))
-	want := []string{"person", "bicycle", "car"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("splitLabels = %#v, want %#v", got, want)
-	}
-	if empty := splitLabels(nil); empty != nil {
-		t.Fatalf("splitLabels(nil) = %#v, want nil", empty)
 	}
 }
 

@@ -179,9 +179,17 @@ func loadVocabFile(path string) (*vocab, error) {
 
 func findEmbeddedVocab(eng *litert.Engine) []byte {
 	if meta, err := eng.ParsedMetadata(); err == nil {
-		tryFiles := func(files []litert.AssociatedFile) []byte {
-			for _, af := range files {
-				if af.Type != "VOCABULARY" && !strings.EqualFold(filepath.Base(af.Name), "vocab.txt") {
+		if af, ok := meta.AssociatedFileByType("VOCABULARY"); ok {
+			if len(af.Data) > 0 {
+				return af.Data
+			}
+			if raw, fErr := eng.AssociatedFile(af.Name); fErr == nil && len(raw) > 0 {
+				return raw
+			}
+		}
+		for _, in := range meta.Inputs {
+			for _, af := range in.AssociatedFiles {
+				if !strings.EqualFold(filepath.Base(af.Name), "vocab.txt") {
 					continue
 				}
 				if len(af.Data) > 0 {
@@ -191,15 +199,6 @@ func findEmbeddedVocab(eng *litert.Engine) []byte {
 					return raw
 				}
 			}
-			return nil
-		}
-		for _, in := range meta.Inputs {
-			if raw := tryFiles(in.AssociatedFiles); len(raw) > 0 {
-				return raw
-			}
-		}
-		if raw := tryFiles(meta.AssociatedFiles); len(raw) > 0 {
-			return raw
 		}
 	}
 	if raw, err := eng.AssociatedFile("vocab.txt"); err == nil && len(raw) > 0 {

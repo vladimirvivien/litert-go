@@ -69,9 +69,9 @@ customExt, err := audio.NewMelExtractor(audio.MelConfig{
 
 ---
 
-## Step 3 — Match Model Input Shape and Run on CPU
+## Step 3 — Classify Audio with `pkg/pipeline`
 
-Inspect `eng.DefaultSignature().Inputs()[0]` to decide whether the loaded `.tflite` model expects raw waveform samples or 64-bin spectrogram frames, pad or slice to `inSpec.Type.NumElements()` when statically shaped, and run inference with `litert.AccelCPU`:
+`pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel())` mixes stereo channels to mono, resamples to 16 kHz, automatically extracts 64-mel YAMNet or 80-mel Whisper spectrograms when the input tensor ends in `64` or `80` (or passes the waveform through directly otherwise), and zero-pads or truncates cleanly into the mapped input buffer.
 
 !!! note "CPU execution for waveform FFT models"
 
@@ -89,34 +89,19 @@ if err != nil {
 }
 defer func() { _ = eng.Close() }()
 
-sig := eng.DefaultSignature()
-inSpec := sig.Inputs()[0]
-outSpec := sig.Outputs()[0]
-
-var input []float32
-if len(inSpec.Type.Shape) >= 2 && inSpec.Type.Shape[len(inSpec.Type.Shape)-1] == 64 {
-	input, _ = ext.Extract(mono16k)
-} else {
-	input = mono16k
+classify, err := pipeline.New(eng,
+	pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel()),
+	pipeline.Scores(pipeline.TopK(5), pipeline.ScoreSoftmax, pipeline.LabelsFile(labelsPath)),
+)
+if err != nil {
+	log.Fatalf("pipeline: %v", err)
 }
 
-if want, ok := inSpec.Type.NumElements(); ok && len(input) != want {
-	padded := make([]float32, want)
-	copy(padded, input)
-	input = padded
-}
-
-outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: input})
+results, err := classify.Run(ctx, pcm)
 if err != nil {
 	log.Fatalf("run: %v", err)
 }
-
-rawScores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
-if err != nil {
-	log.Fatalf("output: %v", err)
-}
-scores := tensor.Softmax(rawScores)
-for _, cls := range vision.ClassifyTopK(scores, labels, 5) {
+for _, cls := range results {
 	fmt.Printf("[%d] %-28s %.4f\n", cls.Index, cls.Label, cls.Score)
 }
 ```

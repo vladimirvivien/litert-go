@@ -10,12 +10,12 @@ The program walks through the complete low-level runtime lifecycle on a dynamic-
 - Explicit handle creation and LIFO teardown (`Environment` -> `Model` -> `Options` -> `CompiledModel` -> `TensorBuffer`)
 - Dynamic input shape resizing with `cm.ResizeInputNonStrict` to `{2, 3}` and shape inspection via `cm.OutputLayouts` and `cm.InputLayout`
 - Batch buffer creation (`cm.CreateInputBuffers`, `cm.CreateOutputBuffers`)
-- Scoped zero-copy mapped access (`litert.ViewWrite` and `litert.ViewRead`)
+- Scoped zero-copy mapped access (`buf.ViewWrite` and `buf.ViewRead`)
 - Asynchronous execution (`cm.RunAsync`) with `ob.Wait(-1)` and delegation inspection (`cm.DelegationMetrics`)
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer. Uses `testdata/simple_add_dynamic_shape.tflite` by default.
+Install Go `1.27` or newer. Uses `testdata/simple_add_dynamic_shape.tflite` by default.
 
 ## Flags
 

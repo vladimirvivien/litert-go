@@ -1,6 +1,6 @@
 # Classify Images with LiteRT and Go
 
-Run quantized or float32 image classification models directly inside a Go binary without external inference services or Python runtimes. You decode a JPEG or PNG image with `pkg/vision`, inspect model tensor specs from `eng.DefaultSignature()`, run inference with `eng.Run`, and rank Top-K predictions. The complete runnable CLI lives in [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go).
+Run quantized or float32 image classification models directly inside a Go binary without external inference services or Python runtimes. You decode a JPEG or PNG image with `pkg/vision`, bind a metadata-driven `pkg/pipeline` classifier (`pipeline.Image` + `pipeline.Scores`) to your `litert.Engine`, and print Top-K predictions. The complete runnable CLI lives in [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~5 min</span>
@@ -13,7 +13,7 @@ Run quantized or float32 image classification models directly inside a Go binary
 
 ## Step 1 — Create Your Go Module
 
-Initialize a new module and install `litert-go`:
+Initialize a new module and install `litert-go` (requires Go `1.27+`):
 
 ```bash
 mkdir image-classifier
@@ -26,7 +26,7 @@ go get github.com/vladimirvivien/litert-go@latest
 
 ## Step 2 — Decode the Image and Open the Engine
 
-Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Open your `.tflite` model with `litert.Open`, passing `litert.WithAutoFetch()` (or `litert.WithLibDir`) so `libLiteRt` downloads automatically if not already present.
+Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Open your `.tflite` model with `litert.Open`, passing `litert.WithAutoFetch()` (or `litert.WithLibDir`) so `libLiteRt` downloads automatically if not already present:
 
 ```go
 package main
@@ -35,12 +35,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"image"
 	"os"
-	"strings"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
-	"github.com/vladimirvivien/litert-go/pkg/tensor"
+	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
@@ -64,7 +62,6 @@ func run() error {
 		return fmt.Errorf("usage: classify-image -model model.tflite -image photo.jpg [-labels labels.txt]")
 	}
 
-	labels := loadLabels(*labelsPath)
 	rawImg, err := os.ReadFile(*imagePath)
 	if err != nil {
 		return err
@@ -94,118 +91,39 @@ func run() error {
 
 ---
 
-## Step 3 — Match Input Shape and Quantization Type
+## Step 3 — Construct a Metadata-Driven Pipeline
 
-Image classifiers use either `uint8`, `int8`, or `float32` NHWC inputs (`[1, height, width, 3]`). Read `sig.Inputs()[0]` from `eng.DefaultSignature()` so `preprocessInput` adapts automatically to any model variant:
+`pipeline.New` inspects the model's input tensor shape (`[1, H, W, C]`), input and output element types (`u8`, `i8`, or `f32`), and embedded `"TFLITE_METADATA"` (`NormalizationStats`, `ScoreThresholding`, and label files):
 
 ```go
-	sig := eng.DefaultSignature()
-	inSpec := sig.Inputs()[0]
-	if len(inSpec.Type.Shape) < 4 {
-		return fmt.Errorf("expected NHWC 4D input shape, got %v", inSpec.Type.Shape)
-	}
-	height, width := int(inSpec.Type.Shape[1]), int(inSpec.Type.Shape[2])
-	inVal, err := preprocessInput(img, width, height, inSpec)
+	classify, err := pipeline.New(eng,
+		pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
+		pipeline.Scores(pipeline.TopK(*topK), pipeline.LabelsFile(*labelsPath)),
+	)
 	if err != nil {
 		return err
 	}
 ```
 
-Define `preprocessInput` to dispatch center-crop resizing across `uint8`, `int8`, and `float32`:
-
-```go
-func preprocessInput(img image.Image, w, h int, sp litert.TensorSpec) (any, error) {
-	cfg := vision.Config{
-		Width:      w,
-		Height:     h,
-		ResizeMode: vision.ResizeCenterCrop,
-	}
-	switch sp.Type.ElementType {
-	case litert.ElementUInt8:
-		data, _, err := vision.PreprocessUint8(img, cfg)
-		return data, err
-	case litert.ElementInt8:
-		data, _, err := vision.PreprocessInt8(img, cfg)
-		return data, err
-	case litert.ElementFloat32:
-		data, _, err := vision.PreprocessFloat32(img, cfg)
-		return data, err
-	default:
-		return nil, fmt.Errorf("unsupported input element type %s", sp.Type.ElementType)
-	}
-}
-```
-
-`vision.PreprocessFloat32` defaults `Std` to `{255, 255, 255}` when zero-valued, scaling pixels into `[0, 1]`. For ImageNet models expecting `[-1, 1]`, set `Mean: [3]float32{127.5, 127.5, 127.5}` and `Std: [3]float32{127.5, 127.5, 127.5}`.
+* When `-labels` is empty (`""`), `pipeline.Scores` automatically reads `TENSOR_AXIS_LABELS` or `TENSOR_VALUE_LABELS` embedded in the `.tflite` ZIP trailer.
+* For `float32` models without metadata, `pipeline.Image` scales pixels into `[0, 1]` by default; override explicitly with `pipeline.MeanStd(...)` (e.g. `MeanStd([3]float32{127.5, 127.5, 127.5}, [3]float32{127.5, 127.5, 127.5})` for `[-1, 1]`).
+* Preprocessed pixels write directly into mapped native input memory (`Preprocess*Into` + `ViewWrite`), and quantized scores are dequantized and softmax-normalized automatically in `ScoreAuto` mode.
 
 ---
 
-## Step 4 — Run Inference and Rank Top-K Labels
+## Step 4 — Execute and Print Top-K Predictions
 
-Execute `eng.Run` with `litert.Inputs`, convert quantized integer outputs back to probabilities using `tensor.DequantizeUint8` or `tensor.DequantizeInt8`, and rank classes with `vision.ClassifyTopK`:
+Call `classify.Run(ctx, img)` to run inference and obtain sorted `vision.Classification` results:
 
 ```go
-	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inVal})
+	results, err := classify.Run(ctx, img)
 	if err != nil {
 		return err
 	}
-
-	outSpec := sig.Outputs()[0]
-	rawOut, err := outputs.Any(outSpec.Name)
-	if err != nil {
-		return err
-	}
-	scores, err := decodeScores(rawOut, outSpec)
-	if err != nil {
-		return err
-	}
-	for _, cls := range vision.ClassifyTopK(scores, labels, *topK) {
+	for _, cls := range results {
 		fmt.Printf("[%d] %-30s %.4f\n", cls.Index, cls.Label, cls.Score)
 	}
 	return nil
-}
-
-func decodeScores(raw any, sp litert.TensorSpec) ([]float32, error) {
-	q := tensor.QuantParams{Scale: sp.Quantization.Scale, ZeroPoint: sp.Quantization.ZeroPoint}
-	switch v := raw.(type) {
-	case []float32:
-		return tensor.Softmax(v), nil
-	case []uint8:
-		if q.Scale > 0 {
-			return tensor.DequantizeUint8(v, q)
-		}
-		out := make([]float32, len(v))
-		for i, b := range v {
-			out[i] = float32(b) / 255.0
-		}
-		return out, nil
-	case []int8:
-		if q.Scale > 0 {
-			return tensor.DequantizeInt8(v, q)
-		}
-		out := make([]float32, len(v))
-		for i, s := range v {
-			out[i] = float32(s)
-		}
-		return tensor.Softmax(out), nil
-	default:
-		return nil, fmt.Errorf("unexpected output slice type %T", raw)
-	}
-}
-
-func loadLabels(path string) []string {
-	if path == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
-	}
-	return lines
 }
 ```
 
@@ -231,5 +149,5 @@ go run ./examples/classify-image -model path/to/mobilenet_v2.tflite -image path/
 
 ## Next Steps
 
-* Move to [Detect Objects & Stream Video Frames](tutorial-object-detection.md) for letterbox coordinates, NMS, and zero-allocation `Runner` video loops.
-* Explore all preprocessing options in [Vision, Audio & Tensor](vision-audio-tensor.md).
+* Move to [Detect Objects & Stream Video Frames](tutorial-object-detection.md) for letterbox coordinates, NMS, and `Runner` video loops.
+* Explore every input/output option in the [Pipeline Guide](pipeline.md) or lower-level preprocessing helpers in [Vision, Audio & Tensor](vision-audio-tensor.md).

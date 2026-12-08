@@ -9,12 +9,12 @@ The program demonstrates one-shot embedding extraction and vector math across `p
 - `litert.Open` with `WithLibDir` or `WithAutoFetch()`
 - `eng.DefaultSignature()` and `inSpec.Type.NumElements()` for static input sizing
 - `eng.Run` called on two deterministic float32 input vectors (`A` and `B`)
-- `litert.FirstSlice[float32]` to retrieve each embedding slice
+- `outputs.FirstSlice[float32]()` to retrieve each embedding slice
 - `tensor.L2Normalize` and `tensor.CosineSimilarity`
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer. Supply a static `float32` model (for example `testdata/simple_l2_norm.tflite`).
+Install Go `1.27` or newer. Supply a static `float32` model (for example `testdata/simple_l2_norm.tflite`).
 
 ## Flags
 
@@ -44,4 +44,4 @@ Embedding dim=768, CosineSimilarity(A, B) = 0.659991
 
 ## Notes
 
-`embed` generates two synthetic `float32` input vectors sized to `inSpec.Type.NumElements()` and uses one-shot `Engine.Run` calls. For repeated embedding over many items using a single pre-allocated `Runner`, see [embed-search](../embed-search/README.md).
+`embed` generates two synthetic `float32` input vectors sized to `inSpec.Type.NumElements()` and uses one-shot `Engine.Run` calls. For repeated embedding over many items using a single pre-allocated `Runner` bound to `pkg/pipeline`, see [embed-search](../embed-search/README.md).

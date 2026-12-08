@@ -1,21 +1,18 @@
 # detect-objects
 
-Preprocesses an image with letterboxing, executes an SSD-style object detection `.tflite` model, applies non-maximum suppression (NMS), and maps bounding boxes back to source image coordinates.
+Preprocesses an image with letterboxing, executes an SSD-style object detection `.tflite` pipeline with non-maximum suppression (NMS), and prints unletterboxed bounding boxes in normalized source-image coordinates.
 
 ## What this example shows
 
-The program demonstrates end-to-end object detection preprocessing and postprocessing across `pkg/vision`, `pkg/tensor`, and `pkg/litert`:
+The program connects `pkg/vision`, `pkg/litert`, and `pkg/pipeline`:
 
-- `vision.DecodeBytes` and `vision.PreprocessUint8` / `PreprocessInt8` / `PreprocessFloat32` configured with `vision.ResizeLetterbox` and `RGB(114, 114, 114)` padding
-- `eng.Run` and `litert.OutputSlice[float32]` to extract boxes, class IDs, scores, and optional detection counts
-- `vision.DecodeDetections` to filter predictions below `-threshold`
-- `tensor.NMS` to suppress overlapping boxes using `-iou`
-- `vision.UnletterboxBox` to convert normalized letterbox `[YMin, XMin, YMax, XMax]` coordinates back to `[0, 1]` source image coordinates
-- `eng.ParsedMetadata()` / `eng.AssociatedFile` automatic embedded label fallback when `-labels` is omitted
+- `vision.DecodeBytes` to decode PNG or JPEG bytes
+- `pipeline.Image(pipeline.Resize(vision.ResizeLetterbox), pipeline.PadColor(...))` to letterbox frames directly into mapped native input memory while tracking per-run `LetterboxInfo`
+- `pipeline.SSD(pipeline.Threshold(...), pipeline.NMS(...), pipeline.LabelsFile(...))` to decode SSD boxes (honoring `BoundingBoxProperties`), filter confidence scores, apply `tensor.NMS`, restore source-image box coordinates via `vision.UnletterboxBox`, and resolve external or embedded labels automatically
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and supply a `.tflite` object detection model outputting TFLite SSD detection tensors plus a PNG or JPEG image.
+Install Go `1.27` or newer and supply a `.tflite` object detection model outputting TFLite SSD detection tensors plus a PNG or JPEG image.
 
 ## Flags
 
@@ -49,4 +46,4 @@ bicycle              score=0.784 box=[0.302, 0.411, 0.845, 0.918]
 
 ## Notes
 
-`detect-objects` expects a 4D NHWC input tensor and at least 3 `float32` output tensors ordered as `[boxes, classes, scores]` (with an optional 4th `num_detections` scalar tensor).
+`detect-objects` supports 3- or 4-output TFLite SSD detection models (and reordered EfficientDet-Lite signatures inferred via tensor shapes and `TFLITE_METADATA`).

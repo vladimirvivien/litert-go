@@ -42,7 +42,7 @@ Notice that MobileBERT QA exports `end_logits` at `output[0]` and `start_logits`
 
 ## Run the example
 
-You need Go `1.26.2` or newer plus `curl` and `unzip`. Run all commands below from the repository root (if your working directory is `examples/bert-qa/`, replace `go run ./examples/bert-qa` with `go run .`).
+You need Go `1.27` or newer plus `curl` and `unzip`. Run all commands below from the repository root (if your working directory is `examples/bert-qa/`, replace `go run ./examples/bert-qa` with `go run .`).
 
 Download and unpack the MobileBERT QA model and `vocab.txt` into a temporary directory outside the repository:
 
@@ -143,18 +143,7 @@ go run ./examples/bert-qa \
   -q "What Go version does litert-go require?"
 ```
 
-When a document exceeds a single 384-token window, `bert-qa` scans overlapping chunks automatically and ranks candidates across all windows:
-
-```text
-Source:   https://raw.githubusercontent.com/vladimirvivien/litert-go/main/README.md (9305 chars, 3337 tokens, 25 window(s))
-Question: What Go version does litert-go require?
-Elapsed:  5.973s
-
-Top answers:
-  1. 1.26.2+ (score: 7.132)
-  2. `1.26.2+ (score: 5.937)
-  3. Apache License (score: 5.705)
-```
+When a document exceeds a single 384-token window, `bert-qa` scans overlapping chunks automatically and ranks candidate answer spans across all windows.
 
 Pass `-gpu` to enable `litert.AccelGPU` alongside `litert.AccelCPU` fallback on supported devices.
 
@@ -233,7 +222,7 @@ func tokenize(v *vocab, text string) []textToken {
 
 ### Step 3 — Open LiteRT and bind tensors by name
 
-`openEngine` opens and compiles the `.tflite` model with `litert.AccelCPU` (plus `litert.AccelGPU` when `-gpu` is set), XNNPACK threads, and `litert.WithAutoFetch()`. `loadModelVocab` checks `-vocab`, embedded `TFLITE_METADATA` associated files, and a sibling `vocab.txt` next to `-model`.
+`openEngine` opens and compiles the `.tflite` model with `litert.AccelCPU` (plus `litert.AccelGPU` when `-gpu` is set), XNNPACK threads, and `litert.WithAutoFetch()`. `loadModelVocab` checks `-vocab`, embedded `TFLITE_METADATA` associated files (`meta.AssociatedFileByType("VOCABULARY")`), and a sibling `vocab.txt` next to `-model`.
 
 Because MobileBERT QA emits `end_logits` at `output[0]` and `start_logits` at `output[1]`, `bindQABuffers` uses `resolveTensor` to match each signature tensor by exact name first (falling back to substring matching) and verifies element dtypes (`i32` inputs, `f32` outputs) and buffer byte lengths:
 
@@ -256,7 +245,7 @@ Outputs resolve the same way with `"start_logits"` (`"start"`) and `"end_logits"
 
 ### Step 4 — Run sliding-window inference and extract verbatim answers
 
-`answerDocument` allocates `startLogits` and `endLogits` output slices once outside the loop, copies each feature window's `int32` slices into the runner via `litert.WriteSlice`, invokes `runner.Run(ctx)`, and reads logits back via `litert.ReadSliceInto`:
+`answerDocument` demonstrates the lower-level multi-tensor `litert.Runner` API directly: it allocates `startLogits` and `endLogits` output slices once outside the loop, copies each feature window's `int32` slices into the runner via `TensorBuffer.WriteSlice`, invokes `runner.Run(ctx)`, and reads logits back via `TensorBuffer.ReadSliceInto`:
 
 ```go
 func answerDocument(
@@ -276,22 +265,22 @@ func answerDocument(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		if err := litert.WriteSlice(bufs.inputIDs, feat.inputIDs); err != nil {
+		if err := bufs.inputIDs.WriteSlice(feat.inputIDs); err != nil {
 			return nil, fmt.Errorf("write input_ids (window %d): %w", winIdx, err)
 		}
-		if err := litert.WriteSlice(bufs.inputMask, feat.inputMask); err != nil {
+		if err := bufs.inputMask.WriteSlice(feat.inputMask); err != nil {
 			return nil, fmt.Errorf("write input_mask (window %d): %w", winIdx, err)
 		}
-		if err := litert.WriteSlice(bufs.segmentIDs, feat.segmentIDs); err != nil {
+		if err := bufs.segmentIDs.WriteSlice(feat.segmentIDs); err != nil {
 			return nil, fmt.Errorf("write segment_ids (window %d): %w", winIdx, err)
 		}
 		if err := runner.Run(ctx); err != nil {
 			return nil, fmt.Errorf("run inference (window %d): %w", winIdx, err)
 		}
-		if err := litert.ReadSliceInto(bufs.startLogits, startLogits); err != nil {
+		if err := bufs.startLogits.ReadSliceInto(startLogits); err != nil {
 			return nil, fmt.Errorf("read start_logits (window %d): %w", winIdx, err)
 		}
-		if err := litert.ReadSliceInto(bufs.endLogits, endLogits); err != nil {
+		if err := bufs.endLogits.ReadSliceInto(endLogits); err != nil {
 			return nil, fmt.Errorf("read end_logits (window %d): %w", winIdx, err)
 		}
 		candidates = append(candidates,

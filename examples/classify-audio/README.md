@@ -1,20 +1,18 @@
 # classify-audio
 
-Decodes a RIFF/WAVE recording, resamples audio to 16 kHz mono, extracts log-mel spectrogram features when required by the model, and prints top-K predicted classes.
+Decodes a RIFF/WAVE recording, binds a `pkg/pipeline` audio classifier (`pipeline.Audio` + `pipeline.AutoMel()` + `pipeline.Scores`), and prints top-K predicted classes.
 
 ## What this example shows
 
-The program demonstrates end-to-end audio preprocessing and classification using `pkg/audio`, `pkg/litert`, `pkg/tensor`, and `pkg/vision`:
+The program demonstrates audio decoding paired with metadata-driven `pkg/pipeline` inference:
 
 - `audio.DecodeWAVBytes` supporting PCM 8/16/24/32-bit and IEEE `float32` WAV files
-- `audio.PreparePCM` to downmix multi-channel audio to mono and resample to `-rate` Hz
-- `audio.NewMelExtractor(audio.DefaultYAMNetConfig())` to extract 64-bin log-mel spectrograms when the model input ends in dimension `64`
-- `eng.Run` and `litert.OutputSlice[float32]`
-- `tensor.Softmax` and `vision.ClassifyTopK` paired with external or embedded label lists
+- `pipeline.Audio(pipeline.SampleRate(*rate), pipeline.AutoMel())` to downmix multi-channel audio to mono, resample to `-rate` Hz, automatically extract 64-bin (YAMNet) or 80-bin (Whisper) log-mel spectrograms when required by the model shape, and zero-pad or truncate cleanly into the input tensor buffer
+- `pipeline.Scores(pipeline.TopK(*topK), pipeline.ScoreSoftmax, pipeline.LabelsFile(*labelsPath))` to rank predictions and resolve external or embedded model labels
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and supply an audio classification `.tflite` model (such as YAMNet) alongside a RIFF/WAVE `.wav` recording.
+Install Go `1.27` or newer and supply an audio classification `.tflite` model (such as YAMNet) alongside a RIFF/WAVE `.wav` recording.
 
 ## Flags
 
@@ -26,7 +24,7 @@ Specify `-model` and `-wav`, and optionally customize labels, result count, or t
 | `-wav` | `""` (required) | Path to a RIFF/WAVE `.wav` audio file. |
 | `-labels` | `""` | Optional newline-separated class label file; falls back to embedded model labels when present. |
 | `-topk` | `5` | Number of top-scoring predictions to display. |
-| `-rate` | `16000` | Target sample rate in Hz for `audio.PreparePCM`. |
+| `-rate` | `16000` | Target sample rate in Hz (`pipeline.SampleRate`). |
 | `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
 
 ## Run
@@ -51,4 +49,4 @@ Each top-K entry prints the class index, resolved label (or `class_<index>`), an
 
 ## Notes
 
-When the first input tensor has rank `>= 2` and a trailing dimension of `64`, `classify-audio` runs `MelExtractor` with `DefaultYAMNetConfig()`; otherwise it passes the resampled mono waveform directly. If the input tensor specifies a static element count (`NumElements()`), features are zero-padded or truncated to match.
+`AutoMel()` automatically enables `audio.DefaultYAMNetConfig()` when the input tensor has rank `>= 2` and ends in dimension `64`, `audio.DefaultWhisperConfig()` when ending in `80`, or passes the resampled mono waveform through otherwise.

@@ -9,12 +9,12 @@ The program models a camera or decoder loop reusing native tensor buffers across
 - `eng.NewRunner()` to pre-allocate input and output `TensorBuffer` handles once
 - `vision.FromRGB` to wrap raw interleaved `RGB24` frame bytes as an `image.Image`
 - `vision.PreprocessUint8`, `PreprocessInt8`, and `PreprocessFloat32` with `vision.InterpBilinear`
-- `litert.WriteSlice(runner.Input(0), ...)` and `litert.ReadSliceInto(runner.Output(0), ...)` inside the frame loop
+- `runner.Input(0).WriteSlice(...)` and `runner.Output(0).ReadSliceInto(...)` inside the frame loop
 - `runner.Run(ctx)` for repeated inference without per-frame runner allocation
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and provide a 4D NHWC vision `.tflite` model (such as MobileNetV2 or an object/pose model). No camera hardware is required; the program generates synthetic RGB gradients in memory.
+Install Go `1.27` or newer and provide a 4D NHWC vision `.tflite` model (such as MobileNetV2 or an object/pose model). No camera hardware is required; the program generates synthetic RGB gradients in memory.
 
 ## Flags
 

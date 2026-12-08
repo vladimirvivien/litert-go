@@ -1,5 +1,5 @@
 // Command embed-search loads a .tflite model from memory via OpenBytes,
-// reuses a pre-allocated Runner to compute normalized embeddings, and ranks
+// binds a reusable Runner to pkg/pipeline for normalized embeddings, and ranks
 // candidates by cosine similarity.
 package main
 
@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
@@ -54,28 +55,18 @@ func run() error {
 	}
 	defer func() { _ = runner.Close() }()
 
+	embed, err := pipeline.New(runner,
+		pipeline.Vector[float32](),
+		pipeline.Embedding(pipeline.L2Normalize()),
+	)
+	if err != nil {
+		return err
+	}
+
 	sig := eng.DefaultSignature()
 	inCount, ok := sig.Inputs()[0].Type.NumElements()
 	if !ok || inCount == 0 {
 		return fmt.Errorf("expected statically sized input tensor, got %v", sig.Inputs()[0].Type.Shape)
-	}
-	outCount, ok := sig.Outputs()[0].Type.NumElements()
-	if !ok || outCount == 0 {
-		return fmt.Errorf("expected statically sized output tensor, got %v", sig.Outputs()[0].Type.Shape)
-	}
-
-	rawOut := make([]float32, outCount)
-	encode := func(vec []float32) ([]float32, error) {
-		if wErr := runner.Input(0).WriteSlice(vec); wErr != nil {
-			return nil, wErr
-		}
-		if rErr := runner.Run(ctx); rErr != nil {
-			return nil, rErr
-		}
-		if rdErr := runner.Output(0).ReadSliceInto(rawOut); rdErr != nil {
-			return nil, rdErr
-		}
-		return tensor.L2Normalize(rawOut), nil
 	}
 
 	items := []struct {
@@ -93,7 +84,7 @@ func run() error {
 	}
 	index := make([]indexed, 0, len(items))
 	for _, it := range items {
-		emb, encErr := encode(it.Vec)
+		emb, encErr := embed.Run(ctx, it.Vec)
 		if encErr != nil {
 			return fmt.Errorf("encode %s: %w", it.Name, encErr)
 		}

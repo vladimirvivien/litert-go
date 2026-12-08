@@ -9,11 +9,11 @@ The program wires the high-level `Engine` API end to end on a static `float32` m
 - `litert.Open` with `WithAutoFetch()`, `WithLibDir`, `WithAccelerator(litert.AccelCPU)`, `WithCPUOptions`, and `WithLogSeverity`
 - `litert.RuntimeABIVersion` to report the loaded C API ABI version
 - `eng.DefaultSignature()` and `inSpec.Type.NumElements()` to size input data from model metadata
-- `eng.Run` with `litert.Inputs` and `litert.FirstSlice[float32]` to retrieve the first output tensor
+- `eng.Run` with `litert.Inputs` and `outputs.FirstSlice[float32]()` to retrieve the first output tensor
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer. Provide a `.tflite` model (defaults to `testdata/simple_l2_norm.tflite`) and optionally point `-lib` or `LITERT_LIB` to a directory containing LiteRT `2.4.1` shared libraries.
+Install Go `1.27` or newer. Provide a `.tflite` model (defaults to `testdata/simple_l2_norm.tflite`) and optionally point `-lib` or `LITERT_LIB` to a directory containing LiteRT `2.4.1` shared libraries.
 
 ## Flags
 

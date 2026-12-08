@@ -13,7 +13,7 @@ The program demonstrates direct host-memory buffer binding without `unsafe`:
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer. Uses `testdata/simple_l2_norm.tflite` by default.
+Install Go `1.27` or newer. Uses `testdata/simple_l2_norm.tflite` by default.
 
 ## Flags
 

@@ -1,20 +1,18 @@
 # classify-image
 
-Preprocesses a PNG or JPEG image, runs a `.tflite` image classifier on CPU, and prints the top-K predicted classes.
+Preprocesses a PNG or JPEG image using a metadata-driven `pkg/pipeline` image classifier and prints the top-K predicted classes.
 
 ## What this example shows
 
-The program connects `pkg/vision`, `pkg/litert`, and `pkg/tensor` into a single-image classification pipeline:
+The program uses `pkg/pipeline` on top of `pkg/litert` and `pkg/vision`:
 
 - `vision.DecodeBytes` to decode raw PNG or JPEG image bytes
-- `vision.PreprocessUint8`, `vision.PreprocessInt8`, and `vision.PreprocessFloat32` with `vision.ResizeCenterCrop` selected from `inSpec.Type.ElementType`
-- `eng.Run` with `litert.Inputs` and `outputs.Any`
-- `tensor.Softmax`, `tensor.DequantizeUint8`, and `tensor.DequantizeInt8` to normalize raw model logits or quantized outputs
-- `vision.ClassifyTopK` paired with external or embedded label lists (`eng.ParsedMetadata()`, `eng.AssociatedFile`)
+- `pipeline.New(eng, pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)), pipeline.Scores(...))` to auto-configure target input size, element dtype (`u8`, `i8`, `f32`), `TFLITE_METADATA` normalization stats, embedded label lookup, and softmax/dequantization
+- `classify.Run(ctx, img)` for imperative inference returning top-K `[]vision.Classification`
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and supply both a 4D NHWC `.tflite` image classification model (for example MobileNetV2 or EfficientNet-Lite) and a PNG or JPEG input image.
+Install Go `1.27` or newer and supply both a 4D NHWC `.tflite` image classification model (for example MobileNetV2 or EfficientNet-Lite) and a PNG or JPEG input image.
 
 ## Flags
 
@@ -51,4 +49,4 @@ Each prediction line prints the zero-based class index, label name (or `class_<i
 
 ## Notes
 
-`classify-image` reads `[1, height, width, channels]` from the input tensor shape and therefore requires an NHWC 4D input tensor. When `-labels` is omitted, it inspects `TFLITE_METADATA` and trailing ZIP entries for `TENSOR_AXIS_LABELS` or `TENSOR_VALUE_LABELS` files automatically.
+`classify-image` requires a 3D or 4D NHWC image input tensor. When `-labels` is omitted (`""`), `pipeline.Scores` inspects `TFLITE_METADATA` and trailing ZIP entries for `TENSOR_AXIS_LABELS` or `TENSOR_VALUE_LABELS` files automatically. For manual lower-level buffer handling, see [video-frames](../video-frames/README.md).

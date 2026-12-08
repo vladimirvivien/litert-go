@@ -12,7 +12,7 @@ The command wraps the `pkg/libfetch` downloader for standalone setup scripts and
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and ensure network access to Google's LiteRT release storage (plus Microsoft's DirectX Shader Compiler release when targeting `windows_x86_64`).
+Install Go `1.27` or newer and ensure network access to Google's LiteRT release storage (plus Microsoft's DirectX Shader Compiler release when targeting `windows_x86_64`).
 
 ## Flags
 

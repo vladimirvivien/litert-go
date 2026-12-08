@@ -30,15 +30,16 @@ cfg := vision.Config{
 	Mean:          [3]float32{0, 0, 0},
 	Std:           [3]float32{255, 255, 255}, // zero-valued defaults to {255, 255, 255}
 	PadColor:      color.RGBA{R: 114, G: 114, B: 114, A: 255},
-	Scaler:        nil, // optional custom vision.Scaler implementation
+	Scaler:        nil,   // optional custom vision.Scaler implementation
+	Grayscale:     false, // set true for 1-channel Rec.601 luma output
 }
 ```
 
 Pass `img` and `cfg` to the function matching your model's input `ElementType`:
 
-* `vision.PreprocessFloat32(img, cfg)` → NHWC `[]float32` normalized with `(pixel - Mean[c]) / Std[c]`, plus `LetterboxInfo` and `error`.
-* `vision.PreprocessUint8(img, cfg)` → NHWC `[]uint8` in `[0, 255]`, plus `LetterboxInfo` and `error`.
-* `vision.PreprocessInt8(img, cfg)` → NHWC `[]int8` centered around `128` (`[-128, 127]`), plus `LetterboxInfo` and `error`.
+* `vision.PreprocessFloat32(img, cfg)` / `PreprocessFloat32Into(dst, img, cfg)` → NHWC `[]float32` normalized with `(pixel - Mean[c]) / Std[c]`, plus `LetterboxInfo` and `error`.
+* `vision.PreprocessUint8(img, cfg)` / `PreprocessUint8Into(dst, img, cfg)` → NHWC `[]uint8` in `[0, 255]`, plus `LetterboxInfo` and `error`.
+* `vision.PreprocessInt8(img, cfg)` / `PreprocessInt8Into(dst, img, cfg)` → NHWC `[]int8` centered around `128` (`[-128, 127]`), plus `LetterboxInfo` and `error`.
 
 Plug in any external resampler without changing `litert-go` dependencies by implementing `vision.Scaler`:
 
@@ -55,6 +56,7 @@ type Scaler interface {
 | `vision.ClassifyTopK(scores, labels, k)` | Returns top-`k` `Classification{Index, Label, Score}` entries sorted by descending score. Falls back to `class_<index>` when `labels` is empty or out of bounds. |
 | `vision.DecodeDetections(boxes, classes, scores, numDetections, scoreThreshold)` | Parses `[YMin, XMin, YMax, XMax]` box coordinates, class IDs, and confidence scores above `scoreThreshold` into `[]tensor.Detection`. |
 | `vision.UnletterboxBox(box, info)` | Maps normalized `[0, 1]` letterbox coordinates back into `[0, 1]` source-image coordinates. |
+| `vision.CropBox(img, box)` | Crops a normalized `[0, 1]` `tensor.Box` region from `img` (using `SubImage` when supported or copying into `*image.RGBA`). |
 | `vision.ArgmaxMask(logits, height, width, numClasses)` | Converts flat `[H * W * numClasses]` segmentation logits into a `[H * W]` `[]uint8` class-index mask. |
 
 ---

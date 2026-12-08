@@ -1,19 +1,19 @@
 # embed-search
 
-Loads a `.tflite` model from in-memory bytes with `litert.OpenBytes`, reuses a pre-allocated `Runner` to encode synthetic candidates, and ranks them by cosine similarity.
+Loads a `.tflite` model from in-memory bytes with `litert.OpenBytes`, binds a pre-allocated `Runner` to `pkg/pipeline` (`pipeline.Vector` + `pipeline.Embedding`), and ranks candidates by cosine similarity.
 
 ## What this example shows
 
-The program pairs in-memory model loading with reusable buffer execution and similarity scoring:
+The program pairs in-memory model loading with reusable `Runner` buffers and `pkg/pipeline` vector inference:
 
 - `litert.OpenBytes` to load a `.tflite` model directly from a `[]byte` buffer (compatible with `//go:embed`)
 - `eng.NewRunner()` to pre-allocate native input/output buffers across repeated calls
-- `litert.WriteSlice` and `litert.ReadSliceInto` for zero-allocation buffer transfers
-- `tensor.L2Normalize` and `tensor.CosineSimilarity` to compare `baseline`, `similar`, and `orthogonal` candidate vectors
+- `pipeline.New(runner, pipeline.Vector[float32](), pipeline.Embedding(pipeline.L2Normalize()))` for typed input validation, zero-copy buffer reads, and unit L2 normalization
+- `tensor.CosineSimilarity` to compare `baseline`, `similar`, and `orthogonal` candidate vectors
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer. By default, the program runs against `testdata/simple_l2_norm.tflite`.
+Install Go `1.27` or newer. By default, the program runs against `testdata/simple_l2_norm.tflite`.
 
 ## Flags
 
@@ -44,4 +44,4 @@ CosineSimilarity(baseline, orthogonal) = 0.004908
 
 ## Notes
 
-Both the first input tensor and first output tensor must report static element counts (`NumElements()`) and accept `float32` values.
+Both the first input tensor and first output tensor must accept `float32` values (`pipeline.Vector[float32]()` validates the dtype at construction time). For an explicit lower-level one-shot embedding comparison without `pkg/pipeline`, see [embed](../embed/README.md).

@@ -4,6 +4,7 @@
 //
 // Core runtime, loader, and helper packages live under pkg/:
 //
+//   - pkg/pipeline: High-level, metadata-driven inference pipelines over Engine, Runner, and RunnerPool
 //   - pkg/litert: Engine, Runner, RunnerPool, HostBuffer[T], Environment, Model, CompiledModel, TensorBuffer, Outputs, and embedded metadata/ZIP readers
 //   - pkg/libfetch: Checksum-verified downloader for LiteRT prebuilt shared libraries
 //   - pkg/loader: Dynamic shared-library discovery and OS DLL path setup

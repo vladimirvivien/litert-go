@@ -8,7 +8,7 @@ hide:
 <div class="lrt-hero" markdown>
 
 <div class="lrt-hero-badges">
-  <span class="lrt-pill lrt-pill--cyan">Go 1.26.2+</span>
+  <span class="lrt-pill lrt-pill--cyan">Go 1.27+</span>
   <span class="lrt-pill lrt-pill--emerald">LiteRT 2.4.1+</span>
   <span class="lrt-pill lrt-pill--amber">Linux · macOS · Windows</span>
   <span class="lrt-pill lrt-pill--violet">CPU · GPU · NPU</span>
@@ -60,25 +60,15 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    sig := eng.DefaultSignature()
-    inSpec, outSpec := sig.Inputs()[0], sig.Outputs()[0]
-    pixels, _, err := vision.PreprocessUint8(img, vision.Config{
-        Width: int(inSpec.Type.Shape[2]), Height: int(inSpec.Type.Shape[1]),
-        ResizeMode: vision.ResizeCenterCrop,
-    })
+    classify, err := pipeline.New(eng,
+        pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
+        pipeline.Scores(pipeline.TopK(5)),
+    )
     if err != nil { log.Fatal(err) }
 
-    outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: pixels})
+    preds, err := classify.Run(ctx, img)
     if err != nil { log.Fatal(err) }
-
-    rawProbs, err := litert.FirstSlice[uint8](outputs)
-    if err != nil { log.Fatal(err) }
-    probs, err := tensor.DequantizeUint8(rawProbs, tensor.QuantParams{
-        Scale: outSpec.Quantization.Scale, ZeroPoint: outSpec.Quantization.ZeroPoint,
-    })
-    if err != nil { log.Fatal(err) }
-
-    for _, top := range vision.ClassifyTopK(probs, labels, 5) {
+    for _, top := range preds {
         fmt.Printf("%s: %.4f\n", top.Label, top.Score)
     }
     ```
@@ -105,9 +95,9 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
         tensorIn, _, err := vision.PreprocessFloat32(frame, cfg)
         if err != nil { log.Fatal(err) }
 
-        if err := litert.WriteSlice(runner.Input(0), tensorIn); err != nil { log.Fatal(err) }
+        if err := runner.Input(0).WriteSlice(tensorIn); err != nil { log.Fatal(err) }
         if err := runner.Run(ctx); err != nil { log.Fatal(err) }
-        if err := litert.ReadSliceInto(runner.Output(0), out); err != nil { log.Fatal(err) }
+        if err := runner.Output(0).ReadSliceInto(out); err != nil { log.Fatal(err) }
 
         bestClass := tensor.Argmax(out)
         fmt.Println("class:", bestClass)
@@ -123,29 +113,23 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     if err != nil { log.Fatal(err) }
     pcm, err := audio.DecodeWAVBytes(rawWAV)
     if err != nil { log.Fatal(err) }
-    mono := audio.PreparePCM(pcm, 16000)
 
-    ext, err := audio.NewMelExtractor(audio.DefaultYAMNetConfig())
-    if err != nil { log.Fatal(err) }
-    melFeatures, _ := ext.Extract(mono)
-
-    eng, err := litert.Open(ctx, "audio_spectrogram.tflite",
+    eng, err := litert.Open(ctx, "yamnet.tflite",
         litert.WithAutoFetch(),
         litert.WithAccelerator(litert.AccelCPU),
     )
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    sig := eng.DefaultSignature()
-    outputs, err := eng.Run(ctx, litert.Inputs{
-        sig.Inputs()[0].Name: melFeatures,
-    })
+    classifyAudio, err := pipeline.New(eng,
+        pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel()),
+        pipeline.Scores(pipeline.TopK(3), pipeline.ScoreSoftmax),
+    )
     if err != nil { log.Fatal(err) }
 
-    rawScores, err := litert.OutputSlice[float32](outputs, sig.Outputs()[0].Name)
+    preds, err := classifyAudio.Run(ctx, pcm)
     if err != nil { log.Fatal(err) }
-    scores := tensor.Softmax(rawScores)
-    for _, top := range vision.ClassifyTopK(scores, labels, 3) {
+    for _, top := range preds {
         fmt.Printf("%s: %.3f\n", top.Label, top.Score)
     }
     ```
@@ -162,7 +146,6 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    sig := eng.DefaultSignature()
     inName := eng.DefaultSignature().Inputs()[0].Name
 
     outA, err := eng.Run(ctx, litert.Inputs{inName: vecA})
@@ -170,9 +153,9 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     outB, err := eng.Run(ctx, litert.Inputs{inName: vecB})
     if err != nil { log.Fatal(err) }
 
-    rawA, err := litert.FirstSlice[float32](outA)
+    rawA, err := outA.FirstSlice[float32]()
     if err != nil { log.Fatal(err) }
-    rawB, err := litert.FirstSlice[float32](outB)
+    rawB, err := outB.FirstSlice[float32]()
     if err != nil { log.Fatal(err) }
     embA := tensor.L2Normalize(rawA)
     embB := tensor.L2Normalize(rawB)
@@ -191,6 +174,14 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
 Ship standalone Go CLIs, edge microservices, and desktop media tools powered by LiteRT `2.4.1+`.
 
 <div class="grid cards" markdown>
+
+-   :material-pipe:{ .lg .middle } __Declarative Inference Pipelines (`pkg/pipeline`)__
+
+    ---
+
+    Bind `pipeline.New(exec, in, out)` over `*Engine`, `*Runner`, or `*RunnerPool` to auto-configure image/audio/vector normalization, labels, thresholds, and SSD unletterboxing from `TFLITE_METADATA`.
+
+    [:octicons-arrow-right-24: Pipeline guide](pipeline.md)
 
 -   :material-package-down:{ .lg .middle } __Automatic Runtime Provisioning__
 
@@ -212,7 +203,7 @@ Ship standalone Go CLIs, edge microservices, and desktop media tools powered by 
 
     ---
 
-    Allocate typed aligned host memory with `litert.AllocHostBuffer[T]`, map native buffers in place with `litert.ViewRead`/`ViewWrite`, and scale concurrently with `eng.NewRunnerPool(size)`.
+    Allocate typed aligned host memory with `litert.AllocHostBuffer[T]`, map native buffers in place with `buf.ViewRead`/`buf.ViewWrite`, and scale concurrently with `eng.NewRunnerPool(size)`.
 
     [:octicons-arrow-right-24: Zero-copy buffers & pools](engine-and-runner.md#zero-copy-host-buffers)
 
@@ -266,7 +257,9 @@ Your Go binary loads the official `libLiteRt` shared library directly in-process
 
 ```mermaid
 flowchart LR
-    App["Your Go Application"] --> HL["High-Level API: Engine · Runner · RunnerPool · Outputs"]
+    App["Your Go Application"] --> Pipe["Declarative Pipelines: pkg/pipeline"]
+    Pipe --> HL["Runtime Executors: Engine · Runner · RunnerPool · Outputs"]
+    App --> HL
     App --> Helpers["Domain Helpers: pkg/vision · pkg/audio · pkg/tensor"]
     App --> LL["Low-Level API: Environment · Model · CompiledModel · TensorBuffer"]
     HL --> Bind["In-Process FFI: purego + jupiterrider/ffi"]
@@ -288,7 +281,7 @@ Choose the path that matches your goal.
 
     ---
 
-    Add `litert-go` to a Go `1.26.2+` module, fetch `libLiteRt` automatically, and inspect a `.tflite` model.
+    Add `litert-go` to a Go `1.27+` module, fetch `libLiteRt` automatically, and inspect a `.tflite` model.
 
     [:octicons-arrow-right-24: Getting started](getting-started.md)
 

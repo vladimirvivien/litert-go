@@ -9,12 +9,12 @@ The program exposes model and runtime introspection APIs on `Engine` and `pkg/li
 - `litert.RuntimeABIVersion()` to verify the loaded native library ABI
 - `eng.Signatures()` (falling back to `eng.DefaultSignature()`) and `TensorSpec` inspection
 - Quantization reporting for `QuantPerTensor`, `QuantPerChannel`, and `QuantBlockWise`
-- `eng.ParsedMetadata()` for `"TFLITE_METADATA"` FlatBuffer fields (name, version, author, license, normalization `mean`/`std`, associated files)
+- `eng.ParsedMetadata()` for `"TFLITE_METADATA"` FlatBuffer fields (name, version, author, license, `ContentProperties` image/bbox/audio metadata, normalization `mean`/`std`, `ScoreThresholding`, associated files)
 - `litert.ReadAssociatedFiles(modelPath)` for appended `.tflite` ZIP entries and `eng.Metadata(key)` for arbitrary raw metadata blobs
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and supply a `.tflite` model path via `-model`.
+Install Go `1.27` or newer and supply a `.tflite` model path via `-model`.
 
 ## Flags
 

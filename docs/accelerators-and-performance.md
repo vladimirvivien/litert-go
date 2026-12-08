@@ -48,7 +48,7 @@ Configure `litert.WithCPUOptions(litert.CPUOptions{...})`:
 
 ## GPU Delegate Options (`GPUOptions`)
 
-Configure `litert.WithGPUOptions(litert.GPUOptions{...})` using pointer helpers (e.g., `new(litert.GPUPrecisionFP16)` in Go `1.26+`):
+Configure `litert.WithGPUOptions(litert.GPUOptions{...})` using pointer helpers (e.g., `new(litert.GPUPrecisionFP16)`):
 
 | Field | Type | Effect |
 |---|---|---|
@@ -156,7 +156,7 @@ Run the Go microbenchmark suite and optional leak profiler against a staged Lite
 ```bash
 go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
 LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -tags litertprofile -race ./...
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/...
+LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/... ./pkg/pipeline/...
 ```
 
 When sizing a concurrent `eng.NewRunnerPool(size)` for CPU execution, set `WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: k}))` such that `size * k <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.

@@ -14,7 +14,7 @@ The program isolates inference execution time from buffer transfer overhead:
 
 ## Prerequisites
 
-Install Go `1.26.2` or newer and supply any `.tflite` model via `-model` (for example `testdata/simple_l2_norm.tflite`).
+Install Go `1.27` or newer and supply any `.tflite` model via `-model` (for example `testdata/simple_l2_norm.tflite`).
 
 ## Flags
 

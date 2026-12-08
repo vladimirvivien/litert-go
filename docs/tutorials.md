@@ -4,7 +4,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
 !!! tip "Before You Begin"
 
-    Every tutorial requires **Go `1.26.2` or newer**. Enable `litert.WithAutoFetch()` in your `litert.Open` call to download and verify LiteRT `2.4.1` shared libraries automatically on first run.
+    Every tutorial requires **Go `1.27` or newer**. Enable `litert.WithAutoFetch()` in your `litert.Open` call to download and verify LiteRT `2.4.1` shared libraries automatically on first run. Most domain workflows bind via `pkg/pipeline` on top of `*litert.Engine` or `*litert.Runner`—see the [Pipeline Guide](pipeline.md) for details.
 
 <div class="grid cards" markdown>
 
@@ -12,7 +12,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Decode PNG/JPEG images, resize and normalize NHWC pixels, run a `.tflite` classifier, dequantize predictions, and print Top-K class labels.
+    Decode PNG/JPEG images and run a `pipeline.Image` + `pipeline.Scores` classification pipeline with automatic dtype dispatch, metadata normalization, and Top-K label lookup.
 
     **Models:** MobileNetV2 / EfficientNet-Lite · **Time:** ~5 min
 
@@ -22,7 +22,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Letterbox images, filter raw boxes with `DecodeDetections` and non-maximum suppression, map coordinates back with `UnletterboxBox`, and run continuous RGB/YUV frames through `Runner`.
+    Letterbox images and decode SSD boxes with `pipeline.SSD` (NMS, `BoundingBoxProperties`, and auto-unletterboxing), and stream continuous RGB/YUV frames through `Runner`.
 
     **Models:** SSD MobileNet / EfficientDet · **Time:** ~10 min
 
@@ -32,7 +32,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Decode RIFF/WAVE files, downmix and resample PCM to 16 kHz mono, extract STFT log-mel spectrograms, and classify audio events.
+    Decode RIFF/WAVE files, downmix and resample PCM to 16 kHz mono, configure STFT log-mel spectrograms, and classify audio events via `pipeline.Audio`.
 
     **Models:** YAMNet / Whisper frontends · **Time:** ~8 min
 
@@ -42,7 +42,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Embed a `.tflite` file inside a Go binary with `//go:embed`, run reusable `Runner` inference, L2-normalize vectors, and score matches with cosine similarity.
+    Embed a `.tflite` file inside a Go binary with `//go:embed`, bind a reusable `Runner` to `pipeline.Vector` + `pipeline.Embedding`, and score matches with cosine similarity.
 
     **Models:** MobileNet Embedder / Custom `.tflite` · **Time:** ~8 min
 

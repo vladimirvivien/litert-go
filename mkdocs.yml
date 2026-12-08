@@ -92,6 +92,7 @@ nav:
       - Audio DSP & Log-Mel: tutorial-audio-dsp.md
       - Vector Embeddings: tutorial-embeddings.md
   - Guides:
+      - Pipeline: pipeline.md
       - Engine & Runner: engine-and-runner.md
       - Vision, Audio & Tensor: vision-audio-tensor.md
       - Accelerators & Performance: accelerators-and-performance.md

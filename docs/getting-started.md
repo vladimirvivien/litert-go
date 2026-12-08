@@ -10,7 +10,7 @@
 
 ## 1. Prerequisites
 
-1. Install **Go `1.26.2` or newer**.
+1. Install **Go `1.27` or newer**.
 2. Add the module to your Go project:
 
 ```bash
@@ -91,7 +91,7 @@ func run() error {
 		return err
 	}
 
-	res, err := litert.FirstSlice[float32](outputs)
+	res, err := outputs.FirstSlice[float32]()
 	if err != nil {
 		return err
 	}
@@ -183,6 +183,7 @@ Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalizatio
 ## Next Steps
 
 * **Hands-on projects** → [Tutorials Overview](tutorials.md)
+* **Declarative inference pipelines** → [Pipeline Guide](pipeline.md)
 * **High-level APIs and zero-alloc loops** → [Engine & Runner Guide](engine-and-runner.md)
 * **Image, video, audio, and tensor helpers** → [Vision, Audio & Tensor Guide](vision-audio-tensor.md)
 * **Hardware delegation and caches** → [Accelerators & Performance Guide](accelerators-and-performance.md)

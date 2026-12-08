@@ -127,7 +127,7 @@ if err != nil {
 defer func() { _ = buf.Close() }()
 
 // Write directly into mapped memory without unsafe:
-if err := litert.ViewWrite(buf, func(dst []float32) error {
+if err := buf.ViewWrite(func(dst []float32) error {
 	dst[0] = 1.5
 	return nil
 }); err != nil {

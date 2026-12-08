@@ -26,6 +26,7 @@ import (
 	"os"
 
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
@@ -70,9 +71,9 @@ func run() error {
 
 ---
 
-## Step 2 — Reuse a Pre-Allocated `Runner` Across Inputs
+## Step 2 — Bind `Runner` to `pkg/pipeline`
 
-Allocate input and output `TensorBuffer` handles once with `eng.NewRunner()`, then compute unit-normalized embeddings for every item:
+Allocate input and output `TensorBuffer` handles once with `eng.NewRunner()`, bind `pipeline.Vector[float32]()` and `pipeline.Embedding(pipeline.L2Normalize())`, and compute unit-normalized embeddings for every item:
 
 ```go
 	runner, err := eng.NewRunner()
@@ -81,28 +82,18 @@ Allocate input and output `TensorBuffer` handles once with `eng.NewRunner()`, th
 	}
 	defer func() { _ = runner.Close() }()
 
+	embed, err := pipeline.New(runner,
+		pipeline.Vector[float32](),
+		pipeline.Embedding(pipeline.L2Normalize()),
+	)
+	if err != nil {
+		return err
+	}
+
 	sig := eng.DefaultSignature()
 	inCount, ok := sig.Inputs()[0].Type.NumElements()
 	if !ok || inCount == 0 {
 		return fmt.Errorf("expected statically sized input tensor, got %v", sig.Inputs()[0].Type.Shape)
-	}
-	outCount, ok := sig.Outputs()[0].Type.NumElements()
-	if !ok || outCount == 0 {
-		return fmt.Errorf("expected statically sized output tensor, got %v", sig.Outputs()[0].Type.Shape)
-	}
-
-	rawOut := make([]float32, outCount)
-	encode := func(vec []float32) ([]float32, error) {
-		if wErr := litert.WriteSlice(runner.Input(0), vec); wErr != nil {
-			return nil, wErr
-		}
-		if rErr := runner.Run(ctx); rErr != nil {
-			return nil, rErr
-		}
-		if rdErr := litert.ReadSliceInto(runner.Output(0), rawOut); rdErr != nil {
-			return nil, rdErr
-		}
-		return tensor.L2Normalize(rawOut), nil
 	}
 ```
 
@@ -128,7 +119,7 @@ Compare normalized embeddings with `tensor.CosineSimilarity` to build local imag
 	}
 	index := make([]indexed, 0, len(items))
 	for _, it := range items {
-		emb, encErr := encode(it.Vec)
+		emb, encErr := embed.Run(ctx, it.Vec)
 		if encErr != nil {
 			return fmt.Errorf("encode %s: %w", it.Name, encErr)
 		}
