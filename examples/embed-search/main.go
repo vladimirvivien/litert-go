@@ -66,13 +66,13 @@ func run() error {
 
 	rawOut := make([]float32, outCount)
 	encode := func(vec []float32) ([]float32, error) {
-		if wErr := litert.WriteSlice(runner.Input(0), vec); wErr != nil {
+		if wErr := runner.Input(0).WriteSlice(vec); wErr != nil {
 			return nil, wErr
 		}
 		if rErr := runner.Run(ctx); rErr != nil {
 			return nil, rErr
 		}
-		if rdErr := litert.ReadSliceInto(runner.Output(0), rawOut); rdErr != nil {
+		if rdErr := runner.Output(0).ReadSliceInto(rawOut); rdErr != nil {
 			return nil, rdErr
 		}
 		return tensor.L2Normalize(rawOut), nil

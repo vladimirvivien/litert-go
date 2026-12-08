@@ -427,6 +427,30 @@ func (e *Engine) NewRunner(opts ...RunnerOption) (*Runner, error) {
 	return newOwnedRunner(&e.state, "Engine.NewRunner", sig, cfg.inputShapes)
 }
 
+// Do allocates a one-shot Runner with opts, passes it to fn, and closes it
+// before returning.
+func (e *Engine) Do(ctx context.Context, fn func(r *Runner) error, opts ...RunnerOption) (err error) {
+	if !e.valid() {
+		return ErrClosed
+	}
+	if fn == nil {
+		return &Error{Op: "Engine.Do", Sentinel: ErrInvalidArgument, Msg: "nil callback"}
+	}
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+	}
+	r, err := e.NewRunner(opts...)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, r.Close())
+	}()
+	return fn(r)
+}
+
 func newOwnedRunner(state *shapeState, op string, sig *Signature, inputShapes map[string]tensor.Shape) (*Runner, error) {
 	if len(inputShapes) > 0 {
 		if err := validateInputShapes(op, sig, inputShapes); err != nil {
@@ -465,6 +489,7 @@ func newOwnedRunner(state *shapeState, op string, sig *Signature, inputShapes ma
 		return nil, err
 	}
 	r.ownedBufs = true
+	r.sig = sig
 	r.setTensorNames(specNames(inSpecs), specNames(outSpecs))
 	return r, nil
 }

@@ -228,18 +228,18 @@ func decodeRunnerDetections(
 	threshold float32,
 	iouThresh float32,
 ) ([]tensor.Detection, error) {
-	if err := litert.ReadSliceInto(runner.Output(0), bufs.boxes); err != nil {
+	if err := runner.Output(0).ReadSliceInto(bufs.boxes); err != nil {
 		return nil, err
 	}
-	if err := litert.ReadSliceInto(runner.Output(1), bufs.classes); err != nil {
+	if err := runner.Output(1).ReadSliceInto(bufs.classes); err != nil {
 		return nil, err
 	}
-	if err := litert.ReadSliceInto(runner.Output(2), bufs.scores); err != nil {
+	if err := runner.Output(2).ReadSliceInto(bufs.scores); err != nil {
 		return nil, err
 	}
 	numDet := len(bufs.scores)
 	if bufs.counts != nil && runner.NumOutputs() >= 4 {
-		if err := litert.ReadSliceInto(runner.Output(3), bufs.counts); err == nil && len(bufs.counts) > 0 {
+		if err := runner.Output(3).ReadSliceInto(bufs.counts); err == nil && len(bufs.counts) > 0 {
 			numDet = min(numDet, int(bufs.counts[0]))
 		}
 	}
@@ -262,19 +262,19 @@ func writePreprocessed(
 		if err != nil {
 			return lb, err
 		}
-		return lb, litert.WriteSlice(buf, data)
+		return lb, buf.WriteSlice(data)
 	case litert.ElementInt8:
 		data, lb, err := vision.PreprocessInt8(img, cfg)
 		if err != nil {
 			return lb, err
 		}
-		return lb, litert.WriteSlice(buf, data)
+		return lb, buf.WriteSlice(data)
 	case litert.ElementFloat32:
 		data, lb, err := vision.PreprocessFloat32(img, cfg)
 		if err != nil {
 			return lb, err
 		}
-		return lb, litert.WriteSlice(buf, data)
+		return lb, buf.WriteSlice(data)
 	default:
 		return vision.LetterboxInfo{}, fmt.Errorf("unsupported input element type %s", dtype)
 	}

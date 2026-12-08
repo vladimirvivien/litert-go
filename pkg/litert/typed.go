@@ -64,69 +64,69 @@ func checkSliceBuffer[T Element](op string, buf *TensorBuffer) (uint64, ElementT
 	return buf.packedSize, want, nil
 }
 
-// WriteSlice copies src into buf after validating that T matches the buffer's
+// WriteSlice copies src into b after validating that T matches the buffer's
 // element type and fits within the packed buffer size.
-func WriteSlice[T Element](buf *TensorBuffer, src []T) error {
-	if !buf.valid() {
+func (b *TensorBuffer) WriteSlice[T Element](src []T) error {
+	if !b.valid() {
 		return ErrClosed
 	}
 	if len(src) == 0 {
 		return nil
 	}
-	packed, _, err := checkSliceBuffer[T]("WriteSlice", buf)
+	packed, _, err := checkSliceBuffer[T]("TensorBuffer.WriteSlice", b)
 	if err != nil {
 		return err
 	}
 	byteLen := uint64(len(src)) * uint64(unsafe.Sizeof(src[0]))
 	if byteLen > packed {
 		return &Error{
-			Op:       "WriteSlice",
+			Op:       "TensorBuffer.WriteSlice",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("input byte length %d exceeds buffer packed size %d", byteLen, packed),
 		}
 	}
-	addr, err := buf.Lock(LockWrite)
+	addr, err := b.Lock(LockWrite)
 	if err != nil {
 		return err
 	}
 	n := int(byteLen)
 	copy(unsafe.Slice((*byte)(addr), n), unsafe.Slice((*byte)(unsafe.Pointer(&src[0])), n))
-	return buf.Unlock()
+	return b.Unlock()
 }
 
-// ReadSliceInto copies the packed contents of buf into dst after validating
+// ReadSliceInto copies the packed contents of b into dst after validating
 // that T matches the buffer's element type and fits within dst.
-func ReadSliceInto[T Element](buf *TensorBuffer, dst []T) error {
-	if !buf.valid() {
+func (b *TensorBuffer) ReadSliceInto[T Element](dst []T) error {
+	if !b.valid() {
 		return ErrClosed
 	}
 	if len(dst) == 0 {
 		return nil
 	}
-	packed, _, err := checkSliceBuffer[T]("ReadSliceInto", buf)
+	packed, _, err := checkSliceBuffer[T]("TensorBuffer.ReadSliceInto", b)
 	if err != nil {
 		return err
 	}
 	byteLen := uint64(len(dst)) * uint64(unsafe.Sizeof(dst[0]))
 	if byteLen > packed {
 		return &Error{
-			Op:       "ReadSliceInto",
+			Op:       "TensorBuffer.ReadSliceInto",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("destination byte length %d exceeds buffer packed size %d", byteLen, packed),
 		}
 	}
-	addr, err := buf.Lock(LockRead)
+	addr, err := b.Lock(LockRead)
 	if err != nil {
 		return err
 	}
 	n := int(byteLen)
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(&dst[0])), n), unsafe.Slice((*byte)(addr), n))
-	return buf.Unlock()
+	return b.Unlock()
 }
 
-// ReadSlice reads all packed elements from buf into a newly allocated typed Go slice.
-func ReadSlice[T Element](buf *TensorBuffer) ([]T, error) {
-	packed, _, err := checkSliceBuffer[T]("ReadSlice", buf)
+// ReadSlice reads all packed elements from b into a newly allocated typed Go slice.
+func (b *TensorBuffer) ReadSlice[T Element]() ([]T, error) {
+	packed, _, err := checkSliceBuffer[T]("TensorBuffer.ReadSlice", b)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func ReadSlice[T Element](buf *TensorBuffer) ([]T, error) {
 	elemSize := uint64(unsafe.Sizeof(zero))
 	if elemSize == 0 || packed%elemSize != 0 {
 		return nil, &Error{
-			Op:       "ReadSlice",
+			Op:       "TensorBuffer.ReadSlice",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("packed size %d is not a multiple of element size %d", packed, elemSize),
 		}
@@ -142,7 +142,7 @@ func ReadSlice[T Element](buf *TensorBuffer) ([]T, error) {
 	countU64 := packed / elemSize
 	if countU64 > math.MaxInt {
 		return nil, &Error{
-			Op:       "ReadSlice",
+			Op:       "TensorBuffer.ReadSlice",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("element count %d overflows int", countU64),
 		}
@@ -152,30 +152,30 @@ func ReadSlice[T Element](buf *TensorBuffer) ([]T, error) {
 	if count == 0 {
 		return dst, nil
 	}
-	addr, err := buf.Lock(LockRead)
+	addr, err := b.Lock(LockRead)
 	if err != nil {
 		return nil, err
 	}
 	n := int(packed)
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(&dst[0])), n), unsafe.Slice((*byte)(addr), n))
-	if uErr := buf.Unlock(); uErr != nil {
+	if uErr := b.Unlock(); uErr != nil {
 		return nil, uErr
 	}
 	return dst, nil
 }
 
-// ViewRead maps buf read-only and invokes fn with a capacity-clamped typed slice
+// ViewRead maps b read-only and invokes fn with a capacity-clamped typed slice
 // pointing directly into mapped native memory. The buffer is unlocked via defer
 // before ViewRead returns; callers must not retain data after fn returns.
-func ViewRead[T Element](buf *TensorBuffer, fn func(data []T) error) error {
-	return viewSlice("ViewRead", LockRead, buf, fn)
+func (b *TensorBuffer) ViewRead[T Element](fn func(data []T) error) error {
+	return viewSlice("TensorBuffer.ViewRead", LockRead, b, fn)
 }
 
-// ViewWrite maps buf for writing and invokes fn with a capacity-clamped typed slice
+// ViewWrite maps b for writing and invokes fn with a capacity-clamped typed slice
 // pointing directly into mapped native memory. The buffer is unlocked via defer
 // before ViewWrite returns; callers must not retain dst after fn returns.
-func ViewWrite[T Element](buf *TensorBuffer, fn func(dst []T) error) error {
-	return viewSlice("ViewWrite", LockWrite, buf, fn)
+func (b *TensorBuffer) ViewWrite[T Element](fn func(dst []T) error) error {
+	return viewSlice("TensorBuffer.ViewWrite", LockWrite, b, fn)
 }
 
 func viewSlice[T Element](op string, mode LockMode, buf *TensorBuffer, fn func([]T) error) (err error) {
@@ -219,41 +219,41 @@ func viewSlice[T Element](op string, mode LockMode, buf *TensorBuffer, fn func([
 	return fn(unsafe.Slice((*T)(addr), count)[:count:count])
 }
 
-// WriteTensor validates src's element type, shape, and length against buf and
-// writes src.Data into buf.
-func WriteTensor[T Element](buf *TensorBuffer, src tensor.Tensor[T]) error {
-	if !buf.valid() {
+// WriteTensor validates src's element type, shape, and length against b and
+// writes src.Data into b.
+func (b *TensorBuffer) WriteTensor[T Element](src tensor.Tensor[T]) error {
+	if !b.valid() {
 		return ErrClosed
 	}
 	if err := src.Shape.ValidateLen(len(src.Data)); err != nil {
-		return &Error{Op: "WriteTensor", Sentinel: ErrInvalidArgument, Cause: err}
+		return &Error{Op: "TensorBuffer.WriteTensor", Sentinel: ErrInvalidArgument, Cause: err}
 	}
-	if _, _, err := checkSliceBuffer[T]("WriteTensor", buf); err != nil {
+	if _, _, err := checkSliceBuffer[T]("TensorBuffer.WriteTensor", b); err != nil {
 		return err
 	}
-	if !buf.cachedType.Unranked {
-		if err := buf.cachedType.Shape.Match(src.Shape...); err != nil {
+	if !b.cachedType.Unranked {
+		if err := b.cachedType.Shape.Match(src.Shape...); err != nil {
 			return &Error{
-				Op:       "WriteTensor",
+				Op:       "TensorBuffer.WriteTensor",
 				Sentinel: ErrInvalidArgument,
-				Msg:      fmt.Sprintf("tensor shape %s does not match buffer shape %s", src.Shape.String(), buf.cachedType.Shape.String()),
+				Msg:      fmt.Sprintf("tensor shape %s does not match buffer shape %s", src.Shape.String(), b.cachedType.Shape.String()),
 				Cause:    err,
 			}
 		}
 	}
-	return WriteSlice(buf, src.Data)
+	return b.WriteSlice(src.Data)
 }
 
-// ReadTensor reads all packed elements from buf and wraps them in a
+// ReadTensor reads all packed elements from b and wraps them in a
 // tensor.Tensor[T] carrying the buffer's ranked shape.
-func ReadTensor[T Element](buf *TensorBuffer) (tensor.Tensor[T], error) {
-	data, err := ReadSlice[T](buf)
+func (b *TensorBuffer) ReadTensor[T Element]() (tensor.Tensor[T], error) {
+	data, err := b.ReadSlice[T]()
 	if err != nil {
 		return tensor.Tensor[T]{}, err
 	}
-	ten, tErr := tensor.New(data, buf.cachedType.Shape...)
+	ten, tErr := tensor.New(data, b.cachedType.Shape...)
 	if tErr != nil {
-		return tensor.Tensor[T]{}, &Error{Op: "ReadTensor", Sentinel: ErrInvalidArgument, Cause: tErr}
+		return tensor.Tensor[T]{}, &Error{Op: "TensorBuffer.ReadTensor", Sentinel: ErrInvalidArgument, Cause: tErr}
 	}
 	return ten, nil
 }

@@ -120,9 +120,9 @@ func (o *Outputs) Bytes(name string) ([]byte, error) {
 	return v, nil
 }
 
-// OutputSlice extracts typed scalar slice []T for output name.
-func OutputSlice[T Element](out *Outputs, name string) ([]T, error) {
-	e, err := out.entry("OutputSlice", name)
+// Slice extracts typed scalar slice []T for output name.
+func (o *Outputs) Slice[T Element](name string) ([]T, error) {
+	e, err := o.entry("Outputs.Slice", name)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func OutputSlice[T Element](out *Outputs, name string) ([]T, error) {
 	if !ok {
 		var zero []T
 		return nil, &Error{
-			Op:       "OutputSlice",
+			Op:       "Outputs.Slice",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("output %q has value type %T, want %T", name, e.value, zero),
 		}
@@ -138,16 +138,16 @@ func OutputSlice[T Element](out *Outputs, name string) ([]T, error) {
 	return v, nil
 }
 
-// OutputTensor extracts a shaped tensor.Tensor[T] (supporting both scalar types
+// Tensor extracts a shaped tensor.Tensor[T] (supporting both scalar types
 // and string) carrying the output's resolved post-inference runtime shape.
-func OutputTensor[T tensor.Element](out *Outputs, name string) (tensor.Tensor[T], error) {
-	e, err := out.entry("OutputTensor", name)
+func (o *Outputs) Tensor[T tensor.Element](name string) (tensor.Tensor[T], error) {
+	e, err := o.entry("Outputs.Tensor", name)
 	if err != nil {
 		return tensor.Tensor[T]{}, err
 	}
 	if e.tensorType.Unranked {
 		return tensor.Tensor[T]{}, &Error{
-			Op:       "OutputTensor",
+			Op:       "Outputs.Tensor",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("output %q is unranked", name),
 		}
@@ -156,7 +156,7 @@ func OutputTensor[T tensor.Element](out *Outputs, name string) (tensor.Tensor[T]
 	if !ok {
 		var zero []T
 		return tensor.Tensor[T]{}, &Error{
-			Op:       "OutputTensor",
+			Op:       "Outputs.Tensor",
 			Sentinel: ErrInvalidArgument,
 			Msg:      fmt.Sprintf("output %q has value type %T, want %T", name, e.value, zero),
 		}
@@ -164,7 +164,7 @@ func OutputTensor[T tensor.Element](out *Outputs, name string) (tensor.Tensor[T]
 	ten, tErr := tensor.New(v, e.tensorType.Shape...)
 	if tErr != nil {
 		return tensor.Tensor[T]{}, &Error{
-			Op:       "OutputTensor",
+			Op:       "Outputs.Tensor",
 			Sentinel: ErrInvalidArgument,
 			Cause:    tErr,
 		}
@@ -173,27 +173,27 @@ func OutputTensor[T tensor.Element](out *Outputs, name string) (tensor.Tensor[T]
 }
 
 // FirstSlice extracts the sole output tensor from a single-output run as []T.
-// Returns ErrInvalidArgument if out has 0 or >1 outputs.
-func FirstSlice[T Element](out *Outputs) ([]T, error) {
-	if out == nil || len(out.names) != 1 {
+// Returns ErrInvalidArgument if o has 0 or >1 outputs.
+func (o *Outputs) FirstSlice[T Element]() ([]T, error) {
+	if o == nil || len(o.names) != 1 {
 		return nil, &Error{
-			Op:       "FirstSlice",
+			Op:       "Outputs.FirstSlice",
 			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("expected single output tensor, got %d", out.Len()),
+			Msg:      fmt.Sprintf("expected single output tensor, got %d", o.Len()),
 		}
 	}
-	return OutputSlice[T](out, out.names[0])
+	return o.Slice[T](o.names[0])
 }
 
 // FirstTensor extracts the sole output tensor from a single-output run as a
-// shaped tensor.Tensor[T]. Returns ErrInvalidArgument if out has 0 or >1 outputs.
-func FirstTensor[T tensor.Element](out *Outputs) (tensor.Tensor[T], error) {
-	if out == nil || len(out.names) != 1 {
+// shaped tensor.Tensor[T]. Returns ErrInvalidArgument if o has 0 or >1 outputs.
+func (o *Outputs) FirstTensor[T tensor.Element]() (tensor.Tensor[T], error) {
+	if o == nil || len(o.names) != 1 {
 		return tensor.Tensor[T]{}, &Error{
-			Op:       "FirstTensor",
+			Op:       "Outputs.FirstTensor",
 			Sentinel: ErrInvalidArgument,
-			Msg:      fmt.Sprintf("expected single output tensor, got %d", out.Len()),
+			Msg:      fmt.Sprintf("expected single output tensor, got %d", o.Len()),
 		}
 	}
-	return OutputTensor[T](out, out.names[0])
+	return o.Tensor[T](o.names[0])
 }

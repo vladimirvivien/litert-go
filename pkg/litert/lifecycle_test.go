@@ -83,15 +83,21 @@ func TestClosedAndZeroValueGuards(t *testing.T) {
 	if err := runner.Close(); err != nil {
 		t.Fatalf("nil Runner.Close: %v", err)
 	}
+	if runner.Signature() != nil {
+		t.Fatalf("nil Runner.Signature should be nil")
+	}
+	if _, err := runner.ParsedMetadata(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nil Runner.ParsedMetadata: expected ErrClosed, got %v", err)
+	}
 	if err := (&Runner{}).Run(context.Background()); !errors.Is(err, ErrClosed) {
 		t.Fatalf("expected ErrClosed, got %v", err)
 	}
 
-	// Closed guards for v0.3 buffer views, tensors, and by-name constructors.
-	if err := ViewRead(buf, func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
+	// Closed guards for buffer views, tensors, and by-name constructors.
+	if err := buf.ViewRead(func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil ViewRead: expected ErrClosed, got %v", err)
 	}
-	if err := ViewWrite(buf, func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
+	if err := buf.ViewWrite(func([]float32) error { return nil }); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil ViewWrite: expected ErrClosed, got %v", err)
 	}
 	if err := buf.ViewBytesRead(func([]byte) error { return nil }); !errors.Is(err, ErrClosed) {
@@ -100,10 +106,10 @@ func TestClosedAndZeroValueGuards(t *testing.T) {
 	if err := (&TensorBuffer{}).ViewBytesWrite(nil); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed ViewBytesWrite: expected ErrClosed, got %v", err)
 	}
-	if err := WriteTensor(buf, tensor.From1D([]float32{1})); !errors.Is(err, ErrClosed) {
+	if err := buf.WriteTensor(tensor.From1D([]float32{1})); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil WriteTensor: expected ErrClosed, got %v", err)
 	}
-	if _, err := ReadTensor[float32](buf); !errors.Is(err, ErrClosed) {
+	if _, err := buf.ReadTensor[float32](); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nil ReadTensor: expected ErrClosed, got %v", err)
 	}
 	if _, err := (&CompiledModel{}).CreateInputBuffer(0, 0); !errors.Is(err, ErrClosed) {

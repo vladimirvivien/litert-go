@@ -91,7 +91,7 @@ func run() error {
 	}
 
 	outSpec := sig.Outputs()[0]
-	scores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
+	scores, err := outputs.Slice[float32](outSpec.Name)
 	if err != nil {
 		return err
 	}

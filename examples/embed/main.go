@@ -65,11 +65,11 @@ func run() error {
 		return err
 	}
 
-	rawA, err := litert.FirstSlice[float32](outA)
+	rawA, err := outA.FirstSlice[float32]()
 	if err != nil {
 		return err
 	}
-	rawB, err := litert.FirstSlice[float32](outB)
+	rawB, err := outB.FirstSlice[float32]()
 	if err != nil {
 		return err
 	}

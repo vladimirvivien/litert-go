@@ -485,57 +485,57 @@ func inspectInput(op string, sp TensorSpec, val any, strictStatic bool) (tensor.
 func writeNamedInput(op string, buf *TensorBuffer, name string, val any) error {
 	switch v := val.(type) {
 	case []float32:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []float64:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []tensor.Float16:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []tensor.BFloat16:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []uint8:
 		return buf.WriteBytes(v)
 	case []int8:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []int16:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []uint16:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []int32:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []uint32:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []int64:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []uint64:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case []bool:
-		return WriteSlice(buf, v)
+		return buf.WriteSlice(v)
 	case tensor.Tensor[float32]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[float64]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[tensor.Float16]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[tensor.BFloat16]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[uint8]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[int8]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[int16]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[uint16]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[int32]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[uint32]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[int64]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[uint64]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	case tensor.Tensor[bool]:
-		return WriteSlice(buf, v.Data)
+		return buf.WriteSlice(v.Data)
 	default:
 		return &Error{
 			Op:       op,
@@ -548,31 +548,31 @@ func writeNamedInput(op string, buf *TensorBuffer, name string, val any) error {
 func readTypedOutput(buf *TensorBuffer, sp TensorSpec) (any, error) {
 	switch sp.Type.ElementType {
 	case ElementFloat32:
-		return ReadSlice[float32](buf)
+		return buf.ReadSlice[float32]()
 	case ElementFloat64:
-		return ReadSlice[float64](buf)
+		return buf.ReadSlice[float64]()
 	case ElementFloat16:
-		return ReadSlice[tensor.Float16](buf)
+		return buf.ReadSlice[tensor.Float16]()
 	case ElementBFloat16:
-		return ReadSlice[tensor.BFloat16](buf)
+		return buf.ReadSlice[tensor.BFloat16]()
 	case ElementUInt8:
-		return ReadSlice[uint8](buf)
+		return buf.ReadSlice[uint8]()
 	case ElementInt8:
-		return ReadSlice[int8](buf)
+		return buf.ReadSlice[int8]()
 	case ElementInt16:
-		return ReadSlice[int16](buf)
+		return buf.ReadSlice[int16]()
 	case ElementUInt16:
-		return ReadSlice[uint16](buf)
+		return buf.ReadSlice[uint16]()
 	case ElementInt32:
-		return ReadSlice[int32](buf)
+		return buf.ReadSlice[int32]()
 	case ElementUInt32:
-		return ReadSlice[uint32](buf)
+		return buf.ReadSlice[uint32]()
 	case ElementInt64:
-		return ReadSlice[int64](buf)
+		return buf.ReadSlice[int64]()
 	case ElementUInt64:
-		return ReadSlice[uint64](buf)
+		return buf.ReadSlice[uint64]()
 	case ElementBool:
-		return ReadSlice[bool](buf)
+		return buf.ReadSlice[bool]()
 	case ElementString:
 		return ReadStrings(buf)
 	default:

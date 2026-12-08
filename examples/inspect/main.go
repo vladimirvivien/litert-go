@@ -111,24 +111,57 @@ func printParsedMetadata(meta *litert.ModelMetadata) {
 		fmt.Printf("  description=%q\n", meta.Description)
 	}
 	for i, in := range meta.Inputs {
-		if in.Name != "" || in.Normalization != nil || len(in.AssociatedFiles) > 0 {
+		if in.Name != "" || in.Content != nil || in.Normalization != nil || in.ScoreThresholding != nil || len(in.AssociatedFiles) > 0 {
 			fmt.Printf("  input[%d] %q", i, in.Name)
-			if in.Normalization != nil {
-				fmt.Printf(" norm(mean=%v, std=%v)", in.Normalization.Mean, in.Normalization.Std)
-			}
-			for _, af := range in.AssociatedFiles {
-				fmt.Printf(" file=%s(%s, %d bytes)", af.Name, af.Type, len(af.Data))
-			}
+			printTensorMetaDetails(in)
 			fmt.Println()
 		}
 	}
 	for i, out := range meta.Outputs {
-		if out.Name != "" || len(out.AssociatedFiles) > 0 {
+		if out.Name != "" || out.Content != nil || out.ScoreThresholding != nil || len(out.AssociatedFiles) > 0 {
 			fmt.Printf("  output[%d] %q", i, out.Name)
-			for _, af := range out.AssociatedFiles {
-				fmt.Printf(" file=%s(%s, %d bytes)", af.Name, af.Type, len(af.Data))
-			}
+			printTensorMetaDetails(out)
 			fmt.Println()
 		}
+	}
+}
+
+func printTensorMetaDetails(tm litert.TensorMetadata) {
+	if tm.Content != nil {
+		switch tm.Content.Type {
+		case litert.ContentImage:
+			if tm.Content.Image != nil {
+				fmt.Printf(" content=IMAGE(color=%s", tm.Content.Image.ColorSpace)
+				if tm.Content.Image.DefaultSize != nil {
+					fmt.Printf(", size=%dx%d", tm.Content.Image.DefaultSize.Width, tm.Content.Image.DefaultSize.Height)
+				}
+				fmt.Print(")")
+			} else {
+				fmt.Printf(" content=IMAGE")
+			}
+		case litert.ContentBoundingBox:
+			if tm.Content.BoundingBox != nil {
+				fmt.Printf(" content=BBOX(type=%s, coord=%s, idx=%v)", tm.Content.BoundingBox.Type, tm.Content.BoundingBox.CoordinateType, tm.Content.BoundingBox.Index)
+			} else {
+				fmt.Printf(" content=BBOX")
+			}
+		case litert.ContentAudio:
+			if tm.Content.Audio != nil {
+				fmt.Printf(" content=AUDIO(rate=%d, ch=%d)", tm.Content.Audio.SampleRate, tm.Content.Audio.Channels)
+			} else {
+				fmt.Printf(" content=AUDIO")
+			}
+		default:
+			fmt.Printf(" content=%s", tm.Content.Type)
+		}
+	}
+	if tm.Normalization != nil {
+		fmt.Printf(" norm(mean=%v, std=%v)", tm.Normalization.Mean, tm.Normalization.Std)
+	}
+	if tm.ScoreThresholding != nil {
+		fmt.Printf(" threshold=%.3f", tm.ScoreThresholding.GlobalThreshold)
+	}
+	for _, af := range tm.AssociatedFiles {
+		fmt.Printf(" file=%s(%s, %d bytes)", af.Name, af.Type, len(af.Data))
 	}
 }

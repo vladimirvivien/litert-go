@@ -209,14 +209,14 @@ func TestRealModelsClassification(t *testing.T) {
 						defer func() { _ = runner.Close() }()
 
 						if fSlice, ok := inVal.([]float32); ok {
-							if wErr := litert.WriteSlice(runner.Input(0), fSlice); wErr != nil {
+							if wErr := runner.Input(0).WriteSlice(fSlice); wErr != nil {
 								t.Fatalf("WriteSlice: %v", wErr)
 							}
 						}
 						if rrErr := runner.Run(ctx); rrErr != nil {
 							t.Fatalf("runner.Run: %v", rrErr)
 						}
-						got, rdErr := litert.ReadSlice[float32](runner.Output(0))
+						got, rdErr := runner.Output(0).ReadSlice[float32]()
 						if rdErr != nil || len(got) != len(probs) {
 							t.Fatalf("ReadSlice: len=%d err=%v", len(got), rdErr)
 						}
@@ -254,8 +254,8 @@ func TestRealModelsDetection(t *testing.T) {
 
 			outSpecs := sig.Outputs()
 			if len(outSpecs) == 2 {
-				rawScores, sErr := litert.OutputSlice[float32](outputs, outSpecs[0].Name)
-				rawBoxes, bErr := litert.OutputSlice[float32](outputs, outSpecs[1].Name)
+				rawScores, sErr := outputs.Slice[float32](outSpecs[0].Name)
+				rawBoxes, bErr := outputs.Slice[float32](outSpecs[1].Name)
 				if sErr != nil || bErr != nil {
 					t.Fatalf("unexpected raw detection outputs: scores=%v boxes=%v", sErr, bErr)
 				}
@@ -333,7 +333,7 @@ func TestRealModelsAudioYAMNet(t *testing.T) {
 	if runErr != nil {
 		t.Fatalf("Engine.Run: %v", runErr)
 	}
-	scores, err := litert.OutputSlice[float32](outputs, outSpec.Name)
+	scores, err := outputs.Slice[float32](outSpec.Name)
 	if err != nil || len(scores) < 521 {
 		t.Fatalf("unexpected yamnet output err=%v len=%d", err, len(scores))
 	}
@@ -381,11 +381,11 @@ func TestRealModelsImageEmbedder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rawA, err := litert.OutputSlice[float32](outA, outSpec.Name)
+			rawA, err := outA.Slice[float32](outSpec.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rawB, err := litert.OutputSlice[float32](outB, outSpec.Name)
+			rawB, err := outB.Slice[float32](outSpec.Name)
 			if err != nil {
 				t.Fatal(err)
 			}

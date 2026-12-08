@@ -42,7 +42,7 @@ func TestEngineIntegration(t *testing.T) {
 		_ = eng.Close()
 		t.Fatalf("Engine.Run: %v", err)
 	}
-	got, err := litert.FirstSlice[float32](outputs)
+	got, err := outputs.FirstSlice[float32]()
 	if err != nil || len(got) != nElems {
 		_ = eng.Close()
 		t.Fatalf("FirstSlice failed: err=%v len=%d", err, len(got))
@@ -95,11 +95,11 @@ func TestEngineIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("revEng.Run: %v", err)
 	}
-	sums, err := litert.OutputSlice[float32](revOut, "sum")
+	sums, err := revOut.Slice[float32]("sum")
 	if err != nil {
 		t.Fatal(err)
 	}
-	prods, err := litert.OutputSlice[float32](revOut, "prod")
+	prods, err := revOut.Slice[float32]("prod")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestEngineIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("qEng.Run: %v", err)
 	}
-	if qRes, qErr := litert.FirstSlice[int16](qOut); qErr != nil || len(qRes) != qCount {
+	if qRes, qErr := qOut.FirstSlice[int16](); qErr != nil || len(qRes) != qCount {
 		t.Fatalf("unexpected quantized output err=%v len=%d", qErr, len(qRes))
 	}
 
@@ -145,17 +145,17 @@ func TestEngineIntegration(t *testing.T) {
 
 	a := []float32{1, 2, 3, 4, 5, 6}
 	b := []float32{10, 20, 30, 40, 50, 60}
-	if wErr := litert.WriteSlice(dynRunner.InputByName("arg0"), a); wErr != nil {
+	if wErr := dynRunner.InputByName("arg0").WriteSlice(a); wErr != nil {
 		t.Fatalf("WriteSlice(arg0): %v", wErr)
 	}
-	if wErr := litert.WriteSlice(dynRunner.InputByName("arg1"), b); wErr != nil {
+	if wErr := dynRunner.InputByName("arg1").WriteSlice(b); wErr != nil {
 		t.Fatalf("WriteSlice(arg1): %v", wErr)
 	}
 	if rErr := dynRunner.Run(ctx); rErr != nil {
 		t.Fatalf("dynRunner.Run: %v", rErr)
 	}
 	outSlice := make([]float32, 6)
-	if rdErr := litert.ReadSliceInto(dynRunner.OutputByName("tfl.add"), outSlice); rdErr != nil {
+	if rdErr := dynRunner.OutputByName("tfl.add").ReadSliceInto(outSlice); rdErr != nil {
 		t.Fatalf("ReadSliceInto: %v", rdErr)
 	}
 	for i := range outSlice {
@@ -185,7 +185,7 @@ func TestRunnerRunZeroAllocs(t *testing.T) {
 	for i := range inData {
 		inData[i] = 1.0
 	}
-	if wErr := litert.WriteSlice(runner.Input(0), inData); wErr != nil {
+	if wErr := runner.Input(0).WriteSlice(inData); wErr != nil {
 		t.Fatal(wErr)
 	}
 	if runErr := runner.Run(ctx); runErr != nil {
@@ -241,22 +241,22 @@ func TestBufferZeroAllocs(t *testing.T) {
 	}
 
 	// Warm metadata caches and pre-pinned Lock/Unlock slots.
-	if wErr := litert.WriteSlice(inBuf, inData); wErr != nil {
+	if wErr := inBuf.WriteSlice(inData); wErr != nil {
 		t.Fatal(wErr)
 	}
 	if rErr := runner.Run(ctx); rErr != nil {
 		t.Fatal(rErr)
 	}
-	if rdErr := litert.ReadSliceInto(outBuf, outData); rdErr != nil {
+	if rdErr := outBuf.ReadSliceInto(outData); rdErr != nil {
 		t.Fatal(rdErr)
 	}
-	if vwErr := litert.ViewWrite(inBuf, func(dst []float32) error {
+	if vwErr := inBuf.ViewWrite(func(dst []float32) error {
 		copy(dst, inData)
 		return nil
 	}); vwErr != nil {
 		t.Fatal(vwErr)
 	}
-	if vrErr := litert.ViewRead(outBuf, func(data []float32) error {
+	if vrErr := outBuf.ViewRead(func(data []float32) error {
 		want := float32(1.0 / math.Sqrt(768))
 		if math.Abs(float64(data[0]-want)) > 1e-4 {
 			t.Fatalf("ViewRead[0] = %v, want ~%v", data[0], want)
@@ -281,19 +281,19 @@ func TestBufferZeroAllocs(t *testing.T) {
 	}
 
 	assertZeroAllocs("WriteSlice", func() error {
-		return litert.WriteSlice(inBuf, inData)
+		return inBuf.WriteSlice(inData)
 	})
 	assertZeroAllocs("ReadSliceInto", func() error {
-		return litert.ReadSliceInto(outBuf, outData)
+		return outBuf.ReadSliceInto(outData)
 	})
 	assertZeroAllocs("ViewWrite", func() error {
-		return litert.ViewWrite(inBuf, func(dst []float32) error {
+		return inBuf.ViewWrite(func(dst []float32) error {
 			dst[0] = 1.0
 			return nil
 		})
 	})
 	assertZeroAllocs("ViewRead", func() error {
-		return litert.ViewRead(outBuf, func(data []float32) error {
+		return outBuf.ViewRead(func(data []float32) error {
 			_ = data[0]
 			return nil
 		})
@@ -347,7 +347,7 @@ func TestBufferViewsTensorsHostBufferAndByName(t *testing.T) {
 	// Panic inside ViewWrite must still unlock cleanly.
 	func() {
 		defer func() { _ = recover() }()
-		_ = litert.ViewWrite(dup, func(dst []float32) error {
+		_ = dup.ViewWrite(func(dst []float32) error {
 			dst[0] = 2.0
 			panic("boom")
 		})
@@ -355,7 +355,7 @@ func TestBufferViewsTensorsHostBufferAndByName(t *testing.T) {
 
 	// Shaped WriteTensor / ReadTensor + mismatch guard.
 	badTen, _ := tensor.New(make([]float32, 10), 10)
-	if wErr := litert.WriteTensor(dup, badTen); !errors.Is(wErr, litert.ErrInvalidArgument) {
+	if wErr := dup.WriteTensor(badTen); !errors.Is(wErr, litert.ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument on WriteTensor mismatch, got %v", wErr)
 	}
 
@@ -367,7 +367,7 @@ func TestBufferViewsTensorsHostBufferAndByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wErr := litert.WriteTensor(dup, inTen); wErr != nil {
+	if wErr := dup.WriteTensor(inTen); wErr != nil {
 		t.Fatalf("WriteTensor: %v", wErr)
 	}
 
@@ -380,7 +380,7 @@ func TestBufferViewsTensorsHostBufferAndByName(t *testing.T) {
 	if rErr := cm.Run(ctx, sig.Index(), []*litert.TensorBuffer{dup}, []*litert.TensorBuffer{outBuf}); rErr != nil {
 		t.Fatalf("cm.Run: %v", rErr)
 	}
-	outTen, err := litert.ReadTensor[float32](outBuf)
+	outTen, err := outBuf.ReadTensor[float32]()
 	if err != nil {
 		t.Fatalf("ReadTensor: %v", err)
 	}
@@ -506,7 +506,7 @@ func TestEngineDynamicRunAndNewBuffers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Engine.Run [2,3]: %v", err)
 	}
-	res1, err := litert.FirstTensor[float32](out1)
+	res1, err := out1.FirstTensor[float32]()
 	if err != nil {
 		t.Fatalf("FirstTensor [2,3]: %v", err)
 	}
@@ -525,7 +525,7 @@ func TestEngineDynamicRunAndNewBuffers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Engine.Run [4,5]: %v", err)
 	}
-	res2, err := litert.OutputTensor[float32](out2, "tfl.add")
+	res2, err := out2.Tensor[float32]("tfl.add")
 	if err != nil {
 		t.Fatalf("OutputTensor [4,5]: %v", err)
 	}
@@ -538,7 +538,7 @@ func TestEngineDynamicRunAndNewBuffers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Engine.Run cached [4,5]: %v", err)
 	}
-	res2b, err := litert.FirstTensor[float32](out2b)
+	res2b, err := out2b.FirstTensor[float32]()
 	if err != nil || !res2b.Shape.Equal(tensor.Shape{4, 5}) || res2b.Data[0] != 100 {
 		t.Fatalf("cached [4,5] result = %+v, %v", res2b, err)
 	}
@@ -551,7 +551,7 @@ func TestEngineDynamicRunAndNewBuffers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Engine.Run WithInputShapes [3,2]: %v", err)
 	}
-	res3, err := litert.FirstTensor[float32](out3)
+	res3, err := out3.FirstTensor[float32]()
 	if err != nil || !res3.Shape.Equal(tensor.Shape{3, 2}) || res3.Data[5] != 8 {
 		t.Fatalf("[3,2] result = %+v, %v", res3, err)
 	}
@@ -613,7 +613,7 @@ func TestLifecycleChurn(t *testing.T) {
 			_ = eng.Close()
 			t.Fatalf("cycle %d NewRunner: %v", i, rErr)
 		}
-		if wErr := litert.WriteSlice(runner.Input(0), inData); wErr != nil {
+		if wErr := runner.Input(0).WriteSlice(inData); wErr != nil {
 			_ = runner.Close()
 			_ = eng.Close()
 			t.Fatalf("cycle %d WriteSlice: %v", i, wErr)
@@ -623,7 +623,7 @@ func TestLifecycleChurn(t *testing.T) {
 			_ = eng.Close()
 			t.Fatalf("cycle %d Run: %v", i, runErr)
 		}
-		if rdErr := litert.ReadSliceInto(runner.Output(0), outData); rdErr != nil {
+		if rdErr := runner.Output(0).ReadSliceInto(outData); rdErr != nil {
 			_ = runner.Close()
 			_ = eng.Close()
 			t.Fatalf("cycle %d ReadSliceInto: %v", i, rdErr)
@@ -665,7 +665,7 @@ func BenchmarkRunnerRun(b *testing.B) {
 	for i := range inData {
 		inData[i] = 1.0
 	}
-	if err := litert.WriteSlice(runner.Input(0), inData); err != nil {
+	if err := runner.Input(0).WriteSlice(inData); err != nil {
 		b.Fatal(err)
 	}
 	if err := runner.Run(ctx); err != nil {
@@ -711,13 +711,13 @@ func BenchmarkHostBufferVsManaged(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			if err := litert.WriteSlice(runner.Input(0), inData); err != nil {
+			if err := runner.Input(0).WriteSlice(inData); err != nil {
 				b.Fatal(err)
 			}
 			if err := runner.Run(ctx); err != nil {
 				b.Fatal(err)
 			}
-			if err := litert.ReadSliceInto(runner.Output(0), outData); err != nil {
+			if err := runner.Output(0).ReadSliceInto(outData); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -733,7 +733,7 @@ func BenchmarkHostBufferVsManaged(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			if err := litert.ViewWrite(runner.Input(0), func(dst []float32) error {
+			if err := runner.Input(0).ViewWrite(func(dst []float32) error {
 				copy(dst, inData)
 				return nil
 			}); err != nil {
@@ -742,7 +742,7 @@ func BenchmarkHostBufferVsManaged(b *testing.B) {
 			if err := runner.Run(ctx); err != nil {
 				b.Fatal(err)
 			}
-			if err := litert.ViewRead(runner.Output(0), func(src []float32) error {
+			if err := runner.Output(0).ViewRead(func(src []float32) error {
 				copy(outData, src)
 				return nil
 			}); err != nil {

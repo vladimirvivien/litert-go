@@ -13,6 +13,8 @@ import (
 // synchronous calls run with zero heap allocations.
 type Runner struct {
 	cm         *CompiledModel
+	model      *Model
+	sig        *Signature
 	slot       *poolSlot
 	inBufs     []*TensorBuffer
 	outBufs    []*TensorBuffer
@@ -56,8 +58,15 @@ func NewRunner(cm *CompiledModel, sig int, inputs, outputs []*TensorBuffer) (*Ru
 
 	r := &Runner{
 		cm:      cm,
+		model:   cm.model,
 		inBufs:  append([]*TensorBuffer(nil), inputs...),
 		outBufs: append([]*TensorBuffer(nil), outputs...),
+	}
+	if sigObj, sErr := cm.signatureAt("NewRunner", sig); sErr == nil && sigObj != nil {
+		r.sig = sigObj
+		if len(inputs) == len(sigObj.inputs) && len(outputs) == len(sigObj.outputs) {
+			r.setTensorNames(specNames(sigObj.inputs), specNames(sigObj.outputs))
+		}
 	}
 
 	var inAddr, outAddr uintptr
@@ -308,6 +317,26 @@ func (r *Runner) NumInputs() int { return len(r.inBufs) }
 
 // NumOutputs returns the number of bound output buffers.
 func (r *Runner) NumOutputs() int { return len(r.outBufs) }
+
+// Signature returns the signature metadata bound to r, or nil if closed or unavailable.
+func (r *Runner) Signature() *Signature {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return nil
+	}
+	return r.sig
+}
+
+// ParsedMetadata reads and parses the embedded "TFLITE_METADATA" FlatBuffer
+// from r's underlying model.
+func (r *Runner) ParsedMetadata() (*ModelMetadata, error) {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return nil, ErrClosed
+	}
+	if r.model == nil {
+		return nil, &Error{Op: "Runner.ParsedMetadata", Sentinel: ErrNotFound, Msg: "model metadata unavailable"}
+	}
+	return r.model.ParsedMetadata()
+}
 
 // Close unpins the runner's argument slots (and closes buffers if owned).
 // Pooled Runners owned by a RunnerPool cannot be closed directly and return

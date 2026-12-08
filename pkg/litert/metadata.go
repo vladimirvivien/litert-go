@@ -36,12 +36,151 @@ type NormalizationStats struct {
 	Std  []float32
 }
 
+// ColorSpaceType identifies the color encoding expected by an image tensor.
+type ColorSpaceType uint8
+
+const (
+	ColorSpaceUnknown   ColorSpaceType = 0
+	ColorSpaceRGB       ColorSpaceType = 1
+	ColorSpaceGrayscale ColorSpaceType = 2
+)
+
+// String returns the schema name for ColorSpaceType.
+func (c ColorSpaceType) String() string {
+	switch c {
+	case ColorSpaceUnknown:
+		return "UNKNOWN"
+	case ColorSpaceRGB:
+		return "RGB"
+	case ColorSpaceGrayscale:
+		return "GRAYSCALE"
+	default:
+		return fmt.Sprintf("ColorSpaceType(%d)", c)
+	}
+}
+
+// ImageSize holds nominal spatial dimensions from ImageProperties.DefaultSize.
+type ImageSize struct {
+	Width  uint32
+	Height uint32
+}
+
+// ImageProperties describes image tensor semantics inside TFLITE_METADATA.
+type ImageProperties struct {
+	ColorSpace  ColorSpaceType
+	DefaultSize *ImageSize
+}
+
+// BoundingBoxType identifies how bounding box coordinates are encoded.
+type BoundingBoxType uint8
+
+const (
+	BoundingBoxUnknown    BoundingBoxType = 0
+	BoundingBoxBoundaries BoundingBoxType = 1
+	BoundingBoxUpperLeft  BoundingBoxType = 2
+	BoundingBoxCenter     BoundingBoxType = 3
+)
+
+// String returns the schema name for BoundingBoxType.
+func (b BoundingBoxType) String() string {
+	switch b {
+	case BoundingBoxUnknown:
+		return "UNKNOWN"
+	case BoundingBoxBoundaries:
+		return "BOUNDARIES"
+	case BoundingBoxUpperLeft:
+		return "UPPER_LEFT"
+	case BoundingBoxCenter:
+		return "CENTER"
+	default:
+		return fmt.Sprintf("BoundingBoxType(%d)", b)
+	}
+}
+
+// CoordinateType identifies whether coordinates are normalized ratios or pixels.
+type CoordinateType uint8
+
+const (
+	CoordinateRatio CoordinateType = 0
+	CoordinatePixel CoordinateType = 1
+)
+
+// String returns the schema name for CoordinateType.
+func (c CoordinateType) String() string {
+	switch c {
+	case CoordinateRatio:
+		return "RATIO"
+	case CoordinatePixel:
+		return "PIXEL"
+	default:
+		return fmt.Sprintf("CoordinateType(%d)", c)
+	}
+}
+
+// BoundingBoxProperties describes box element ordering and coordinate scaling.
+type BoundingBoxProperties struct {
+	Index          []uint32
+	Type           BoundingBoxType
+	CoordinateType CoordinateType
+}
+
+// AudioProperties describes expected audio sample rate and channel count.
+type AudioProperties struct {
+	SampleRate uint32
+	Channels   uint32
+}
+
+// ContentType identifies the semantic union member of ContentProperties.
+type ContentType uint8
+
+const (
+	ContentNone        ContentType = 0
+	ContentFeature     ContentType = 1
+	ContentImage       ContentType = 2
+	ContentBoundingBox ContentType = 3
+	ContentAudio       ContentType = 4
+)
+
+// String returns the schema name for ContentType.
+func (c ContentType) String() string {
+	switch c {
+	case ContentNone:
+		return "NONE"
+	case ContentFeature:
+		return "FEATURE"
+	case ContentImage:
+		return "IMAGE"
+	case ContentBoundingBox:
+		return "BOUNDING_BOX"
+	case ContentAudio:
+		return "AUDIO"
+	default:
+		return fmt.Sprintf("ContentType(%d)", c)
+	}
+}
+
+// ContentProperties describes semantic tensor content parsed from Content.
+type ContentProperties struct {
+	Type        ContentType
+	Image       *ImageProperties
+	BoundingBox *BoundingBoxProperties
+	Audio       *AudioProperties
+}
+
+// ScoreThresholding holds a recommended minimum confidence score threshold
+// parsed from ScoreThresholdingOptions inside TFLITE_METADATA.
+type ScoreThresholding struct {
+	GlobalThreshold float32
+}
+
 // TensorMetadata holds semantic metadata extracted for an input or output tensor.
 type TensorMetadata struct {
-	Name            string
-	Description     string
-	Normalization   *NormalizationStats
-	AssociatedFiles []AssociatedFile
+	Name              string
+	Description       string
+	Content           *ContentProperties
+	Normalization     *NormalizationStats
+	ScoreThresholding *ScoreThresholding
+	AssociatedFiles   []AssociatedFile
 }
 
 // ModelMetadata holds parsed TFLite model metadata from "TFLITE_METADATA" along
@@ -56,6 +195,80 @@ type ModelMetadata struct {
 	Inputs          []TensorMetadata
 	Outputs         []TensorMetadata
 	AssociatedFiles []AssociatedFile
+}
+
+// OutputLabels returns trimmed lines from the first hydrated label file
+// ("TENSOR_AXIS_LABELS" or "TENSOR_VALUE_LABELS") attached to output index.
+func (m *ModelMetadata) OutputLabels(index int) ([]string, bool) {
+	if m == nil || index < 0 || index >= len(m.Outputs) {
+		return nil, false
+	}
+	return firstHydratedLabels(m.Outputs[index].AssociatedFiles)
+}
+
+// Labels returns trimmed lines from the first hydrated label file
+// ("TENSOR_AXIS_LABELS" or "TENSOR_VALUE_LABELS") on model outputs or
+// top-level associated files.
+func (m *ModelMetadata) Labels() ([]string, bool) {
+	if m == nil {
+		return nil, false
+	}
+	for i := range m.Outputs {
+		if labels, ok := m.OutputLabels(i); ok {
+			return labels, true
+		}
+	}
+	return firstHydratedLabels(m.AssociatedFiles)
+}
+
+// AssociatedFileByType returns the first AssociatedFile matching fileType across
+// outputs, inputs, and top-level/subgraph associated files.
+func (m *ModelMetadata) AssociatedFileByType(fileType string) (AssociatedFile, bool) {
+	if m == nil || fileType == "" {
+		return AssociatedFile{}, false
+	}
+	for _, out := range m.Outputs {
+		if af, ok := findAssocByType(out.AssociatedFiles, fileType); ok {
+			return af, true
+		}
+	}
+	for _, in := range m.Inputs {
+		if af, ok := findAssocByType(in.AssociatedFiles, fileType); ok {
+			return af, true
+		}
+	}
+	return findAssocByType(m.AssociatedFiles, fileType)
+}
+
+// InputNormalization returns per-channel normalization stats for input index.
+func (m *ModelMetadata) InputNormalization(index int) (*NormalizationStats, bool) {
+	if m == nil || index < 0 || index >= len(m.Inputs) || m.Inputs[index].Normalization == nil {
+		return nil, false
+	}
+	return m.Inputs[index].Normalization, true
+}
+
+func firstHydratedLabels(files []AssociatedFile) ([]string, bool) {
+	for _, af := range files {
+		if !isLabelFileType(af.Type) || len(af.Data) == 0 {
+			continue
+		}
+		return parseTrimmedLabelLines(af.Data), true
+	}
+	return nil, false
+}
+
+func findAssocByType(files []AssociatedFile, fileType string) (AssociatedFile, bool) {
+	for _, af := range files {
+		if af.Type == fileType {
+			return af, true
+		}
+	}
+	return AssociatedFile{}, false
+}
+
+func isLabelFileType(fileType string) bool {
+	return fileType == "TENSOR_AXIS_LABELS" || fileType == "TENSOR_VALUE_LABELS"
 }
 
 // ReadAssociatedFiles extracts all embedded associated files from the trailing
@@ -212,6 +425,50 @@ func (e *Engine) ParsedMetadata() (*ModelMetadata, error) {
 	return e.model.ParsedMetadata()
 }
 
+// Labels returns trimmed label lines from e's embedded "TFLITE_METADATA" label
+// associated files ("TENSOR_AXIS_LABELS" or "TENSOR_VALUE_LABELS"), returning
+// ErrNotFound when no metadata or label file is present.
+func (e *Engine) Labels() ([]string, error) {
+	if !e.valid() {
+		return nil, ErrClosed
+	}
+	meta, err := e.ParsedMetadata()
+	if err != nil {
+		return nil, err
+	}
+	if labels, ok := meta.Labels(); ok {
+		return labels, nil
+	}
+	tryFiles := func(files []AssociatedFile) ([]string, bool, error) {
+		for _, af := range files {
+			if !isLabelFileType(af.Type) || af.Name == "" {
+				continue
+			}
+			raw, aErr := e.AssociatedFile(af.Name)
+			if aErr == nil && len(raw) > 0 {
+				return parseTrimmedLabelLines(raw), true, nil
+			}
+			if aErr != nil && !errors.Is(aErr, ErrNotFound) {
+				return nil, false, aErr
+			}
+		}
+		return nil, false, nil
+	}
+	for _, out := range meta.Outputs {
+		if labels, ok, fErr := tryFiles(out.AssociatedFiles); fErr != nil || ok {
+			return labels, fErr
+		}
+	}
+	if labels, ok, fErr := tryFiles(meta.AssociatedFiles); fErr != nil || ok {
+		return labels, fErr
+	}
+	return nil, &Error{
+		Op:       "Engine.Labels",
+		Sentinel: ErrNotFound,
+		Msg:      "no embedded label file found in model metadata",
+	}
+}
+
 func readAssociatedFilesFromReaderAt(r io.ReaderAt, size int64, op string) (map[string][]byte, error) {
 	zr, err := openZipReader(r, size, op)
 	if err != nil {
@@ -296,6 +553,14 @@ func parseLabelLines(data []byte) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
+}
+
+func parseTrimmedLabelLines(data []byte) []string {
+	lines := parseLabelLines(data)
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
 }
 
 func metadataHasAssociatedFiles(m *ModelMetadata) bool {
@@ -418,7 +683,10 @@ func parseTensorMetadataList(sg fbTable, slot, depth int) ([]TensorMetadata, err
 		if out[i].Description, err = tbl.stringField(1); err != nil {
 			return nil, err
 		}
-		if out[i].Normalization, err = parseNormalization(tbl, 4, depth+1); err != nil {
+		if out[i].Content, err = parseContentProperties(tbl, 3, depth+1); err != nil {
+			return nil, err
+		}
+		if out[i].Normalization, out[i].ScoreThresholding, err = parseProcessUnits(tbl, 4, depth+1); err != nil {
 			return nil, err
 		}
 		if out[i].AssociatedFiles, err = parseAssociatedFiles(tbl, 6, depth+1); err != nil {
@@ -428,40 +696,151 @@ func parseTensorMetadataList(sg fbTable, slot, depth int) ([]TensorMetadata, err
 	return out, nil
 }
 
-func parseNormalization(tm fbTable, slot, depth int) (*NormalizationStats, error) {
-	units, err := tm.tableVec(slot, depth)
-	if err != nil {
+func parseContentProperties(tm fbTable, slot, depth int) (*ContentProperties, error) {
+	contentTbl, hasContent, err := tm.tableField(slot, depth)
+	if err != nil || !hasContent {
 		return nil, err
 	}
-	for _, pu := range units {
-		optType, ok, pErr := pu.uint8Field(0)
-		if pErr != nil {
-			return nil, pErr
+	propType, ok, tErr := contentTbl.uint8Field(0)
+	if tErr != nil {
+		return nil, tErr
+	}
+	if !ok || ContentType(propType) == ContentNone {
+		return nil, nil
+	}
+	cp := &ContentProperties{Type: ContentType(propType)}
+	switch cp.Type {
+	case ContentFeature:
+		return cp, nil
+	case ContentImage:
+		imgTbl, hasImg, iErr := contentTbl.tableField(1, depth+1)
+		if iErr != nil || !hasImg {
+			return cp, iErr
 		}
-		if !ok || optType != 1 { // 1 = ProcessUnitOptions_NormalizationOptions
-			continue
+		cs, _, csErr := imgTbl.uint8Field(0)
+		if csErr != nil {
+			return nil, csErr
 		}
-		normTbl, hasOpts, oErr := pu.tableField(1, depth+1)
-		if oErr != nil {
-			return nil, oErr
-		}
-		if !hasOpts {
-			continue
-		}
-		mean, mErr := normTbl.float32Vec(0)
-		if mErr != nil {
-			return nil, mErr
-		}
-		std, sErr := normTbl.float32Vec(1)
+		imgProps := &ImageProperties{ColorSpace: ColorSpaceType(cs)}
+		szTbl, hasSz, sErr := imgTbl.tableField(1, depth+2)
 		if sErr != nil {
 			return nil, sErr
 		}
-		return &NormalizationStats{
-			Mean: mean,
-			Std:  std,
-		}, nil
+		if hasSz {
+			w, _, wErr := szTbl.uint32Field(0)
+			if wErr != nil {
+				return nil, wErr
+			}
+			h, _, hErr := szTbl.uint32Field(1)
+			if hErr != nil {
+				return nil, hErr
+			}
+			imgProps.DefaultSize = &ImageSize{Width: w, Height: h}
+		}
+		cp.Image = imgProps
+	case ContentBoundingBox:
+		bbTbl, hasBB, bErr := contentTbl.tableField(1, depth+1)
+		if bErr != nil || !hasBB {
+			return cp, bErr
+		}
+		idx, iErr := bbTbl.uint32Vec(0)
+		if iErr != nil {
+			return nil, iErr
+		}
+		bbType, _, btErr := bbTbl.uint8Field(1)
+		if btErr != nil {
+			return nil, btErr
+		}
+		coordType, _, ctErr := bbTbl.uint8Field(2)
+		if ctErr != nil {
+			return nil, ctErr
+		}
+		cp.BoundingBox = &BoundingBoxProperties{
+			Index:          idx,
+			Type:           BoundingBoxType(bbType),
+			CoordinateType: CoordinateType(coordType),
+		}
+	case ContentAudio:
+		audTbl, hasAud, aErr := contentTbl.tableField(1, depth+1)
+		if aErr != nil || !hasAud {
+			return cp, aErr
+		}
+		sr, _, srErr := audTbl.uint32Field(0)
+		if srErr != nil {
+			return nil, srErr
+		}
+		ch, _, chErr := audTbl.uint32Field(1)
+		if chErr != nil {
+			return nil, chErr
+		}
+		cp.Audio = &AudioProperties{
+			SampleRate: sr,
+			Channels:   ch,
+		}
 	}
-	return nil, nil
+	return cp, nil
+}
+
+func parseProcessUnits(tm fbTable, slot, depth int) (*NormalizationStats, *ScoreThresholding, error) {
+	units, err := tm.tableVec(slot, depth)
+	if err != nil {
+		return nil, nil, err
+	}
+	var (
+		norm   *NormalizationStats
+		thresh *ScoreThresholding
+	)
+	for _, pu := range units {
+		optType, ok, pErr := pu.uint8Field(0)
+		if pErr != nil {
+			return nil, nil, pErr
+		}
+		if !ok {
+			continue
+		}
+		switch optType {
+		case 1: // ProcessUnitOptions_NormalizationOptions
+			if norm != nil {
+				continue
+			}
+			normTbl, hasOpts, oErr := pu.tableField(1, depth+1)
+			if oErr != nil {
+				return nil, nil, oErr
+			}
+			if !hasOpts {
+				continue
+			}
+			mean, mErr := normTbl.float32Vec(0)
+			if mErr != nil {
+				return nil, nil, mErr
+			}
+			std, sErr := normTbl.float32Vec(1)
+			if sErr != nil {
+				return nil, nil, sErr
+			}
+			norm = &NormalizationStats{
+				Mean: mean,
+				Std:  std,
+			}
+		case 3: // ProcessUnitOptions_ScoreThresholdingOptions
+			if thresh != nil {
+				continue
+			}
+			threshTbl, hasOpts, oErr := pu.tableField(1, depth+1)
+			if oErr != nil {
+				return nil, nil, oErr
+			}
+			if !hasOpts {
+				continue
+			}
+			val, _, vErr := threshTbl.float32Field(0)
+			if vErr != nil {
+				return nil, nil, vErr
+			}
+			thresh = &ScoreThresholding{GlobalThreshold: val}
+		}
+	}
+	return norm, thresh, nil
 }
 
 func parseAssociatedFiles(parent fbTable, slot, depth int) ([]AssociatedFile, error) {
@@ -624,29 +1003,66 @@ func (t fbTable) stringField(slot int) (string, error) {
 	return string(t.fb.b[dataStart : dataStart+strLen]), nil
 }
 
-func (t fbTable) float32Vec(slot int) ([]float32, error) {
+func (t fbTable) uint32Field(slot int) (uint32, bool, error) {
 	pos, ok, err := t.fieldPos(slot, 4)
 	if err != nil || !ok {
-		return nil, err
+		return 0, ok, err
+	}
+	return binary.LittleEndian.Uint32(t.fb.b[pos : pos+4]), true, nil
+}
+
+func (t fbTable) float32Field(slot int) (float32, bool, error) {
+	v, ok, err := t.uint32Field(slot)
+	if err != nil || !ok {
+		return 0, ok, err
+	}
+	return math.Float32frombits(v), true, nil
+}
+
+func (t fbTable) vecHeader4(slot int, kind string) (dataStart int64, count int, ok bool, err error) {
+	pos, ok, err := t.fieldPos(slot, 4)
+	if err != nil || !ok {
+		return 0, 0, false, err
 	}
 	vecPos, err := t.fb.uoffsetTarget(pos)
 	if err != nil {
-		return nil, err
+		return 0, 0, false, err
 	}
 	n := int64(len(t.fb.b))
 	if vecPos+4 > n {
-		return nil, fbError(fmt.Sprintf("float vector header at %d out of bounds (len=%d)", vecPos, n))
+		return 0, 0, false, fbError(fmt.Sprintf("%s vector header at %d out of bounds (len=%d)", kind, vecPos, n))
 	}
-	count := int64(binary.LittleEndian.Uint32(t.fb.b[vecPos : vecPos+4]))
-	dataStart := vecPos + 4
-	if count > (n-dataStart)/4 {
-		return nil, fbError(fmt.Sprintf("float vector count %d at %d exceeds buffer (len=%d)", count, dataStart, n))
+	cnt := int64(binary.LittleEndian.Uint32(t.fb.b[vecPos : vecPos+4]))
+	start := vecPos + 4
+	if cnt > (n-start)/4 {
+		return 0, 0, false, fbError(fmt.Sprintf("%s vector count %d at %d exceeds buffer (len=%d)", kind, cnt, start, n))
 	}
-	if count == 0 {
-		return nil, nil
+	if cnt == 0 {
+		return start, 0, false, nil
 	}
-	out := make([]float32, int(count))
-	for i := range int(count) {
+	return start, int(cnt), true, nil
+}
+
+func (t fbTable) uint32Vec(slot int) ([]uint32, error) {
+	dataStart, count, ok, err := t.vecHeader4(slot, "uint32")
+	if err != nil || !ok {
+		return nil, err
+	}
+	out := make([]uint32, count)
+	for i := range count {
+		off := dataStart + int64(i)*4
+		out[i] = binary.LittleEndian.Uint32(t.fb.b[off : off+4])
+	}
+	return out, nil
+}
+
+func (t fbTable) float32Vec(slot int) ([]float32, error) {
+	dataStart, count, ok, err := t.vecHeader4(slot, "float32")
+	if err != nil || !ok {
+		return nil, err
+	}
+	out := make([]float32, count)
+	for i := range count {
 		off := dataStart + int64(i)*4
 		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(t.fb.b[off : off+4]))
 	}

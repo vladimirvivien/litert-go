@@ -46,7 +46,7 @@ func TestLiveRunWithOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Engine.Run(WithRunOptions): %v", err)
 	}
-	res, err := litert.FirstSlice[float32](out)
+	res, err := out.FirstSlice[float32]()
 	if err != nil || math.Abs(float64(res[0]-expected)) > 1e-4 {
 		t.Fatalf("Engine.Run(WithRunOptions) got %v, err=%v", res[0], err)
 	}
@@ -58,14 +58,14 @@ func TestLiveRunWithOptions(t *testing.T) {
 	}
 	defer func() { _ = runner.Close() }()
 
-	if wErr := litert.WriteSlice(runner.Input(0), inData); wErr != nil {
+	if wErr := runner.Input(0).WriteSlice(inData); wErr != nil {
 		t.Fatal(wErr)
 	}
 	for _, ro := range []*litert.Options{runOpts, nil} {
 		if rErr := runner.RunWithOptions(ctx, ro); rErr != nil {
 			t.Fatalf("runner.RunWithOptions(%v): %v", ro != nil, rErr)
 		}
-		if rdErr := litert.ReadSliceInto(runner.Output(0), outData); rdErr != nil {
+		if rdErr := runner.Output(0).ReadSliceInto(outData); rdErr != nil {
 			t.Fatal(rdErr)
 		}
 		if math.Abs(float64(outData[0]-expected)) > 1e-4 {
@@ -81,7 +81,7 @@ func TestLiveRunWithOptions(t *testing.T) {
 				t.Fatalf("Output.Wait: %v", wErr)
 			}
 		}
-		if rdErr := litert.ReadSliceInto(runner.Output(0), outData); rdErr != nil {
+		if rdErr := runner.Output(0).ReadSliceInto(outData); rdErr != nil {
 			t.Fatal(rdErr)
 		}
 		if math.Abs(float64(outData[0]-expected)) > 1e-4 {
@@ -105,7 +105,7 @@ func TestLiveRunWithOptions(t *testing.T) {
 	}
 
 	// Verify 0 allocs/op on Runner.RunWithOptions.
-	if wErr := litert.WriteSlice(runner.Input(0), inData); wErr != nil {
+	if wErr := runner.Input(0).WriteSlice(inData); wErr != nil {
 		t.Fatal(wErr)
 	}
 	var allocErr error
@@ -194,13 +194,13 @@ func TestLiveRunnerPoolConcurrentAndDynamic(t *testing.T) {
 				switch (g + iter) % 3 {
 				case 0:
 					if dErr := pool.Do(ctx, func(r *litert.Runner) error {
-						if wErr := litert.WriteSlice(r.Input(0), in); wErr != nil {
+						if wErr := r.Input(0).WriteSlice(in); wErr != nil {
 							return wErr
 						}
 						if runErr := r.Run(ctx); runErr != nil {
 							return runErr
 						}
-						return litert.ReadSliceInto(r.Output(0), out)
+						return r.Output(0).ReadSliceInto(out)
 					}); dErr != nil {
 						t.Errorf("worker %d Do[%d]: %v", g, iter, dErr)
 						return
@@ -211,9 +211,9 @@ func TestLiveRunnerPoolConcurrentAndDynamic(t *testing.T) {
 						t.Errorf("worker %d Acquire[%d]: %v", g, iter, aErr)
 						return
 					}
-					wErr := litert.WriteSlice(r.Input(0), in)
+					wErr := r.Input(0).WriteSlice(in)
 					runErr := r.RunWithOptions(ctx, runOpts)
-					rdErr := litert.ReadSliceInto(r.Output(0), out)
+					rdErr := r.Output(0).ReadSliceInto(out)
 					pool.Release(r)
 					if wErr != nil || runErr != nil || rdErr != nil {
 						t.Errorf("worker %d manual[%d]: w=%v r=%v rd=%v", g, iter, wErr, runErr, rdErr)
@@ -225,7 +225,7 @@ func TestLiveRunnerPoolConcurrentAndDynamic(t *testing.T) {
 						t.Errorf("worker %d Run[%d]: %v", g, iter, rErr)
 						return
 					}
-					sl, sErr := litert.FirstSlice[float32](resOut)
+					sl, sErr := resOut.FirstSlice[float32]()
 					if sErr != nil {
 						t.Errorf("worker %d FirstSlice[%d]: %v", g, iter, sErr)
 						return
@@ -308,7 +308,7 @@ func TestLiveRunnerPoolConcurrentAndDynamic(t *testing.T) {
 					t.Errorf("dyn worker %d iter %d (%v): %v", g, iter, sh, dErr)
 					return
 				}
-				resTen, rtErr := litert.FirstTensor[float32](dOut)
+				resTen, rtErr := dOut.FirstTensor[float32]()
 				if rtErr != nil || !resTen.Shape.Equal(sh) || resTen.Data[n-1] != tA.Data[n-1]+tB.Data[n-1] {
 					t.Errorf("dyn worker %d iter %d unexpected result shape=%v err=%v", g, iter, resTen.Shape, rtErr)
 					return
@@ -374,7 +374,7 @@ func BenchmarkRunnerPool(b *testing.B) {
 							b.Error(aErr)
 							return
 						}
-						if wErr := litert.WriteSlice(r.Input(0), inData); wErr != nil {
+						if wErr := r.Input(0).WriteSlice(inData); wErr != nil {
 							pool.Release(r)
 							b.Error(wErr)
 							return
@@ -384,7 +384,7 @@ func BenchmarkRunnerPool(b *testing.B) {
 							b.Error(runErr)
 							return
 						}
-						if rdErr := litert.ReadSliceInto(r.Output(0), outData); rdErr != nil {
+						if rdErr := r.Output(0).ReadSliceInto(outData); rdErr != nil {
 							pool.Release(r)
 							b.Error(rdErr)
 							return
@@ -435,7 +435,7 @@ func TestLiveOpenFD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenFD Engine.Run: %v", err)
 	}
-	res, err := litert.FirstSlice[float32](out)
+	res, err := out.FirstSlice[float32]()
 	if err != nil || math.Abs(float64(res[0]-expected)) > 1e-4 {
 		t.Fatalf("OpenFD output=%v, err=%v (want ~%v)", res, err, expected)
 	}

@@ -384,6 +384,26 @@ func (p *RunnerPool) Available() int {
 	return len(p.avail)
 }
 
+// Signature returns the signature metadata shared by the pool, or nil if closed.
+func (p *RunnerPool) Signature() *Signature {
+	if p == nil || p.closed.Load() {
+		return nil
+	}
+	return p.sig
+}
+
+// ParsedMetadata reads and parses the embedded "TFLITE_METADATA" FlatBuffer
+// from the pool's underlying model.
+func (p *RunnerPool) ParsedMetadata() (*ModelMetadata, error) {
+	if p == nil || p.closed.Load() {
+		return nil, ErrClosed
+	}
+	if p.eng == nil {
+		return nil, ErrClosed
+	}
+	return p.eng.ParsedMetadata()
+}
+
 // Close stops accepting new acquisitions, waits until every leased Runner is
 // returned via Release, and destroys every slot's Runner and CompiledModel.
 func (p *RunnerPool) Close() error {

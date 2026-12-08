@@ -63,7 +63,7 @@ func run() error {
 		return err
 	}
 
-	res, err := litert.FirstSlice[float32](outputs)
+	res, err := outputs.FirstSlice[float32]()
 	if err != nil {
 		return err
 	}

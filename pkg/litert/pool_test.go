@@ -272,8 +272,11 @@ func TestRunnerPoolGuardsLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("nilPool.Close: %v", err)
 	}
 	nilPool.Release(nil)
-	if nilPool.Size() != 0 || nilPool.Available() != 0 {
-		t.Fatalf("nilPool Size/Available should be 0")
+	if nilPool.Size() != 0 || nilPool.Available() != 0 || nilPool.Signature() != nil {
+		t.Fatalf("nilPool Size/Available/Signature should be zero")
+	}
+	if _, err := nilPool.ParsedMetadata(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nilPool.ParsedMetadata: expected ErrClosed, got %v", err)
 	}
 	if _, err := nilPool.Acquire(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("nilPool.Acquire: expected ErrClosed, got %v", err)
@@ -286,6 +289,9 @@ func TestRunnerPoolGuardsLifecycleAndRollback(t *testing.T) {
 	}
 	if _, err := (&Engine{}).NewRunnerPool(2); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed Engine.NewRunnerPool: expected ErrClosed, got %v", err)
+	}
+	if err := (&Engine{}).Do(ctx, func(*Runner) error { return nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed Engine.Do: expected ErrClosed, got %v", err)
 	}
 
 	// Partial initialization rollback on 3rd slot compile failure.
@@ -317,7 +323,7 @@ func TestRunnerPoolGuardsLifecycleAndRollback(t *testing.T) {
 		_ = engDyn.Close()
 		t.Fatalf("dynPool.Run: %v", err)
 	}
-	if got, fsErr := FirstSlice[float32](dynOut); fsErr != nil || len(got) != 1 || got[0] != 42.5 {
+	if got, fsErr := dynOut.FirstSlice[float32](); fsErr != nil || len(got) != 1 || got[0] != 42.5 {
 		_ = engDyn.Close()
 		t.Fatalf("dynPool.Run output = %v, %v", got, fsErr)
 	}
@@ -335,9 +341,42 @@ func TestRunnerPoolGuardsLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("size=0: expected ErrInvalidArgument, got %v", zErr)
 	}
 
+	if err = eng.Do(ctx, nil); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Engine.Do(nil): expected ErrInvalidArgument, got %v", err)
+	}
+	canceledCtx, cancelFn := context.WithCancel(ctx)
+	cancelFn()
+	if err = eng.Do(canceledCtx, func(*Runner) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Engine.Do(canceled): expected Canceled, got %v", err)
+	}
+	if err = eng.Do(ctx, func(r *Runner) error {
+		if r.Signature() == nil || r.Signature().Key() != "main" {
+			t.Fatalf("Runner.Signature() = %v, want main", r.Signature())
+		}
+		if wErr := r.Input(0).WriteSlice([]float32{1.0}); wErr != nil {
+			return wErr
+		}
+		if runErr := r.Run(ctx); runErr != nil {
+			return runErr
+		}
+		got, rErr := r.Output(0).ReadSlice[float32]()
+		if rErr != nil || len(got) != 1 || got[0] != 42.5 {
+			t.Fatalf("Engine.Do ReadSlice = %v, %v", got, rErr)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Engine.Do success path: %v", err)
+	}
+	if h.buffersLive.Load() != 0 {
+		t.Fatalf("Engine.Do leaked buffers: %d", h.buffersLive.Load())
+	}
+
 	pool, err := eng.NewRunnerPool(2)
 	if err != nil {
 		t.Fatalf("NewRunnerPool: %v", err)
+	}
+	if pool.Signature() == nil || pool.Signature().Key() != "main" {
+		t.Fatalf("pool.Signature() = %v, want main", pool.Signature())
 	}
 	if pool.Size() != 2 || pool.Available() != 2 {
 		t.Fatalf("Size=%d Avail=%d, want 2/2", pool.Size(), pool.Available())

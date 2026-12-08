@@ -89,7 +89,7 @@ func run() error {
 			return fmt.Errorf("run frame %d: %w", frameIdx, rErr)
 		}
 		if outSpec.Type.ElementType == litert.ElementFloat32 {
-			if rdErr := litert.ReadSliceInto(runner.Output(0), outFloat); rdErr != nil {
+			if rdErr := runner.Output(0).ReadSliceInto(outFloat); rdErr != nil {
 				return rdErr
 			}
 		}
@@ -119,19 +119,19 @@ func writePreprocessed(buf *litert.TensorBuffer, img image.Image, cfg vision.Con
 		if err != nil {
 			return err
 		}
-		return litert.WriteSlice(buf, data)
+		return buf.WriteSlice(data)
 	case litert.ElementInt8:
 		data, _, err := vision.PreprocessInt8(img, cfg)
 		if err != nil {
 			return err
 		}
-		return litert.WriteSlice(buf, data)
+		return buf.WriteSlice(data)
 	case litert.ElementFloat32:
 		data, _, err := vision.PreprocessFloat32(img, cfg)
 		if err != nil {
 			return err
 		}
-		return litert.WriteSlice(buf, data)
+		return buf.WriteSlice(data)
 	default:
 		return fmt.Errorf("unsupported input element type %s", dtype)
 	}

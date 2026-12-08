@@ -345,22 +345,22 @@ func answerDocument(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		if err := litert.WriteSlice(bufs.inputIDs, feat.inputIDs); err != nil {
+		if err := bufs.inputIDs.WriteSlice(feat.inputIDs); err != nil {
 			return nil, fmt.Errorf("write input_ids (window %d): %w", winIdx, err)
 		}
-		if err := litert.WriteSlice(bufs.inputMask, feat.inputMask); err != nil {
+		if err := bufs.inputMask.WriteSlice(feat.inputMask); err != nil {
 			return nil, fmt.Errorf("write input_mask (window %d): %w", winIdx, err)
 		}
-		if err := litert.WriteSlice(bufs.segmentIDs, feat.segmentIDs); err != nil {
+		if err := bufs.segmentIDs.WriteSlice(feat.segmentIDs); err != nil {
 			return nil, fmt.Errorf("write segment_ids (window %d): %w", winIdx, err)
 		}
 		if err := runner.Run(ctx); err != nil {
 			return nil, fmt.Errorf("run inference (window %d): %w", winIdx, err)
 		}
-		if err := litert.ReadSliceInto(bufs.startLogits, startLogits); err != nil {
+		if err := bufs.startLogits.ReadSliceInto(startLogits); err != nil {
 			return nil, fmt.Errorf("read start_logits (window %d): %w", winIdx, err)
 		}
-		if err := litert.ReadSliceInto(bufs.endLogits, endLogits); err != nil {
+		if err := bufs.endLogits.ReadSliceInto(endLogits); err != nil {
 			return nil, fmt.Errorf("read end_logits (window %d): %w", winIdx, err)
 		}
 		candidates = append(candidates,

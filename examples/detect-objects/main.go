@@ -94,21 +94,21 @@ func run() error {
 	if len(outSpecs) < 3 {
 		return fmt.Errorf("expected >= 3 detection output tensors, got %d", len(outSpecs))
 	}
-	boxes, err := litert.OutputSlice[float32](outputs, outSpecs[0].Name)
+	boxes, err := outputs.Slice[float32](outSpecs[0].Name)
 	if err != nil {
 		return err
 	}
-	classes, err := litert.OutputSlice[float32](outputs, outSpecs[1].Name)
+	classes, err := outputs.Slice[float32](outSpecs[1].Name)
 	if err != nil {
 		return err
 	}
-	scores, err := litert.OutputSlice[float32](outputs, outSpecs[2].Name)
+	scores, err := outputs.Slice[float32](outSpecs[2].Name)
 	if err != nil {
 		return err
 	}
 	numDet := len(scores)
 	if len(outSpecs) >= 4 {
-		if cnt, cErr := litert.OutputSlice[float32](outputs, outSpecs[3].Name); cErr == nil && len(cnt) > 0 {
+		if cnt, cErr := outputs.Slice[float32](outSpecs[3].Name); cErr == nil && len(cnt) > 0 {
 			numDet = min(numDet, int(cnt[0]))
 		}
 	}

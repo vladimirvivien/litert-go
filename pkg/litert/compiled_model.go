@@ -18,6 +18,7 @@ type CompiledModel struct {
 	syms             *capi.Symbols
 	handle           uintptr
 	env              *Environment
+	model            *Model
 	sigs             []*Signature
 	defaultSig       *Signature
 	externalPins     []*pinnedHostRef
@@ -60,6 +61,7 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 		syms:   env.syms,
 		handle: handle,
 		env:    env,
+		model:  model,
 	}
 	if opts != nil && len(opts.externalPins) > 0 {
 		cm.externalPins = make([]*pinnedHostRef, len(opts.externalPins))

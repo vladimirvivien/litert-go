@@ -101,7 +101,7 @@ func run() error {
 	defer closeBufs(inBufs)
 
 	for i, buf := range inBufs {
-		wErr := litert.ViewWrite(buf, func(vals []float32) error {
+		wErr := buf.ViewWrite(func(vals []float32) error {
 			for k := range vals {
 				vals[k] = float32((i+1)*10 + k)
 			}
@@ -131,7 +131,7 @@ func run() error {
 	}
 
 	var outVals []float32
-	if err := litert.ViewRead(outBufs[0], func(vals []float32) error {
+	if err := outBufs[0].ViewRead(func(vals []float32) error {
 		outVals = slices.Clone(vals)
 		return nil
 	}); err != nil {

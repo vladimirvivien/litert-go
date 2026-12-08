@@ -17,10 +17,11 @@ import (
 )
 
 type fbSlotSpec struct {
-	slot  int
-	width int // 1 (uint8/int8) or 4 (uoffset)
-	u8    uint8
-	build func() int
+	slot   int
+	width  int // 1 (uint8/int8) or 4 (uoffset or inline uint32/float32)
+	u8     uint8
+	fixed4 *[4]byte
+	build  func() int
 }
 
 type testFBBuilder struct {
@@ -63,6 +64,26 @@ func (b *testFBBuilder) addString(s string) int {
 	b.buf = binary.LittleEndian.AppendUint32(b.buf, uint32(len(s)))
 	b.buf = append(b.buf, s...)
 	b.buf = append(b.buf, 0)
+	return pos
+}
+
+func (b *testFBBuilder) uint32Slot(slot int, val uint32) fbSlotSpec {
+	var raw [4]byte
+	binary.LittleEndian.PutUint32(raw[:], val)
+	return fbSlotSpec{slot: slot, width: 4, fixed4: &raw}
+}
+
+func (b *testFBBuilder) float32Slot(slot int, val float32) fbSlotSpec {
+	return b.uint32Slot(slot, math.Float32bits(val))
+}
+
+func (b *testFBBuilder) addUint32Vec(vals []uint32) int {
+	b.align(4)
+	pos := len(b.buf)
+	b.buf = binary.LittleEndian.AppendUint32(b.buf, uint32(len(vals)))
+	for _, v := range vals {
+		b.buf = binary.LittleEndian.AppendUint32(b.buf, v)
+	}
 	return pos
 }
 
@@ -116,6 +137,10 @@ func (b *testFBBuilder) addTable(numSlots int, fields []fbSlotSpec) int {
 		b.putU16(vtablePos+4+2*f.slot, uint16(relOff))
 		if f.width == 1 {
 			b.buf = append(b.buf, f.u8)
+			continue
+		}
+		if f.fixed4 != nil {
+			b.buf = append(b.buf, f.fixed4[:]...)
 			continue
 		}
 		fieldPos := len(b.buf)
@@ -201,14 +226,51 @@ func TestParseModelMetadataFull(t *testing.T) {
 													b.stringSlot(0, "image"),
 													b.stringSlot(1, "RGB input image"),
 													{
+														slot:  3,
+														width: 4,
+														build: func() int {
+															return b.addTable(2, []fbSlotSpec{
+																{slot: 0, width: 1, u8: uint8(litert.ContentImage)},
+																{
+																	slot:  1,
+																	width: 4,
+																	build: func() int {
+																		return b.addTable(2, []fbSlotSpec{
+																			{slot: 0, width: 1, u8: uint8(litert.ColorSpaceRGB)},
+																			{
+																				slot:  1,
+																				width: 4,
+																				build: func() int {
+																					return b.addTable(2, []fbSlotSpec{
+																						b.uint32Slot(0, 224),
+																						b.uint32Slot(1, 224),
+																					})
+																				},
+																			},
+																		})
+																	},
+																},
+															})
+														},
+													},
+													{
 														slot:  4,
 														width: 4,
 														build: func() int {
 															return b.addTableVec([]func() int{
 																func() int {
-																	// Non-normalization ProcessUnit (ScoreThresholdingOptions = 3)
+																	// ScoreThresholdingOptions = 3
 																	return b.addTable(2, []fbSlotSpec{
 																		{slot: 0, width: 1, u8: 3},
+																		{
+																			slot:  1,
+																			width: 4,
+																			build: func() int {
+																				return b.addTable(1, []fbSlotSpec{
+																					b.float32Slot(0, 0.35),
+																				})
+																			},
+																		},
 																	})
 																},
 																func() int {
@@ -317,6 +379,20 @@ func TestParseModelMetadataFull(t *testing.T) {
 	norm := meta.Inputs[0].Normalization
 	if norm == nil || !slices.Equal(norm.Mean, []float32{127.5, 127.5, 127.5}) || !slices.Equal(norm.Std, []float32{127.5, 127.5, 127.5}) {
 		t.Fatalf("unexpected Normalization: %+v", norm)
+	}
+	if gotNorm, ok := meta.InputNormalization(0); !ok || gotNorm != norm {
+		t.Fatalf("InputNormalization(0) = %v, %v", gotNorm, ok)
+	}
+	if _, ok := meta.InputNormalization(9); ok {
+		t.Fatal("InputNormalization(9) should be false")
+	}
+	cp := meta.Inputs[0].Content
+	if cp == nil || cp.Type != litert.ContentImage || cp.Image == nil || cp.Image.ColorSpace != litert.ColorSpaceRGB ||
+		cp.Image.DefaultSize == nil || cp.Image.DefaultSize.Width != 224 || cp.Image.DefaultSize.Height != 224 {
+		t.Fatalf("unexpected input ContentProperties: %+v", cp)
+	}
+	if meta.Inputs[0].ScoreThresholding == nil || meta.Inputs[0].ScoreThresholding.GlobalThreshold != 0.35 {
+		t.Fatalf("unexpected ScoreThresholding: %+v", meta.Inputs[0].ScoreThresholding)
 	}
 	inFiles := meta.Inputs[0].AssociatedFiles
 	if len(inFiles) != 3 ||
@@ -649,7 +725,7 @@ func TestModelAndEngineAssociatedFilesLive(t *testing.T) {
 			if rErr != nil {
 				t.Fatalf("Run: %v", rErr)
 			}
-			got, sErr := litert.FirstSlice[float32](out)
+			got, sErr := out.FirstSlice[float32]()
 			if sErr != nil || math.Abs(float64(got[0]-0.6)) > 1e-4 {
 				t.Fatalf("unexpected Run output: got=%v err=%v", got[0], sErr)
 			}
@@ -674,6 +750,245 @@ func TestModelAndEngineAssociatedFilesLive(t *testing.T) {
 			if _, pmErr := eng.ParsedMetadata(); !errors.Is(pmErr, litert.ErrNotFound) {
 				t.Fatalf("model without TFLITE_METADATA: want ErrNotFound, got %v", pmErr)
 			}
+			if _, lblErr := eng.Labels(); !errors.Is(lblErr, litert.ErrNotFound) {
+				t.Fatalf("Engine.Labels without TFLITE_METADATA: want ErrNotFound, got %v", lblErr)
+			}
 		})
+	}
+}
+
+func TestParseContentPropertiesAndMetadataHelpers(t *testing.T) {
+	b := newTestFBBuilder()
+	flatbuf := b.finish(func() int {
+		return b.addTable(4, []fbSlotSpec{
+			b.stringSlot(0, "detector_audio"),
+			{
+				slot:  3,
+				width: 4,
+				build: func() int {
+					return b.addTableVec([]func() int{
+						func() int {
+							return b.addTable(4, []fbSlotSpec{
+								{
+									slot:  2,
+									width: 4,
+									build: func() int {
+										return b.addTableVec([]func() int{
+											func() int {
+												// AudioProperties
+												return b.addTable(4, []fbSlotSpec{
+													b.stringSlot(0, "waveform"),
+													{
+														slot:  3,
+														width: 4,
+														build: func() int {
+															return b.addTable(2, []fbSlotSpec{
+																{slot: 0, width: 1, u8: uint8(litert.ContentAudio)},
+																{
+																	slot:  1,
+																	width: 4,
+																	build: func() int {
+																		return b.addTable(2, []fbSlotSpec{
+																			b.uint32Slot(0, 16000),
+																			b.uint32Slot(1, 1),
+																		})
+																	},
+																},
+															})
+														},
+													},
+												})
+											},
+											func() int {
+												// FeatureProperties
+												return b.addTable(4, []fbSlotSpec{
+													b.stringSlot(0, "features"),
+													{
+														slot:  3,
+														width: 4,
+														build: func() int {
+															return b.addTable(2, []fbSlotSpec{
+																{slot: 0, width: 1, u8: uint8(litert.ContentFeature)},
+															})
+														},
+													},
+												})
+											},
+										})
+									},
+								},
+								{
+									slot:  3,
+									width: 4,
+									build: func() int {
+										return b.addTableVec([]func() int{
+											func() int {
+												// BoundingBoxProperties + ScoreThresholding
+												return b.addTable(7, []fbSlotSpec{
+													b.stringSlot(0, "boxes"),
+													{
+														slot:  3,
+														width: 4,
+														build: func() int {
+															return b.addTable(2, []fbSlotSpec{
+																{slot: 0, width: 1, u8: uint8(litert.ContentBoundingBox)},
+																{
+																	slot:  1,
+																	width: 4,
+																	build: func() int {
+																		return b.addTable(3, []fbSlotSpec{
+																			{slot: 0, width: 4, build: func() int { return b.addUint32Vec([]uint32{1, 0, 3, 2}) }},
+																			{slot: 1, width: 1, u8: uint8(litert.BoundingBoxBoundaries)},
+																			{slot: 2, width: 1, u8: uint8(litert.CoordinatePixel)},
+																		})
+																	},
+																},
+															})
+														},
+													},
+													{
+														slot:  4,
+														width: 4,
+														build: func() int {
+															return b.addTableVec([]func() int{
+																func() int {
+																	return b.addTable(2, []fbSlotSpec{
+																		{slot: 0, width: 1, u8: 3},
+																		{
+																			slot:  1,
+																			width: 4,
+																			build: func() int {
+																				return b.addTable(1, []fbSlotSpec{
+																					b.float32Slot(0, 0.5),
+																				})
+																			},
+																		},
+																	})
+																},
+															})
+														},
+													},
+													{
+														slot:  6,
+														width: 4,
+														build: func() int {
+															return b.addTableVec([]func() int{
+																func() int { return b.addAssocFile("labels.txt", "", 2, "") },
+															})
+														},
+													},
+												})
+											},
+										})
+									},
+								},
+							})
+						},
+					})
+				},
+			},
+		})
+	})
+
+	meta, err := litert.ParseModelMetadata(flatbuf)
+	if err != nil {
+		t.Fatalf("ParseModelMetadata: %v", err)
+	}
+	if got := meta.Inputs[0].Content; got == nil || got.Type != litert.ContentAudio || got.Audio == nil || got.Audio.SampleRate != 16000 || got.Audio.Channels != 1 {
+		t.Fatalf("unexpected AudioProperties: %+v", got)
+	}
+	if got := meta.Inputs[1].Content; got == nil || got.Type != litert.ContentFeature || got.Type.String() != "FEATURE" {
+		t.Fatalf("unexpected FeatureProperties: %+v", got)
+	}
+	bb := meta.Outputs[0].Content
+	if bb == nil || bb.Type != litert.ContentBoundingBox || bb.BoundingBox == nil ||
+		!slices.Equal(bb.BoundingBox.Index, []uint32{1, 0, 3, 2}) ||
+		bb.BoundingBox.Type != litert.BoundingBoxBoundaries ||
+		bb.BoundingBox.CoordinateType != litert.CoordinatePixel {
+		t.Fatalf("unexpected BoundingBoxProperties: %+v", bb)
+	}
+	if meta.Outputs[0].ScoreThresholding == nil || meta.Outputs[0].ScoreThresholding.GlobalThreshold != 0.5 {
+		t.Fatalf("unexpected output ScoreThresholding: %+v", meta.Outputs[0].ScoreThresholding)
+	}
+
+	// Query helpers before and after hydrating associated file data.
+	if _, ok := meta.Labels(); ok {
+		t.Fatal("expected Labels() false before hydration")
+	}
+	meta.Outputs[0].AssociatedFiles[0].Data = []byte(" person \r\n car\n")
+	labels, ok := meta.OutputLabels(0)
+	if !ok || !slices.Equal(labels, []string{"person", "car"}) {
+		t.Fatalf("OutputLabels(0) = %q, %v", labels, ok)
+	}
+	if allLabels, ok := meta.Labels(); !ok || !slices.Equal(allLabels, []string{"person", "car"}) {
+		t.Fatalf("Labels() = %q, %v", allLabels, ok)
+	}
+	if af, ok := meta.AssociatedFileByType("TENSOR_AXIS_LABELS"); !ok || af.Name != "labels.txt" {
+		t.Fatalf("AssociatedFileByType = %+v, %v", af, ok)
+	}
+	if _, ok := meta.AssociatedFileByType("VOCABULARY"); ok {
+		t.Fatal("unexpected VOCABULARY match")
+	}
+
+	// Stringer coverage.
+	if litert.ColorSpaceGrayscale.String() != "GRAYSCALE" ||
+		litert.BoundingBoxUpperLeft.String() != "UPPER_LEFT" ||
+		litert.CoordinateRatio.String() != "RATIO" ||
+		litert.ContentImage.String() != "IMAGE" {
+		t.Fatal("unexpected metadata enum String() values")
+	}
+}
+
+func TestParseModelMetadataMalformedUint32Vec(t *testing.T) {
+	b := newTestFBBuilder()
+	out := b.finish(func() int {
+		return b.addTable(4, []fbSlotSpec{
+			{
+				slot:  3,
+				width: 4,
+				build: func() int {
+					return b.addTableVec([]func() int{
+						func() int {
+							return b.addTable(4, []fbSlotSpec{
+								{
+									slot:  3,
+									width: 4,
+									build: func() int {
+										return b.addTableVec([]func() int{
+											func() int {
+												return b.addTable(4, []fbSlotSpec{
+													{
+														slot:  3,
+														width: 4,
+														build: func() int {
+															return b.addTable(2, []fbSlotSpec{
+																{slot: 0, width: 1, u8: uint8(litert.ContentBoundingBox)},
+																{
+																	slot:  1,
+																	width: 4,
+																	build: func() int {
+																		return b.addTable(1, []fbSlotSpec{
+																			{slot: 0, width: 4, build: func() int { return b.addUint32Vec([]uint32{1}) }},
+																		})
+																	},
+																},
+															})
+														},
+													},
+												})
+											},
+										})
+									},
+								},
+							})
+						},
+					})
+				},
+			},
+		})
+	})
+	binary.LittleEndian.PutUint32(out[len(out)-8:len(out)-4], 0x7fffffff)
+	if _, err := litert.ParseModelMetadata(out); !errors.Is(err, litert.ErrInvalidFlatbuffer) {
+		t.Fatalf("expected ErrInvalidFlatbuffer for corrupt uint32Vec, got %v", err)
 	}
 }

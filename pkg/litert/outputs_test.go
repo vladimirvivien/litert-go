@@ -54,27 +54,28 @@ func TestOutputsAndExtractors(t *testing.T) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 
-	gotSlice, err := OutputSlice[tensor.Float16](out, "scores")
+	gotSlice, err := out.Slice[tensor.Float16]("scores")
 	if err != nil || !slices.Equal(gotSlice, f16Vals) {
-		t.Fatalf("OutputSlice = %v, %v", gotSlice, err)
+		t.Fatalf("Outputs.Slice = %v, %v", gotSlice, err)
 	}
-	if _, wrongType := OutputSlice[float32](out, "scores"); !errors.Is(wrongType, ErrInvalidArgument) {
+	if _, wrongType := out.Slice[float32]("scores"); !errors.Is(wrongType, ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument on dtype mismatch, got %v", wrongType)
 	}
 
-	gotTen, err := OutputTensor[string](out, "labels")
+	gotTen, err := out.Tensor[string]("labels")
 	if err != nil || !gotTen.Shape.Equal(tensor.Shape{2}) || !slices.Equal(gotTen.Data, strVals) {
-		t.Fatalf("OutputTensor[string] = %+v, %v", gotTen, err)
+		t.Fatalf("Outputs.Tensor[string] = %+v, %v", gotTen, err)
 	}
-	if _, unrankedErr := OutputTensor[uint8](out, "raw"); !errors.Is(unrankedErr, ErrInvalidArgument) {
+	if _, unrankedErr := out.Tensor[uint8]("raw"); !errors.Is(unrankedErr, ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument on unranked output, got %v", unrankedErr)
 	}
 
 	// FirstSlice / FirstTensor reject multi-output or nil Outputs.
-	if _, err = FirstSlice[tensor.Float16](out); !errors.Is(err, ErrInvalidArgument) {
+	if _, err = out.FirstSlice[tensor.Float16](); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument on multi-output FirstSlice, got %v", err)
 	}
-	if _, err = FirstTensor[string](nil); !errors.Is(err, ErrInvalidArgument) {
+	var nilOut *Outputs
+	if _, err = nilOut.FirstTensor[string](); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("expected ErrInvalidArgument on nil FirstTensor, got %v", err)
 	}
 
@@ -84,11 +85,11 @@ func TestOutputsAndExtractors(t *testing.T) {
 			tensorType: TensorType{ElementType: ElementFloat32, Shape: tensor.Shape{1, 2}},
 		},
 	})
-	fs, err := FirstSlice[float32](single)
+	fs, err := single.FirstSlice[float32]()
 	if err != nil || !slices.Equal(fs, []float32{3, 4}) {
 		t.Fatalf("FirstSlice = %v, %v", fs, err)
 	}
-	ft, err := FirstTensor[float32](single)
+	ft, err := single.FirstTensor[float32]()
 	if err != nil || !ft.Shape.Equal(tensor.Shape{1, 2}) || !slices.Equal(ft.Data, []float32{3, 4}) {
 		t.Fatalf("FirstTensor = %+v, %v", ft, err)
 	}
