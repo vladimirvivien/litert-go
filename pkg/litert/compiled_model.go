@@ -115,7 +115,10 @@ func (c *CompiledModel) enrichStaticOutputShapes() {
 		if !needsEnrich {
 			return
 		}
-		layouts, err := c.OutputLayouts(s.index, false)
+		// Pass updateAllocation=true so runtimes that defer AllocateTensors
+		// until first layout update populate concrete post-allocation shapes
+		// and output buffer requirements for static-input graphs.
+		layouts, err := c.OutputLayouts(s.index, true)
 		if err != nil {
 			return
 		}
@@ -738,7 +741,8 @@ func (c *CompiledModel) CreateOutputBuffer(sig, output int) (*TensorBuffer, erro
 		return nil, &Error{Op: "CreateOutputBuffer", Sentinel: ErrIndexOOB, Msg: fmt.Sprintf("output index %d out of range", output)}
 	}
 	tt := cloneTensorType(s.outputs[output].Type)
-	if layouts, lErr := c.OutputLayouts(sig, c.resizedSigs[sig]); lErr == nil && output < len(layouts) && !layouts[output].Shape.IsDynamic() {
+	if layouts, lErr := c.OutputLayouts(sig, c.resizedSigs[sig]); lErr == nil && output < len(layouts) &&
+		!layouts[output].Shape.IsDynamic() && (len(layouts[output].Shape) > 0 || len(tt.Shape) == 0 || c.everResized[sig]) {
 		tt.Shape = layouts[output].Shape
 		tt.HasStrides = layouts[output].HasStrides
 		tt.Strides = layouts[output].Strides
@@ -794,7 +798,8 @@ func (c *CompiledModel) CreateOutputBuffers(sig int) ([]*TensorBuffer, error) {
 	bufs := make([]*TensorBuffer, len(s.outputs))
 	for i, sp := range s.outputs {
 		tt := cloneTensorType(sp.Type)
-		if i < len(layouts) && !layouts[i].Shape.IsDynamic() {
+		if i < len(layouts) && !layouts[i].Shape.IsDynamic() &&
+			(len(layouts[i].Shape) > 0 || len(tt.Shape) == 0 || c.everResized[sig]) {
 			tt.Shape = layouts[i].Shape
 			tt.HasStrides = layouts[i].HasStrides
 			tt.Strides = layouts[i].Strides

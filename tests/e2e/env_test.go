@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +14,7 @@ import (
 	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
 	"github.com/vladimirvivien/litert-go/pkg/loader"
+	"github.com/vladimirvivien/litert-go/pkg/modelfetch"
 )
 
 type modelSpec struct {
@@ -91,9 +90,9 @@ func cleanupE2EWorkspace() error {
 }
 
 // requireE2ERuntime ensures the LiteRT native runtime is initialized.
-// It uses LITERT_LIB when set, or auto-fetches LiteRT 2.4.1 into an ephemeral
-// temporary directory when LITERT_E2E=1. Otherwise the test is skipped so
-// offline unit test runs (`go test ./...`) remain fast and self-contained.
+// It uses LITERT_LIB when set, or fetches libfetch.LatestVersion into an
+// ephemeral temporary directory when LITERT_E2E=1. Otherwise the test is skipped
+// so offline unit test runs (`go test ./...`) remain fast and self-contained.
 func requireE2ERuntime(t *testing.T) string {
 	t.Helper()
 
@@ -118,7 +117,7 @@ func requireE2ERuntime(t *testing.T) string {
 			fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 
-			fetchedDir, fetchErr := libfetch.Fetch(fetchCtx, libfetch.WithDir(tmpDir))
+			fetchedDir, fetchErr := libfetch.Fetch(fetchCtx, libfetch.LatestVersion, libfetch.WithDir(tmpDir))
 			if fetchErr != nil {
 				e2eInitErr = fmt.Errorf("libfetch.Fetch: %w", fetchErr)
 				return
@@ -196,8 +195,15 @@ func downloadModel(t *testing.T, spec modelSpec) string {
 	dstDir := e2eModelsDir
 	e2eMu.Unlock()
 
-	dstPath := filepath.Join(dstDir, spec.name)
-	if err := fetchFileAtomic(t.Context(), spec.url, dstPath); err != nil {
+	dlCtx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	dstPath, err := modelfetch.Fetch(dlCtx, spec.url,
+		modelfetch.WithDir(dstDir),
+		modelfetch.WithFilename(spec.name),
+		modelfetch.WithTimeout(2*time.Minute),
+	)
+	if err != nil {
 		t.Fatalf("download model %q from %s: %v", spec.name, spec.url, err)
 	}
 
@@ -205,53 +211,4 @@ func downloadModel(t *testing.T, spec modelSpec) string {
 	e2eModels[spec.name] = dstPath
 	e2eMu.Unlock()
 	return dstPath
-}
-
-func fetchFileAtomic(ctx context.Context, rawURL, dstPath string) error {
-	dlCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 2 * time.Minute}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP status %s", resp.Status)
-	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".dl-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	success := false
-	defer func() {
-		if !success {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	written, copyErr := io.Copy(tmp, resp.Body)
-	closeErr := tmp.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if written == 0 {
-		return errors.New("downloaded model file is empty")
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
-	}
-	success = true
-	return nil
 }

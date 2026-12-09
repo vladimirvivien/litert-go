@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 
 	"github.com/vladimirvivien/litert-go/internal/capi"
-	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
@@ -21,8 +20,6 @@ type externalBinding struct {
 
 type openConfig struct {
 	libDir           string
-	autoFetch        bool
-	fetchOpts        []libfetch.Option
 	accel            Accelerator
 	hasCPU           bool
 	cpuOpts          CPUOptions
@@ -38,7 +35,6 @@ type openConfig struct {
 }
 
 func (c openConfig) clone() openConfig {
-	c.fetchOpts = slices.Clone(c.fetchOpts)
 	c.envOpts = slices.Clone(c.envOpts)
 	c.externalBindings = slices.Clone(c.externalBindings)
 	c.gpuOpts.ExternalTensorPatterns = slices.Clone(c.gpuOpts.ExternalTensorPatterns)
@@ -69,15 +65,6 @@ func (f compileOptionFunc) applyCompile(c *openConfig) { f(c) }
 // WithLibDir sets the directory searched for libLiteRt before LITERT_LIB.
 func WithLibDir(dir string) OpenOption {
 	return openOptionFunc(func(c *openConfig) { c.libDir = dir })
-}
-
-// WithAutoFetch enables automatic download of LiteRT 2.4.1 shared libraries
-// via pkg/libfetch if Init cannot locate an existing installation.
-func WithAutoFetch(opts ...libfetch.Option) OpenOption {
-	return openOptionFunc(func(c *openConfig) {
-		c.autoFetch = true
-		c.fetchOpts = append(c.fetchOpts, opts...)
-	})
 }
 
 // WithAccelerator sets the hardware accelerator selection bitmask (defaults to AccelCPU).
@@ -192,7 +179,7 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 		}
 	}
 
-	syms, err := ensureRuntime(ctx, &cfg)
+	syms, err := ensureInit(cfg.libDir)
 	if err != nil {
 		return nil, err
 	}
@@ -236,24 +223,6 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 		},
 		pools: make(map[*RunnerPool]struct{}),
 	}, nil
-}
-
-func ensureRuntime(ctx context.Context, cfg *openConfig) (*capi.Symbols, error) {
-	syms, err := ensureInit(cfg.libDir)
-	if err == nil {
-		return syms, nil
-	}
-	if !cfg.autoFetch || cfg.libDir != "" {
-		return nil, err
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	dir, fetchErr := libfetch.Fetch(ctx, cfg.fetchOpts...)
-	if fetchErr != nil {
-		return nil, &Error{Op: "Open", Sentinel: ErrDynamicLoading, Cause: fetchErr}
-	}
-	return ensureInit(dir)
 }
 
 func buildEnvOptions(cfg *openConfig) []EnvOption {

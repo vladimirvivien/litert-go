@@ -92,8 +92,9 @@ func cleanupBatteryWorkspace() error {
 }
 
 // requireBatteryRuntime initializes the LiteRT native runtime from LITERT_LIB,
-// or auto-fetches it into an ephemeral temporary directory when LITERT_BATTERY=1
-// or LITERT_E2E=1. Offline `go test ./...` runs skip live runtime tests cleanly.
+// or fetches libfetch.LatestVersion into an ephemeral temporary directory when
+// LITERT_BATTERY=1 or LITERT_E2E=1. Offline `go test ./...` runs skip live
+// runtime tests cleanly.
 func requireBatteryRuntime(t *testing.T) string {
 	t.Helper()
 
@@ -118,7 +119,7 @@ func requireBatteryRuntime(t *testing.T) string {
 			fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 
-			fetchedDir, fetchErr := libfetch.Fetch(fetchCtx, libfetch.WithDir(tmpDir))
+			fetchedDir, fetchErr := libfetch.Fetch(fetchCtx, libfetch.LatestVersion, libfetch.WithDir(tmpDir))
 			if fetchErr != nil {
 				batteryInitErr = fmt.Errorf("libfetch.Fetch: %w", fetchErr)
 				return

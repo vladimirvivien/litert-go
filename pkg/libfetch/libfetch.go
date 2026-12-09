@@ -1,23 +1,31 @@
-// Package libfetch downloads the LiteRT prebuilt shared libraries for the
-// target platform (libLiteRt, accelerators, and on Windows x64, the DirectX
-// Shader Compiler DLLs) using streaming I/O and cryptographic verification.
+// Package libfetch downloads and stages LiteRT prebuilt shared libraries
+// (libLiteRt, hardware accelerators, and on Windows x64, the DirectX Shader
+// Compiler DLLs) using streaming I/O and cryptographic verification.
+//
+// Callers pass an explicit target to Fetch: a Google Storage LiteRT release
+// version (such as LatestVersion or "2.4.1") or a full HTTP(S) URL pointing to
+// a shared library (.so, .dylib, .dll) or archive (.zip, .tar.gz, .tgz).
 package libfetch
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -84,8 +92,9 @@ func lockDir(ctx context.Context, dir string) (func(), error) {
 	}, nil
 }
 
-// DefaultVersion is the LiteRT prebuilt release targeted by litert-go.
-const DefaultVersion = "2.4.1"
+// LatestVersion selects Google's rolling "latest" LiteRT prebuilt release
+// prefix on Google Cloud Storage.
+const LatestVersion = "latest"
 
 const (
 	defaultBucketBaseURL  = "https://storage.googleapis.com/litert"
@@ -93,12 +102,14 @@ const (
 	defaultDXCURL         = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602.24/dxc_2026_05_27.zip"
 	defaultDXCSHA256      = "cf658aacf070d3045e31b8f1f8a696c2945f37c1095019481ef7c513368db3b4"
 	dxcManifestName       = ".dxc.sha256"
+	urlManifestName       = ".url.sha256"
+	maxArchiveFileBytes   = 512 << 20 // 512 MiB per extracted shared library
 )
 
 type config struct {
-	version        string
 	dir            string
 	platform       string
+	sha256Sum      string
 	bucketBaseURL  string
 	storageAPIBase string
 	dxcURL         string
@@ -111,14 +122,17 @@ type config struct {
 // Option configures Fetch.
 type Option func(*config)
 
-// WithVersion selects the LiteRT release version (e.g. "2.4.1" or "latest").
-func WithVersion(v string) Option { return func(c *config) { c.version = v } }
-
 // WithDir sets the output directory for downloaded libraries.
 func WithDir(dir string) Option { return func(c *config) { c.dir = dir } }
 
 // WithPlatform overrides the target bucket platform (e.g. "linux_x86_64").
 func WithPlatform(p string) Option { return func(c *config) { c.platform = p } }
+
+// WithSHA256 verifies a custom HTTP(S) library or archive download against the
+// expected lowercase or uppercase 64-character hex SHA-256 digest.
+func WithSHA256(checksumHex string) Option {
+	return func(c *config) { c.sha256Sum = strings.TrimSpace(checksumHex) }
+}
 
 // WithHTTPClient supplies a custom HTTP client for downloads.
 func WithHTTPClient(hc *http.Client) Option { return func(c *config) { c.client = hc } }
@@ -134,20 +148,15 @@ func WithIncludeDXC(include bool) Option {
 	return func(c *config) { c.includeDXC = include }
 }
 
-// DefaultDir returns the default cache directory for the host platform and
-// DefaultVersion without touching the network.
-func DefaultDir() (string, error) {
-	p, err := Platform()
-	if err != nil {
-		return "", err
-	}
-	return DefaultDirFor(DefaultVersion, p)
-}
-
-// DefaultDirFor returns the default cache directory for version and platform.
+// DefaultDirFor returns the default cache directory for an explicit version
+// (e.g. LatestVersion or "2.4.1") and platform (defaults to Platform() when empty).
 func DefaultDirFor(version, platform string) (string, error) {
+	version = strings.TrimSpace(version)
 	if version == "" {
-		version = DefaultVersion
+		return "", fmt.Errorf("libfetch: version is required")
+	}
+	if err := validateVersionSegment(version); err != nil {
+		return "", err
 	}
 	if platform == "" {
 		var err error
@@ -163,24 +172,59 @@ func DefaultDirFor(version, platform string) (string, error) {
 	return filepath.Join(base, "litert-go", "lib", version, platform), nil
 }
 
+// DefaultDirForURL returns the default cache directory for a custom HTTP(S)
+// library or archive URL and platform (defaults to Platform() when empty).
+func DefaultDirForURL(rawURL, platform string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if !isHTTPURL(rawURL) {
+		return "", fmt.Errorf("libfetch: invalid URL %q", rawURL)
+	}
+	if platform == "" {
+		var err error
+		platform, err = Platform()
+		if err != nil {
+			return "", err
+		}
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("libfetch: cache dir: %w", err)
+	}
+	sum := sha256.Sum256([]byte(rawURL))
+	key := hex.EncodeToString(sum[:8])
+	return filepath.Join(base, "litert-go", "lib", "url", key, platform), nil
+}
+
 // Platform returns the LiteRT release bucket platform name for the current OS
 // and architecture.
 func Platform() (string, error) {
-	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "windows/amd64":
+	return PlatformFor(runtime.GOOS, runtime.GOARCH)
+}
+
+// PlatformFor maps GOOS and GOARCH values to the LiteRT release bucket
+// platform name. Empty values default to runtime.GOOS and runtime.GOARCH.
+func PlatformFor(goos, goarch string) (string, error) {
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	switch strings.ToLower(goos) + "/" + strings.ToLower(goarch) {
+	case "windows/amd64", "windows/x86_64":
 		return "windows_x86_64", nil
-	case "windows/arm64":
+	case "windows/arm64", "windows/aarch64":
 		return "windows_arm64", nil
-	case "linux/amd64":
+	case "linux/amd64", "linux/x86_64":
 		return "linux_x86_64", nil
-	case "linux/arm64":
+	case "linux/arm64", "linux/aarch64":
 		return "linux_arm64", nil
-	case "darwin/arm64":
+	case "darwin/arm64", "darwin/aarch64":
 		return "macos_arm64", nil
-	case "android/arm64":
+	case "android/arm64", "android/aarch64":
 		return "android_arm64", nil
 	default:
-		return "", fmt.Errorf("libfetch: unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+		return "", fmt.Errorf("libfetch: unsupported platform %s/%s", goos, goarch)
 	}
 }
 
@@ -205,17 +249,31 @@ func sharedHTTPClient() *http.Client {
 	return defaultClient
 }
 
-// Fetch downloads and verifies the LiteRT shared libraries into c.dir (or the
-// default cache directory) and returns the resulting directory path.
-func Fetch(ctx context.Context, opts ...Option) (string, error) {
+// Fetch downloads and verifies LiteRT shared libraries for versionOrURL into
+// c.dir (or the default user cache directory) and returns the staged directory.
+//
+// versionOrURL is required and must be either:
+//   - a LiteRT release version hosted on Google Cloud Storage (e.g. LatestVersion or "2.4.1"), or
+//   - a full http:// or https:// URL pointing to a shared library (.so, .dylib, .dll)
+//     or archive (.zip, .tar.gz, .tgz).
+//
+// When Google Cloud Storage is unreachable and the exact requested target
+// directory already contains valid cached libraries, Fetch returns that cached
+// directory; otherwise it fails immediately.
+func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+
+	target := strings.TrimSpace(versionOrURL)
+	if target == "" {
+		return "", fmt.Errorf("libfetch: version or URL is required (e.g. %q, \"2.4.1\", or \"https://...\")", LatestVersion)
+	}
+
 	c := config{
-		version:        DefaultVersion,
 		bucketBaseURL:  defaultBucketBaseURL,
 		storageAPIBase: defaultStorageAPIBase,
 		dxcURL:         defaultDXCURL,
@@ -234,6 +292,11 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 	if c.client == nil {
 		c.client = sharedHTTPClient()
 	}
+	if c.sha256Sum != "" {
+		if err := validateSHA256Hex(c.sha256Sum); err != nil {
+			return "", err
+		}
+	}
 	if c.platform == "" {
 		p, err := Platform()
 		if err != nil {
@@ -241,18 +304,32 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 		}
 		c.platform = p
 	}
+
+	if isHTTPURL(target) {
+		return fetchFromURL(ctx, target, &c)
+	}
+	return fetchFromGCS(ctx, target, &c)
+}
+
+func fetchFromGCS(ctx context.Context, version string, c *config) (string, error) {
+	if err := validateVersionSegment(version); err != nil {
+		return "", err
+	}
+	if c.sha256Sum != "" {
+		return "", fmt.Errorf("libfetch: WithSHA256 is only supported for custom HTTP(S) URLs, not GCS release %q", version)
+	}
 	if c.dir == "" {
-		d, err := DefaultDirFor(c.version, c.platform)
+		d, err := DefaultDirFor(version, c.platform)
 		if err != nil {
 			return "", err
 		}
 		c.dir = d
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
 	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		return "", fmt.Errorf("libfetch: mkdir %q: %w", c.dir, err)
+	if mkErr := os.MkdirAll(c.dir, 0o755); mkErr != nil {
+		return "", fmt.Errorf("libfetch: mkdir %q: %w", c.dir, mkErr)
 	}
 	unlock, err := lockDir(ctx, c.dir)
 	if err != nil {
@@ -260,10 +337,14 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 	}
 	defer unlock()
 
-	prefix := fmt.Sprintf("binaries/%s/%s/", c.version, c.platform)
-	items, err := listRelease(ctx, &c, prefix)
-	if err != nil {
-		return "", err
+	prefix := fmt.Sprintf("binaries/%s/%s/", version, c.platform)
+	items, listErr := listRelease(ctx, c, prefix)
+	if listErr != nil {
+		if ctx.Err() == nil && isUnreachableError(listErr) && cachedReleaseReady(c) {
+			c.logf("gcs unreachable; using cached libraries in %s", c.dir)
+			return c.dir, nil
+		}
+		return "", listErr
 	}
 
 	libs := 0
@@ -273,7 +354,7 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 			continue
 		}
 		libs++
-		if err := fetchObject(ctx, &c, rel, f); err != nil {
+		if err := fetchObject(ctx, c, rel, f); err != nil {
 			return "", err
 		}
 	}
@@ -282,11 +363,323 @@ func Fetch(ctx context.Context, opts ...Option) (string, error) {
 	}
 
 	if c.includeDXC && c.platform == "windows_x86_64" {
-		if err := fetchDXC(ctx, &c); err != nil {
+		if err := fetchDXC(ctx, c); err != nil {
 			return "", err
 		}
 	}
 	return c.dir, nil
+}
+
+type urlArtifactKind int
+
+const (
+	urlKindUnknown urlArtifactKind = iota
+	urlKindSharedLib
+	urlKindZip
+	urlKindTarGz
+)
+
+func classifyURLArtifact(rawURL string) (urlArtifactKind, string, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return urlKindUnknown, "", fmt.Errorf("libfetch: invalid URL %q", rawURL)
+	}
+	base := path.Base(parsed.Path)
+	if base == "" || base == "/" || base == "." || base == ".." {
+		return urlKindUnknown, "", fmt.Errorf("libfetch: URL %q must point to a shared library or archive file", rawURL)
+	}
+	lower := strings.ToLower(base)
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		return urlKindZip, base, nil
+	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
+		return urlKindTarGz, base, nil
+	case isSharedLib(base):
+		return urlKindSharedLib, base, nil
+	default:
+		return urlKindUnknown, "", fmt.Errorf("libfetch: unsupported URL artifact %q (expected .zip, .tar.gz, .tgz, or LiteRT shared library)", base)
+	}
+}
+
+func fetchFromURL(ctx context.Context, rawURL string, c *config) (string, error) {
+	kind, baseName, err := classifyURLArtifact(rawURL)
+	if err != nil {
+		return "", err
+	}
+	if c.dir == "" {
+		d, dirErr := DefaultDirForURL(rawURL, c.platform)
+		if dirErr != nil {
+			return "", dirErr
+		}
+		c.dir = d
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if mkErr := os.MkdirAll(c.dir, 0o755); mkErr != nil {
+		return "", fmt.Errorf("libfetch: mkdir %q: %w", c.dir, mkErr)
+	}
+	unlock, err := lockDir(ctx, c.dir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	if urlCacheValid(c.dir, rawURL, c.sha256Sum) {
+		c.logf("%s: up to date", baseName)
+		if c.includeDXC && c.platform == "windows_x86_64" && !dxcFilesPresent(c.dir) {
+			if dxcErr := fetchDXC(ctx, c); dxcErr != nil {
+				return "", dxcErr
+			}
+		}
+		return c.dir, nil
+	}
+
+	c.logf("%s: downloading %s", baseName, rawURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("libfetch: GET %s: %w", rawURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("libfetch: GET %s: %s", rawURL, resp.Status)
+	}
+
+	var wantSHA []byte
+	if c.sha256Sum != "" {
+		wantSHA, _ = hex.DecodeString(c.sha256Sum)
+	}
+
+	var manifest strings.Builder
+	fmt.Fprintf(&manifest, "url=%s\n", rawURL)
+
+	switch kind {
+	case urlKindSharedLib:
+		dst := filepath.Join(c.dir, baseName)
+		sum, wErr := streamToAtomicFile(c.dir, dst, resp.Body, sha256.New(), wantSHA, 0o755)
+		if wErr != nil {
+			return "", fmt.Errorf("libfetch: %s: %w", baseName, wErr)
+		}
+		sumHex := hex.EncodeToString(sum)
+		fmt.Fprintf(&manifest, "source_sha256=%s\n", sumHex)
+		fmt.Fprintf(&manifest, "file:%s=%s\n", baseName, sumHex)
+
+	case urlKindZip, urlKindTarGz:
+		tmpFile, tmpErr := os.CreateTemp(c.dir, ".litert-archive-*.tmp")
+		if tmpErr != nil {
+			return "", fmt.Errorf("libfetch: archive temp file: %w", tmpErr)
+		}
+		tmpPath := tmpFile.Name()
+		defer func() { _ = os.Remove(tmpPath) }()
+
+		h := sha256.New()
+		if _, cpErr := io.Copy(io.MultiWriter(tmpFile, h), resp.Body); cpErr != nil {
+			_ = tmpFile.Close()
+			return "", fmt.Errorf("libfetch: stream archive: %w", cpErr)
+		}
+		if closeErr := tmpFile.Close(); closeErr != nil {
+			return "", fmt.Errorf("libfetch: close archive temp: %w", closeErr)
+		}
+		gotSum := h.Sum(nil)
+		if len(wantSHA) > 0 && !bytes.Equal(gotSum, wantSHA) {
+			return "", fmt.Errorf("libfetch: %s: sha256 mismatch", baseName)
+		}
+		fmt.Fprintf(&manifest, "source_sha256=%s\n", hex.EncodeToString(gotSum))
+
+		var extracted map[string]string
+		if kind == urlKindZip {
+			extracted, err = extractZipLibs(c.dir, tmpPath)
+		} else {
+			extracted, err = extractTarGzLibs(c.dir, tmpPath)
+		}
+		if err != nil {
+			return "", err
+		}
+		if len(extracted) == 0 {
+			return "", fmt.Errorf("libfetch: archive %q contains no LiteRT shared libraries", baseName)
+		}
+		for name, fSum := range extracted {
+			fmt.Fprintf(&manifest, "file:%s=%s\n", name, fSum)
+		}
+	}
+
+	manifestPath := filepath.Join(c.dir, urlManifestName)
+	if _, err := streamToAtomicFile(c.dir, manifestPath, strings.NewReader(manifest.String()), sha256.New(), nil, 0o644); err != nil {
+		return "", fmt.Errorf("libfetch: url manifest: %w", err)
+	}
+
+	if c.includeDXC && c.platform == "windows_x86_64" && !dxcFilesPresent(c.dir) {
+		if err := fetchDXC(ctx, c); err != nil {
+			return "", err
+		}
+	}
+	return c.dir, nil
+}
+
+func extractZipLibs(dstDir, zipPath string) (map[string]string, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("libfetch: open zip: %w", err)
+	}
+	defer func() { _ = zr.Close() }()
+
+	extracted := make(map[string]string)
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
+			continue
+		}
+		base := safeArchiveBaseName(f.Name)
+		if base == "" || !isArchiveExtractableLib(base) {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			return nil, fmt.Errorf("libfetch: zip open %s: %w", f.Name, openErr)
+		}
+		sum, cpErr := streamToAtomicFile(dstDir, filepath.Join(dstDir, base), io.LimitReader(rc, maxArchiveFileBytes+1), sha256.New(), nil, 0o755)
+		_ = rc.Close()
+		if cpErr != nil {
+			return nil, fmt.Errorf("libfetch: zip extract %s: %w", base, cpErr)
+		}
+		if fi, statErr := os.Stat(filepath.Join(dstDir, base)); statErr == nil && fi.Size() > maxArchiveFileBytes {
+			_ = os.Remove(filepath.Join(dstDir, base))
+			return nil, fmt.Errorf("libfetch: zip entry %s exceeds maximum size", base)
+		}
+		extracted[base] = hex.EncodeToString(sum)
+	}
+	return extracted, nil
+}
+
+func extractTarGzLibs(dstDir, tgzPath string) (map[string]string, error) {
+	f, err := os.Open(tgzPath)
+	if err != nil {
+		return nil, fmt.Errorf("libfetch: open tar.gz: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("libfetch: gzip reader: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+
+	tr := tar.NewReader(gz)
+	extracted := make(map[string]string)
+	for {
+		hdr, nextErr := tr.Next()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			return nil, fmt.Errorf("libfetch: read tar.gz: %w", nextErr)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if hdr.Size > maxArchiveFileBytes {
+			return nil, fmt.Errorf("libfetch: tar entry %s exceeds maximum size", hdr.Name)
+		}
+		base := safeArchiveBaseName(hdr.Name)
+		if base == "" || !isArchiveExtractableLib(base) {
+			continue
+		}
+		sum, cpErr := streamToAtomicFile(dstDir, filepath.Join(dstDir, base), io.LimitReader(tr, maxArchiveFileBytes), sha256.New(), nil, 0o755)
+		if cpErr != nil {
+			return nil, fmt.Errorf("libfetch: tar extract %s: %w", base, cpErr)
+		}
+		extracted[base] = hex.EncodeToString(sum)
+	}
+	return extracted, nil
+}
+
+func safeArchiveBaseName(entryName string) string {
+	clean := strings.ReplaceAll(entryName, `\`, "/")
+	for seg := range strings.SplitSeq(clean, "/") {
+		if seg == ".." {
+			return ""
+		}
+	}
+	base := path.Base(clean)
+	if base == "" || base == "." || base == ".." || base == "/" || strings.ContainsAny(base, `/\`) {
+		return ""
+	}
+	return base
+}
+
+func isArchiveExtractableLib(name string) bool {
+	if isSharedLib(name) {
+		return true
+	}
+	lower := strings.ToLower(name)
+	return lower == "dxcompiler.dll" || lower == "dxil.dll"
+}
+
+func urlCacheValid(dir, expectedURL, expectedSHA string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, urlManifestName))
+	if err != nil {
+		return false
+	}
+	var gotURL, gotSourceSHA string
+	files := make(map[string]string)
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return false
+		}
+		switch {
+		case k == "url":
+			gotURL = v
+		case k == "source_sha256":
+			gotSourceSHA = v
+		case strings.HasPrefix(k, "file:"):
+			files[strings.TrimPrefix(k, "file:")] = v
+		}
+	}
+	if gotURL != expectedURL || len(files) == 0 {
+		return false
+	}
+	if expectedSHA != "" && !strings.EqualFold(gotSourceSHA, expectedSHA) {
+		return false
+	}
+	for name, wantHex := range files {
+		wantBytes, decErr := hex.DecodeString(wantHex)
+		if decErr != nil {
+			return false
+		}
+		match, matchErr := fileSHA256Matches(filepath.Join(dir, name), wantBytes)
+		if matchErr != nil || !match {
+			return false
+		}
+	}
+	return true
+}
+
+func isHTTPURL(s string) bool {
+	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
+}
+
+func validateVersionSegment(version string) error {
+	if version == "" || version == "." || version == ".." || strings.ContainsAny(version, `/\ `) || strings.Contains(version, "..") {
+		return fmt.Errorf("libfetch: invalid release version %q", version)
+	}
+	return nil
+}
+
+func validateSHA256Hex(s string) error {
+	raw, err := hex.DecodeString(s)
+	if err != nil || len(raw) != sha256.Size {
+		return fmt.Errorf("libfetch: invalid SHA-256 checksum %q", s)
+	}
+	return nil
 }
 
 func isSharedLib(name string) bool {
@@ -295,6 +688,63 @@ func isSharedLib(name string) bool {
 	}
 	ext := filepath.Ext(name)
 	return ext == ".so" || ext == ".dylib" || ext == ".dll" || strings.Contains(name, ".so.")
+}
+
+func mainLibFilename(platform string) string {
+	switch {
+	case strings.HasPrefix(platform, "windows_"):
+		return "libLiteRt.dll"
+	case strings.HasPrefix(platform, "macos_"):
+		return "libLiteRt.dylib"
+	default:
+		return "libLiteRt.so"
+	}
+}
+
+func cachedReleaseReady(c *config) bool {
+	mainPath := filepath.Join(c.dir, mainLibFilename(c.platform))
+	fi, err := os.Stat(mainPath)
+	if err != nil || fi.IsDir() || fi.Size() <= 0 {
+		return false
+	}
+	if c.includeDXC && c.platform == "windows_x86_64" {
+		return dxcCacheValid(c.dir, c.dxcSHA256, []string{"dxcompiler.dll", "dxil.dll"})
+	}
+	return true
+}
+
+func dxcFilesPresent(dir string) bool {
+	for _, n := range []string{"dxcompiler.dll", "dxil.dll"} {
+		fi, err := os.Stat(filepath.Join(dir, n))
+		if err != nil || fi.IsDir() || fi.Size() <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type httpStatusError struct {
+	url    string
+	status string
+	code   int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("libfetch: GET %s: %s", e.url, e.status)
+}
+
+func isUnreachableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[*httpStatusError](err); ok {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 type bucketObject struct {
@@ -328,7 +778,7 @@ func listRelease(ctx context.Context, c *config, prefix string) ([]bucketObject,
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("libfetch: GET %s: %s", listURL, resp.Status)
+			return nil, &httpStatusError{url: listURL, status: resp.Status, code: resp.StatusCode}
 		}
 		if readErr != nil {
 			return nil, fmt.Errorf("libfetch: read listing: %w", readErr)
@@ -379,7 +829,7 @@ func fetchObject(ctx context.Context, c *config, name string, f bucketObject) er
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("libfetch: GET %s: %s", objURL, resp.Status)
+		return &httpStatusError{url: objURL, status: resp.Status, code: resp.StatusCode}
 	}
 
 	if _, err := streamToAtomicFile(c.dir, dst, resp.Body, md5.New(), want, 0o755); err != nil {

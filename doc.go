@@ -6,7 +6,8 @@
 //
 //   - pkg/pipeline: High-level, metadata-driven inference pipelines over Engine, Runner, and RunnerPool
 //   - pkg/litert: Engine, Runner, RunnerPool, HostBuffer[T], Environment, Model, CompiledModel, TensorBuffer, Outputs, and embedded metadata/ZIP readers
-//   - pkg/libfetch: Checksum-verified downloader for LiteRT prebuilt shared libraries
+//   - pkg/libfetch: Checksum-verified downloader for LiteRT prebuilt shared libraries (GCS releases or custom HTTP(S) URLs)
+//   - pkg/modelfetch: Cached, resumable downloader for .tflite models from Hugging Face or direct HTTP(S) URLs
 //   - pkg/loader: Dynamic shared-library discovery and OS DLL path setup
 //   - pkg/tensor: Shape descriptors, Float16/BFloat16 scalars, Tensor[T], quantization, Softmax, TopK, L2Normalize, NMS
 //   - pkg/vision: Image and raw video-frame preprocessing and postprocessing helpers
