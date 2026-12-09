@@ -402,3 +402,24 @@
   font-size: 0.78rem;
   color: var(--md-default-fg-color--light);
 }
+
+/* Highlight callout banner (e.g. "What is LiteRT?") */
+.lrt-callout {
+  margin: 0 0 2rem;
+  padding: 1.25rem 1.45rem;
+  border-radius: 16px;
+  border: 1px solid var(--lrt-card-border);
+  border-left: 4px solid var(--lrt-cyan);
+  background: var(--lrt-card-bg);
+  box-shadow: var(--lrt-card-shadow);
+}
+
+.lrt-callout h2 {
+  margin-top: 0 !important;
+  margin-bottom: 0.45rem !important;
+  font-size: 1.05rem;
+}
+
+.lrt-callout p:last-child {
+  margin-bottom: 0;
+}

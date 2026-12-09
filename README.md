@@ -3,7 +3,7 @@
 [![CI](https://github.com/vladimirvivien/litert-go/actions/workflows/ci.yml/badge.svg)](https://github.com/vladimirvivien/litert-go/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/vladimirvivien/litert-go.svg)](https://pkg.go.dev/github.com/vladimirvivien/litert-go)
 
-`litert-go` provides Go bindings for Google's **LiteRT** `CompiledModel` runtime for general-purpose on-device `.tflite` inference—image classification, object detection, video-frame pipelines, audio tagging and speech frontends, embeddings, and custom graphs.
+`litert-go` brings Google's **[LiteRT](https://ai.google.dev/edge/litert)** ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge platforms and successor to TensorFlow Lite—natively into Go. Build self-contained, portable Go programs (`CGO_ENABLED=0`) with local `.tflite` inference for image classification, object detection, video analysis, audio tagging, vector embeddings, and custom ML graphs across CPU (XNNPACK), GPU (ML Drift), and unified NPU hardware.
 
 Generative `.litertlm` LLM orchestration lives separately in [litertlm-go](https://github.com/vladimirvivien/litertlm-go).
 
@@ -19,7 +19,7 @@ go get github.com/vladimirvivien/litert-go@latest
 
 ## Runtime Baseline
 
-`litert-go` targets official **LiteRT `2.4.1+`** prebuilt shared libraries (`libLiteRt`) loaded dynamically at runtime via `jupiterrider/ffi` and `purego`. Supported desktop platforms include `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`.
+`litert-go` targets official **LiteRT `2.4.1+`** prebuilt shared libraries (`libLiteRt`) loaded dynamically at runtime via `jupiterrider/ffi` and `purego`. Supported desktop and edge platforms include `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`.
 
 Runtime shared libraries can be resolved automatically with `litert.WithAutoFetch()`, prefetched via the `examples/libfetch` command, or pointed to explicitly via `LITERT_LIB` or `litert.WithLibDir(...)`.
 

@@ -40,7 +40,27 @@ tb, err := litert.NewHostBuffer(tensorType, buf)
 
 **Cause.** The model input or output tensor uses quantized `uint8`/`int8`/`int16` elements or a different shape than expected.
 
-**Fix.** Run `go run ./examples/inspect -model path/to/model.tflite` to verify exact tensor names, `dtype`, and `shape`, then pass the matching Go slice type (`[]uint8`, `[]int8`, `[]float32`, etc.) or call `eng.NewRunner(litert.WithInputShapes(...))` for dynamic dimensions.
+**Fix.** Run `go run ./examples/inspect -model path/to/model.tflite` to verify exact tensor names, `dtype`, and `shape`, then pass the matching Go slice type (`[]uint8`, `[]int8`, `[]float32`, etc.) or call `eng.NewRunner(litert.WithInputShapes(...))` for dynamic dimensions. For standard image and audio models, `pkg/pipeline` (`pipeline.Image`, `pipeline.Audio`) automatically adapts preprocessing to `uint8`, `int8`, or `float32` tensors.
+
+---
+
+## Unexpected Scores, Normalization, or Missing Labels in `pkg/pipeline`
+
+**Symptom.** `pipeline.Scores` or `pipeline.SSD` returns low or inverted confidence scores, or prints generic fallback labels such as `class_0` and `class_1`.
+
+**Cause.** The `.tflite` model omits `"TFLITE_METADATA"` (`NormalizationStats`, `ScoreThresholding`, or embedded label files), so `pkg/pipeline` falls back to default `[0, 1]` input scaling and index-based label names.
+
+**Fix.** Call `fmt.Println(pipe.Describe())` (or run `go run ./examples/inspect -model path/to/model.tflite`) to inspect resolved tensor shapes, dtypes, normalization provenance, and embedded labels, then supply explicit options where needed:
+
+```go
+classify, err := pipeline.New(eng,
+	pipeline.Image(
+		pipeline.Resize(vision.ResizeCenterCrop),
+		pipeline.MeanStd([3]float32{127.5, 127.5, 127.5}, [3]float32{127.5, 127.5, 127.5}),
+	),
+	pipeline.Scores(pipeline.TopK(5), pipeline.LabelsFile("labels.txt")),
+)
+```
 
 ---
 
@@ -50,15 +70,13 @@ tb, err := litert.NewHostBuffer(tensorType, buf)
 
 **Cause.** LiteRT requires concrete input dimensions before computing output layouts and allocating managed buffers.
 
-**Fix.** Supply concrete shapes to `Engine.NewRunner` with `litert.WithInputShapes`:
+**Fix.** Supply concrete shapes to `Engine.NewRunner` (or `Engine.NewRunnerPool`) with `litert.WithInputShape` / `litert.WithInputShapes`, or to `pipeline.New` with `pipeline.WithInputShape` / `pipeline.WithInputShapes`:
 
 ```go
-runner, err := eng.NewRunner(litert.WithInputShapes(map[string]tensor.Shape{
-	"input": {1, 224, 224, 3},
-}))
+runner, err := eng.NewRunner(litert.WithInputShape("input", 1, 224, 224, 3))
 ```
 
-When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict`) followed by `cm.OutputLayouts(sig, numOutputs, true)` before creating buffers.
+When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict`) followed by `cm.OutputLayouts(sig, true)` before creating buffers.
 
 ---
 
@@ -78,7 +96,7 @@ When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict
 
 **Cause.** LiteRT `2.4.1` WebGPU partial delegation does not support graphs containing `COMPLEX64` / `RFFT2D` kernels.
 
-**Fix.** Configure those models with `litert.WithAccelerator(litert.AccelCPU)` or compute STFT log-mel features in Go via `pkg/audio` before inference.
+**Fix.** Configure those models with `litert.WithAccelerator(litert.AccelCPU)` or compute STFT log-mel features in Go via `pipeline.Audio(..., pipeline.AutoMel())` / `pipeline.MelConfig(...)` (or directly with `pkg/audio`) before inference.
 
 ---
 

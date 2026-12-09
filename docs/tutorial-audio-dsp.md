@@ -1,6 +1,6 @@
 # Process Audio & Extract Log-Mel Spectrograms
 
-Decode RIFF/WAVE audio, normalize sample rates to mono 16 kHz PCM, and extract STFT log-mel spectrograms in pure Go using `pkg/audio` before running `.tflite` audio classification or speech models. The full runnable program lives in [`examples/classify-audio/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go).
+Decode RIFF/WAVE recordings with `pkg/audio` and execute `.tflite` audio classification or speech models directly via `pkg/pipeline` (`pipeline.Audio` + `pipeline.AutoMel()` + `pipeline.Scores`), with optional custom `MelConfig` tuning or direct `pkg/audio` DSP helpers. The full runnable program lives in [`examples/classify-audio/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~8 min</span>
@@ -11,9 +11,9 @@ Decode RIFF/WAVE audio, normalize sample rates to mono 16 kHz PCM, and extract S
 
 ---
 
-## Step 1 — Decode WAV Audio and Normalize to 16 kHz Mono
+## Step 1 — Decode WAV Audio
 
-`audio.DecodeWAVBytes` (and streaming `audio.DecodeWAV`) parses RIFF/WAVE headers across 8-bit, 16-bit, 24-bit, and 32-bit integer PCM as well as 32-bit IEEE float waveforms, including `WAVE_FORMAT_EXTENSIBLE`. Pass the decoded `audio.PCM` value to `audio.PreparePCM` to downmix multi-channel recordings to mono and linearly resample to 16 kHz:
+`audio.DecodeWAVBytes` (and streaming `audio.DecodeWAV`) parses RIFF/WAVE headers across 8-bit, 16-bit, 24-bit, and 32-bit integer PCM as well as 32-bit IEEE float waveforms, including `WAVE_FORMAT_EXTENSIBLE`:
 
 ```go
 rawWAV, err := os.ReadFile("sound.wav")
@@ -25,57 +25,19 @@ pcm, err := audio.DecodeWAVBytes(rawWAV)
 if err != nil {
 	log.Fatalf("decode wav: %v", err)
 }
-
-mono16k := audio.PreparePCM(pcm, 16000)
-fmt.Printf("Source: %d Hz, %d ch -> Resampled mono: %d samples\n",
-	pcm.SampleRate, pcm.Channels, len(mono16k))
+fmt.Printf("Decoded WAV: %d Hz, %d ch, %d samples\n",
+	pcm.SampleRate, pcm.Channels, len(pcm.Samples))
 ```
 
 ---
 
-## Step 2 — Extract Log-Mel Spectrograms (When Required)
+## Step 2 — Classify Audio with `pkg/pipeline`
 
-Some `.tflite` audio models accept raw 16 kHz waveforms (such as the standard YAMNet TF Hub release), while others expect precomputed `[numFrames, numMelBins]` log-mel spectrograms (such as Whisper encoders or spectrogram-input classifiers).
-
-Create an `audio.MelExtractor` once and reuse it across recordings or worker goroutines. `NewMelExtractor` precomputes the Hann window and triangular mel filterbank up front, and `Extract` is safe for concurrent calls:
-
-```go
-// Use DefaultYAMNetConfig() (64 mels) or DefaultWhisperConfig() (80 mels).
-ext, err := audio.NewMelExtractor(audio.DefaultYAMNetConfig())
-if err != nil {
-	log.Fatalf("mel extractor: %v", err)
-}
-
-features, numFrames := ext.Extract(mono16k)
-fmt.Printf("Extracted %d frames x %d mel bins (%d values)\n",
-	numFrames, ext.Config().NumMelBins, len(features))
-```
-
-Customize `audio.MelConfig` for any sample rate, window length, hop step, power-of-2 FFT size, or mel frequency bounds:
-
-```go
-customExt, err := audio.NewMelExtractor(audio.MelConfig{
-	SampleRate:     16000,
-	FrameLength:    400, // 25 ms at 16 kHz
-	HopLength:      160, // 10 ms hop
-	FFTLength:      512, // power of 2 >= FrameLength
-	NumMelBins:     80,
-	MelLowHz:       0.0,
-	MelHighHz:      8000.0,
-	LogFloor:       1e-10,
-	PeriodicWindow: true,
-})
-```
-
----
-
-## Step 3 — Classify Audio with `pkg/pipeline`
-
-`pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel())` mixes stereo channels to mono, resamples to 16 kHz, automatically extracts 64-mel YAMNet or 80-mel Whisper spectrograms when the input tensor ends in `64` or `80` (or passes the waveform through directly otherwise), and zero-pads or truncates cleanly into the mapped input buffer.
+`pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel())` mixes multi-channel recordings to mono, resamples to 16 kHz, automatically extracts 64-mel YAMNet or 80-mel Whisper log-mel spectrograms when the input tensor ends in `64` or `80` (or passes the resampled waveform through directly otherwise), and zero-pads or truncates cleanly into mapped native memory.
 
 !!! note "CPU execution for waveform FFT models"
 
-    Audio models that embed `RFFT2D` or `COMPLEX64` operations inside the `.tflite` graph (such as waveform YAMNet) should run with `litert.WithAccelerator(litert.AccelCPU)`. Compute spectrograms in Go with `pkg/audio` or execute those graphs on CPU XNNPACK.
+    Audio models that embed `RFFT2D` or `COMPLEX64` operations inside the `.tflite` graph (such as waveform YAMNet) should run with `litert.WithAccelerator(litert.AccelCPU)`. Compute spectrograms in Go with `pkg/audio` / `AutoMel()` or execute those graphs on CPU XNNPACK.
 
 ```go
 eng, err := litert.Open(ctx, modelPath,
@@ -108,6 +70,45 @@ for _, cls := range results {
 
 ---
 
+## Step 3 — Custom Spectrograms & Direct `pkg/audio` DSP
+
+Pass an explicit `audio.MelConfig` into `pipeline.Audio` whenever your model expects non-default FFT dimensions, hop steps, or mel bounds—or switch to `pipeline.AudioSamples(...)` when feeding pre-decoded `[]float32` audio samples directly instead of WAV `audio.PCM`:
+
+```go
+customPipe, err := pipeline.New(eng,
+	pipeline.Audio(pipeline.MelConfig(audio.MelConfig{
+		SampleRate:     16000,
+		FrameLength:    400, // 25 ms at 16 kHz
+		HopLength:      160, // 10 ms hop
+		FFTLength:      512, // power of 2 >= FrameLength
+		NumMelBins:     80,
+		MelLowHz:       0.0,
+		MelHighHz:      8000.0,
+		LogFloor:       1e-10,
+		PeriodicWindow: true,
+	})),
+	pipeline.Scores(pipeline.TopK(5), pipeline.ScoreSoftmax),
+)
+```
+
+For lower-level `Runner` loops or standalone spectrogram extraction without `pkg/pipeline`, combine `audio.PreparePCM` with a reusable concurrent-safe `audio.MelExtractor` (precomputing the Hann window and triangular mel filterbank once at startup):
+
+```go
+mono16k := audio.PreparePCM(pcm, 16000)
+
+// Use DefaultYAMNetConfig() (64 mels) or DefaultWhisperConfig() (80 mels).
+ext, err := audio.NewMelExtractor(audio.DefaultYAMNetConfig())
+if err != nil {
+	log.Fatalf("mel extractor: %v", err)
+}
+
+features, numFrames := ext.Extract(mono16k)
+fmt.Printf("Extracted %d frames x %d mel bins (%d values)\n",
+	numFrames, ext.Config().NumMelBins, len(features))
+```
+
+---
+
 ## Run the Repository Example
 
 Run [`examples/classify-audio`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-audio/main.go) against any `.wav` recording and `.tflite` audio classifier:
@@ -119,4 +120,5 @@ go run ./examples/classify-audio -model path/to/yamnet.tflite -wav path/to/sound
 ## Next Steps
 
 * Build vector embeddings and cosine similarity search in [Generate Embeddings & Similarity Search](tutorial-embeddings.md).
+* Explore every audio option (`SampleRate`, `MelConfig`, `AutoMel`, `AudioSamples`) in the [Pipeline Guide](pipeline.md).
 * Review every `pkg/audio` and `pkg/tensor` helper in [Vision, Audio & Tensor](vision-audio-tensor.md).

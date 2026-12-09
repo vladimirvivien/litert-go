@@ -1,6 +1,6 @@
 # High-Level Pipelines (`pkg/pipeline`)
 
-`pkg/pipeline` pairs declarative functional options with a standard imperative `Run(ctx, input)` API so Go applications can execute computer vision, audio, and embedding `.tflite` models without manually wiring tensor buffer lookups, preprocessing loops, quantization math, or label files.
+`pkg/pipeline` pairs declarative functional options with a standard imperative `Run(ctx, input)` API so Go applications can execute local computer vision, audio, and embedding `.tflite` models directly—automatically resolving tensor layouts, preprocessing, quantization, and embedded labels from model metadata.
 
 ---
 
@@ -40,7 +40,26 @@ Any `litert` executor implementing `ParsedMetadata() (*litert.ModelMetadata, err
 | `*litert.Runner` | Executes directly on pre-allocated `TensorBuffer` handles | Best for sequential media loops (`video-annotate`, `embed-search`); single-goroutine only |
 | `*litert.RunnerPool` | Leases a dedicated pool slot via `pool.Do` per `Run` call | Safe for concurrent goroutines under `-race`; per-run letterbox state stays stack-local |
 
-Select non-default model signatures with `pipeline.WithSignature(key)` or `pipeline.WithSignatureIndex(index)`.
+Select non-default model signatures with `pipeline.WithSignature(key)` or `pipeline.WithSignatureIndex(index)`. For dynamic-shape models on `*litert.Engine` or `*litert.RunnerPool`, set concrete static dimensions via `pipeline.WithInputShape(name, dims...)` or `pipeline.WithInputShapes(map[string]tensor.Shape{...})`. Dynamic-batch `Image` tensors (`[-1, H, W, C]`) and single-dynamic-axis `Audio`, `AudioSamples`, and `Vector[T]` inputs (such as `[-1]`, `[1, -1]`, or `[-1, 64]`) resize automatically per run on `*Engine` and `*RunnerPool`.
+
+For concurrent HTTP or gRPC request handlers, pass a `*litert.RunnerPool` directly into `pipeline.New` so each concurrent `Run` call safely leases an isolated interpreter slot without extra synchronization:
+
+```go
+pool, err := eng.NewRunnerPool(4)
+if err != nil {
+	return err
+}
+defer func() { _ = pool.Close() }()
+
+classify, err := pipeline.New(pool,
+	pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
+	pipeline.Scores(pipeline.TopK(5)),
+)
+if err != nil {
+	return err
+}
+// Safe to call classify.Run(ctx, img) concurrently across request goroutines.
+```
 
 ---
 
@@ -54,7 +73,7 @@ Select non-default model signatures with `pipeline.WithSignature(key)` or `pipel
 | `pipeline.Audio(opts...)` | `audio.PCM` | `SampleRate`, `MelConfig`, `AutoMel`, `TensorName`, `TensorIndex` |
 | `pipeline.AudioSamples(opts...)` | `[]float32` | `SampleRate`, `MelConfig`, `AutoMel`, `TensorName`, `TensorIndex` |
 | `pipeline.Vector[T](opts...)` | `[]T` (`litert.Element`) | `TensorName`, `TensorIndex` |
-| `pipeline.Input(fn)` | Custom `In` | Direct access to `*pipeline.InputBuffers` |
+| `pipeline.Input(fn)` | Custom `In` | Direct access to `*pipeline.InputBuffers` (`Buffer`, `BufferByName`, `NumBuffers`, `SetLetterbox`) |
 
 ### Output Specs
 
@@ -75,7 +94,7 @@ When `"TFLITE_METADATA"` is present inside a `.tflite` model, `pipeline.New` aut
 
 Specifically:
 
-* **Image normalization (`ElementFloat32`):** Uses explicit `MeanStd(...)` if provided, otherwise reads `meta.InputNormalization(idx)` (`NormalizationStats`), and falls back to `{Mean: [0,0,0], Std: [255,255,255]}` (`[0, 1]` scaling). Quantized `uint8`/`int8` inputs ignore float normalization.
+* **Image normalization (`ElementFloat32`):** Uses explicit `MeanStd(...)` if provided, otherwise reads `meta.InputNormalization(idx)` (`NormalizationStats`), and falls back to `{Mean: [0,0,0], Std: [255,255,255]}` (`[0, 1]` scaling). Quantized `uint8`/`int8` inputs use byte values directly and reject explicit `MeanStd(...)`.
 * **Single-channel / grayscale images:** 1-channel image tensors (`[..., 1]`) automatically enable Rec.601 luminance conversion without needing `Grayscale()`.
 * **Audio sample rate:** Uses explicit `SampleRate(hz)`, otherwise explicit `MelConfig.SampleRate`, then `AudioProperties.SampleRate` from metadata, then the active mel config sample rate. `AutoMel()` enables YAMNet (`64` bins) or Whisper (`80` bins) mel extraction when the input tensor ends in dimension `64` or `80`.
 * **Labels (`Scores` & `SSD`):** Checks non-empty `LabelsFile(path)`, then explicit `Labels(slice)`, then embedded `TENSOR_AXIS_LABELS` / `TENSOR_VALUE_LABELS` associated files (`meta.OutputLabels` / `meta.Labels`). Passing `LabelsFile("")` falls back automatically to embedded metadata labels.

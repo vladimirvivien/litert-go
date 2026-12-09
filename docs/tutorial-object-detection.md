@@ -57,7 +57,7 @@ One-shot `eng.Run` allocates temporary input and output `TensorBuffer` handles o
 
 ### Adapt Raw Camera Planes
 
-`pkg/vision` converts raw video frames without extra codec dependencies:
+`pkg/vision` converts raw video frames using only the Go standard library:
 
 | Function | Input Format | Return Type |
 |---|---|---|
@@ -65,9 +65,59 @@ One-shot `eng.Run` allocates temporary input and output `TensorBuffer` handles o
 | `vision.FromRGBA(data, w, h, stride)` | Packed 32-bit RGBA | `*image.RGBA` |
 | `vision.FromYCbCr420(y, cb, cr, w, h, yStride, cStride)` | Planar YUV 4:2:0 | `*image.YCbCr` |
 
-### Steady-State Video Frame Loop (Lower-Level `Runner`)
+### Streaming Video Detection with `pkg/pipeline` over `Runner` (`examples/video-annotate`)
 
-Create the `Runner` once, write preprocessed pixels into `runner.Input(0)` using its `WriteSlice` method, call `runner.Run(ctx)`, and read results directly into a pre-allocated slice via `runner.Output(0).ReadSliceInto`:
+Bind `pipeline.New` onto a pre-allocated `*litert.Runner` to get metadata-driven preprocessing, letterbox geometry restoration, NMS, and embedded labels on every video frame without per-frame runner allocation:
+
+```go
+runner, err := eng.NewRunner()
+if err != nil {
+	return err
+}
+defer func() { _ = runner.Close() }()
+
+detect, err := pipeline.New(runner,
+	pipeline.Image(
+		pipeline.Resize(vision.ResizeLetterbox),
+		pipeline.Interpolation(vision.InterpBilinear),
+		pipeline.PadColor(color.RGBA{R: 114, G: 114, B: 114, A: 255}),
+	),
+	pipeline.SSD(
+		pipeline.Threshold(0.45),
+		pipeline.NMS(0.50),
+		pipeline.LabelsFile(labelsPath),
+	),
+)
+if err != nil {
+	return err
+}
+
+for _, rawRGB := range frameStream {
+	img, err := vision.FromRGB(rawRGB, 640, 480, 0)
+	if err != nil {
+		return err
+	}
+	dets, err := detect.Run(ctx, img)
+	if err != nil {
+		return err
+	}
+	for _, d := range dets {
+		fmt.Printf("%s (%.2f): %+v\n", d.Label, d.Score, d.Box)
+	}
+}
+```
+
+See the [video-annotate walkthrough](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-annotate/README.md) to pipe decoded `rgb24` frames directly from `ffmpeg` into `video-annotate` and encode annotated MP4 or GIF previews:
+
+```bash
+ffmpeg -i vehicles.mp4 -vf "scale=640:360" -f rawvideo -pix_fmt rgb24 - | \
+  go run ./examples/video-annotate -model efficientdet_lite0.tflite -width 640 -height 360 | \
+  ffmpeg -y -f rawvideo -pix_fmt rgba -s 640x360 -r 30 -i - -c:v libx264 annotated.mp4
+```
+
+### Direct Buffer Control (`examples/video-frames`)
+
+When driving custom non-pipeline graphs or synthetic throughput benchmarks, drop down directly to `runner.Input(0).WriteSlice` and `runner.Output(0).ReadSliceInto`:
 
 ```go
 runner, err := eng.NewRunner()

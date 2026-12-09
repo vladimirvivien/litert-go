@@ -1,5 +1,5 @@
 site_name: litert-go
-site_description: Run local .tflite vision, video, audio, and embedding models directly in Go with Google's LiteRT runtime.
+site_description: Build portable Go programs with fast local machine learning inference on desktop and edge platforms using Google's LiteRT runtime.
 site_url: https://vladimirvivien.github.io/litert-go/
 repo_url: https://github.com/vladimirvivien/litert-go
 repo_name: vladimirvivien/litert-go

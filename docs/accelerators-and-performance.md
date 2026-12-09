@@ -22,6 +22,15 @@ eng, err := litert.Open(ctx, "mobilenet_v2.tflite",
 
 Combining `litert.AccelGPU | litert.AccelCPU` lets LiteRT delegate GPU-compatible subgraphs to the GPU backend while automatically falling back to CPU XNNPACK for unsupported ops.
 
+Accelerated `*litert.Engine`, `*litert.Runner`, and `*litert.RunnerPool` instances pass directly into `pipeline.New(...)`—switching between CPU, GPU, and NPU backends requires zero changes to your `pkg/pipeline` code:
+
+```go
+classify, err := pipeline.New(eng,
+	pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
+	pipeline.Scores(pipeline.TopK(5)),
+)
+```
+
 | Flag | Target |
 |---|---|
 | `AccelCPU` | CPU XNNPACK / builtin runtime (default) |

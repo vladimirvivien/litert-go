@@ -2,6 +2,10 @@
 
 `litert.Engine` compiles a `.tflite` model into a ready-to-run runtime session, while `litert.Runner` pre-allocates and pins tensor buffers so repeated inference runs execute without steady-state heap allocations.
 
+!!! tip "Using `pkg/pipeline` for everyday vision, audio, and embedding tasks"
+
+    `*litert.Engine`, `*litert.Runner`, and `*litert.RunnerPool` all implement `pipeline.Executor` and plug directly into `pipeline.New(...)` (see the [Pipeline Guide](pipeline.md)). Use the direct `Engine.Run`, `Runner`, and `HostBuffer` APIs documented below when driving custom multi-tensor graphs, dynamic input shapes, or explicit zero-copy memory.
+
 ---
 
 ## Opening an Engine
@@ -140,11 +144,13 @@ Configure `Engine.NewRunner(opts...)` with unified `RunnerOption` values:
 | `WithInputShapes(map[string]tensor.Shape)` | Resizes named input tensors before allocating buffers and propagates output shapes. |
 
 ```go
-runner, err := dynEng.NewRunner(litert.WithInputShapes(map[string]tensor.Shape{
-	"arg0": {2, 3},
-	"arg1": {2, 3},
-}))
+runner, err := dynEng.NewRunner(
+	litert.WithInputShape("arg0", 2, 3),
+	litert.WithInputShape("arg1", 2, 3),
+)
 ```
+
+For multi-input maps, pass `litert.WithInputShapes(map[string]tensor.Shape{...})`. After resizing, `runner.Signature()` reports the resolved concrete input and output shapes so `pipeline.New(runner, ...)` can bind directly against resized dynamic models.
 
 Access bound buffers by position (`runner.Input(i)`, `runner.Output(i)`, `runner.NumInputs()`, `runner.NumOutputs()`) or by tensor name (`runner.InputByName(name)`, `runner.OutputByName(name)`). To pass per-invocation options without allocating, call `runner.RunWithOptions(ctx, opts)` or `runner.RunAsyncWithOptions(ctx, opts)`.
 
@@ -169,7 +175,7 @@ err = runner.Output(0).ReadSliceInto(dst)
 ten, err := runner.Output(0).ReadTensor[float32]()
 ```
 
-The `litert.Element` (`tensor.Scalar`) constraint permits `float32`, `float64`, `tensor.Float16`, `tensor.BFloat16`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, and `bool`. String tensors use `WriteStrings` and `ReadStrings`.
+The `litert.Element` (`tensor.Scalar`) constraint permits `float32`, `float64`, `tensor.Float16`, `tensor.BFloat16`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, and `bool`. String tensors use `buf.WriteStrings` and `buf.ReadStrings`.
 
 ---
 
@@ -243,7 +249,17 @@ if err != nil {
 }
 defer func() { _ = pool.Close() }()
 
-// Lease a pre-bound Runner safely inside a scoped closure:
+// Bind high-level pipelines onto a pool for concurrent goroutine execution:
+classify, err := pipeline.New(pool,
+	pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
+	pipeline.Scores(pipeline.TopK(5)),
+)
+if err != nil {
+	return err
+}
+preds, err := classify.Run(ctx, img)
+
+// Or lease a pre-bound Runner safely inside a scoped closure:
 err = pool.Do(ctx, func(r *litert.Runner) error {
 	if err := r.Input(0).WriteSlice(inputVec); err != nil {
 		return err
@@ -255,8 +271,8 @@ err = pool.Do(ctx, func(r *litert.Runner) error {
 outputs, err := pool.Run(ctx, litert.Inputs{"x": shapedInput})
 ```
 
-* Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution.
-* When setting per-slot CPU thread counts via `WithPoolCompileOptions`, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+* Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution. For dynamic-shape pools, pass per-call `litert.WithInputShape` / `litert.WithInputShapes` options to `pool.Do(ctx, fn, opts...)` or `pool.Run(ctx, inputs, opts...)`.
+* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
 * Calling `eng.Close()` cleanly drains and closes all active `RunnerPool` instances derived from `eng`.
 
 ---

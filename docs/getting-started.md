@@ -1,10 +1,10 @@
 # Getting Started with litert-go
 
-`litert-go` runs `.tflite` machine learning models directly inside Go processes using Google's LiteRT `2.4.1+` shared libraries. You can provision the native runtime automatically in code or point the loader to an explicit directory on disk.
+`litert-go` brings Google's [LiteRT](https://ai.google.dev/edge/litert) `2.4.1+` ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge and desktop platforms—directly into Go programs. You can provision the native runtime automatically in code or point the loader to a pre-staged directory on disk.
 
-!!! tip "Prefer a task-focused walkthrough?"
+!!! tip "Looking for image, video, or audio walkthroughs?"
 
-    Follow the [Tutorials](tutorials.md) to build image classifiers, object detectors, audio taggers, or embedding pipelines, or browse the runnable CLI programs in the [Examples Gallery](examples.md).
+    Start with the [Pipeline Guide](pipeline.md) or follow the step-by-step [Tutorials](tutorials.md) for computer vision, object detection, audio tagging, and embeddings. The quickstart below walks through installation, runtime provisioning, and running your first `.tflite` model with `pkg/pipeline` (or direct `Engine.Run`).
 
 ---
 
@@ -17,7 +17,7 @@
 go get github.com/vladimirvivien/litert-go@latest
 ```
 
-Standard `go build` works without a C toolchain (`CGO_ENABLED=0`), loading the prebuilt LiteRT shared library dynamically at runtime.
+Build portable binaries with standard `go build` (`CGO_ENABLED=0`); `litert-go` loads Google's prebuilt LiteRT shared library dynamically in-process at runtime.
 
 ---
 
@@ -25,93 +25,159 @@ Standard `go build` works without a C toolchain (`CGO_ENABLED=0`), loading the p
 
 Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your application starts. On the first run, `pkg/libfetch` downloads the official LiteRT `2.4.1` binaries for your OS and architecture into your user cache directory, verifies their MD5 and SHA-256 hashes, and loads them in-process.
 
-### Example Program ([`examples/quickstart/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/main.go))
+### Example Programs
 
-```go
-package main
+=== "High-Level Pipeline (Recommended)"
 
-import (
-	"context"
-	"flag"
-	"fmt"
-	"os"
+    Bind `pipeline.New` directly onto `*litert.Engine` so `litert-go` inspects tensor shapes and element types automatically and runs `embed.Run(ctx, inData)` against the included `testdata/simple_l2_norm.tflite` fixture:
 
-	"github.com/vladimirvivien/litert-go/pkg/litert"
-)
+    ```go
+    package main
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "quickstart: %v\n", err)
-		os.Exit(1)
-	}
-}
+    import (
+    	"context"
+    	"fmt"
+    	"log"
 
-func run() error {
-	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 .tflite model")
-	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
-	flag.Parse()
+    	"github.com/vladimirvivien/litert-go/pkg/litert"
+    	"github.com/vladimirvivien/litert-go/pkg/pipeline"
+    )
 
-	opts := []litert.OpenOption{
-		litert.WithAccelerator(litert.AccelCPU),
-		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
-		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
+    func main() {
+    	ctx := context.Background()
+    	eng, err := litert.Open(ctx, "testdata/simple_l2_norm.tflite",
+    		litert.WithAutoFetch(),
+    		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
+    		litert.WithLogSeverity(litert.LogWarning),
+    	)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	defer func() { _ = eng.Close() }()
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = eng.Close() }()
+    	embed, err := pipeline.New(eng,
+    		pipeline.Vector[float32](),
+    		pipeline.Embedding(pipeline.L2Normalize()),
+    	)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
 
-	if abi, abiErr := litert.RuntimeABIVersion(); abiErr == nil {
-		fmt.Println("LiteRT ABI:", abi)
-	}
+    	inData := make([]float32, 768)
+    	for i := range inData {
+    		inData[i] = 2.0
+    	}
 
-	sig := eng.DefaultSignature()
-	inSpec := sig.Inputs()[0]
-	outSpec := sig.Outputs()[0]
+    	out, err := embed.Run(ctx, inData)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	fmt.Printf("Output len=%d first=%.6f\n", len(out), out[0])
+    }
+    ```
 
-	n, ok := inSpec.Type.NumElements()
-	if !ok || n == 0 {
-		return fmt.Errorf("expected statically sized input tensor, got %v", inSpec.Type.Shape)
-	}
-	inData := make([]float32, n)
-	for i := range inData {
-		inData[i] = 2.0
-	}
+    Run the repository's ready-to-run `pkg/pipeline` embedding demo ([`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go)) directly from a clone of `litert-go`:
 
-	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inData})
-	if err != nil {
-		return err
-	}
+    ```bash
+    go run ./examples/embed-search
+    ```
 
-	res, err := outputs.FirstSlice[float32]()
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
-	return nil
-}
-```
+    *(Host-specific runtime logs and timings differ.)*
 
-Run the program directly from a clone of `litert-go` (or pass `-model path/to/model.tflite`):
+    ```text
+    CosineSimilarity(baseline, similar   ) = 0.998758
+    CosineSimilarity(baseline, orthogonal) = 0.004908
+    ```
 
-```bash
-go run ./examples/quickstart
-```
+=== "Direct Engine.Run (examples/quickstart)"
 
-*(Host-specific ABI details and timings differ.)*
+    For one-shot multi-tensor calls or direct signature control, see [`examples/quickstart/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/main.go):
 
-```text
-LiteRT ABI: 1.7.0
-Output "tfl.l2_normalization" len=768 first=0.036084
-```
+    ```go
+    package main
+
+    import (
+    	"context"
+    	"flag"
+    	"fmt"
+    	"os"
+
+    	"github.com/vladimirvivien/litert-go/pkg/litert"
+    )
+
+    func main() {
+    	if err := run(); err != nil {
+    		fmt.Fprintf(os.Stderr, "quickstart: %v\n", err)
+    		os.Exit(1)
+    	}
+    }
+
+    func run() error {
+    	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 .tflite model")
+    	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
+    	flag.Parse()
+
+    	opts := []litert.OpenOption{
+    		litert.WithAccelerator(litert.AccelCPU),
+    		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
+    		litert.WithLogSeverity(litert.LogWarning),
+    	}
+    	if *libDir != "" {
+    		opts = append(opts, litert.WithLibDir(*libDir))
+    	} else {
+    		opts = append(opts, litert.WithAutoFetch())
+    	}
+
+    	ctx := context.Background()
+    	eng, err := litert.Open(ctx, *modelPath, opts...)
+    	if err != nil {
+    		return err
+    	}
+    	defer func() { _ = eng.Close() }()
+
+    	if abi, abiErr := litert.RuntimeABIVersion(); abiErr == nil {
+    		fmt.Println("LiteRT ABI:", abi)
+    	}
+
+    	sig := eng.DefaultSignature()
+    	inSpec := sig.Inputs()[0]
+    	outSpec := sig.Outputs()[0]
+
+    	n, ok := inSpec.Type.NumElements()
+    	if !ok || n == 0 {
+    		return fmt.Errorf("expected statically sized input tensor, got %v", inSpec.Type.Shape)
+    	}
+    	inData := make([]float32, n)
+    	for i := range inData {
+    		inData[i] = 2.0
+    	}
+
+    	outputs, err := eng.Run(ctx, litert.Inputs{inSpec.Name: inData})
+    	if err != nil {
+    		return err
+    	}
+
+    	res, err := outputs.FirstSlice[float32]()
+    	if err != nil {
+    		return err
+    	}
+    	fmt.Printf("Output %q len=%d first=%.6f\n", outSpec.Name, len(res), res[0])
+    	return nil
+    }
+    ```
+
+    Run the program directly from a clone of `litert-go` (or pass `-model path/to/model.tflite`):
+
+    ```bash
+    go run ./examples/quickstart
+    ```
+
+    *(Host-specific ABI details and timings differ.)*
+
+    ```text
+    LiteRT ABI: 1.7.0
+    Output "tfl.l2_normalization" len=768 first=0.036084
+    ```
 
 ---
 
@@ -145,9 +211,9 @@ eng, err := litert.Open(ctx, "model.tflite",
 
 ---
 
-## 4. Supported Desktop Platforms
+## 4. Supported Desktop & Edge Platforms
 
-`pkg/libfetch` resolves the prebuilt LiteRT `2.4.1` bucket automatically for these desktop targets:
+`pkg/libfetch` resolves the prebuilt LiteRT `2.4.1` runtime automatically for these desktop and edge targets:
 
 | `GOOS/GOARCH` | Bucket Platform | Shared Library | Notes |
 |---|---|---|---|
@@ -183,8 +249,8 @@ Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalizatio
 ## Next Steps
 
 * **Hands-on projects** → [Tutorials Overview](tutorials.md)
-* **Declarative inference pipelines** → [Pipeline Guide](pipeline.md)
-* **High-level APIs and zero-alloc loops** → [Engine & Runner Guide](engine-and-runner.md)
+* **High-level inference pipelines** → [Pipeline Guide](pipeline.md)
+* **Direct Engine, Runner, pools & zero-copy buffers** → [Engine & Runner Guide](engine-and-runner.md)
 * **Image, video, audio, and tensor helpers** → [Vision, Audio & Tensor Guide](vision-audio-tensor.md)
 * **Hardware delegation and caches** → [Accelerators & Performance Guide](accelerators-and-performance.md)
 * **Runnable sample programs** → [Examples Gallery](examples.md)

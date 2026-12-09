@@ -1,6 +1,10 @@
 # Vision, Audio & Tensor Helpers
 
-`litert-go` includes three standard-library helper packages—`pkg/vision`, `pkg/audio`, and `pkg/tensor`—so you can build complete computer vision, audio DSP, and vector embedding pipelines without adding external media or math dependencies to `go.mod`.
+`litert-go` includes three pure-Go helper packages built solely on the Go standard library—`pkg/vision`, `pkg/audio`, and `pkg/tensor`—providing portable computer vision, audio DSP, and vector math primitives directly out of the box.
+
+!!! tip "Automatic wiring with `pkg/pipeline`"
+
+    The high-level [`pkg/pipeline`](pipeline.md) options (`pipeline.Image`, `pipeline.Audio`, `pipeline.Scores`, `pipeline.SSD`, `pipeline.Embedding`) invoke these preprocessing, log-mel spectrogram, NMS, unletterbox, and normalization routines automatically from model metadata. Use `pkg/vision`, `pkg/audio`, and `pkg/tensor` directly for media decoding (`vision.DecodeBytes`, `vision.FromRGB`, `audio.DecodeWAVBytes`), pipeline option types (`vision.ResizeLetterbox`, `audio.MelConfig`), post-pipeline helpers (`vision.CropBox`, `tensor.CosineSimilarity`), or custom `Runner` loops.
 
 ---
 
@@ -74,7 +78,7 @@ type Scaler interface {
 
 ### Log-Mel Extraction (`MelExtractor`)
 
-Precompute a Hann window and triangular mel filterbank once with `audio.NewMelExtractor(cfg)` and call `ext.Extract(samples)` concurrently across goroutines, or invoke `audio.MelSpectrogram(samples, cfg)` for one-off extraction:
+Precompute a Hann window and triangular mel filterbank once with `audio.NewMelExtractor(cfg)` and call `ext.Extract(samples)` (or `ext.NumFrames(len(samples))` + `ext.ExtractInto(dst, samples)` for zero-allocation buffer writes) concurrently across goroutines, or invoke `audio.MelSpectrogram(samples, cfg)` for one-off extraction:
 
 ```go
 ext, err := audio.NewMelExtractor(audio.DefaultYAMNetConfig())
@@ -88,8 +92,8 @@ features, numFrames := ext.Extract(mono16k)
 |---|---|
 | `DefaultYAMNetConfig()` | `SampleRate: 16000`, `FrameLength: 400`, `HopLength: 160`, `FFTLength: 512`, `NumMelBins: 64`, `MelLowHz: 125`, `MelHighHz: 7500`, `LogFloor: 0.001`, `PeriodicWindow: true` |
 | `DefaultWhisperConfig()` | `SampleRate: 16000`, `FrameLength: 400`, `HopLength: 160`, `FFTLength: 512`, `NumMelBins: 80`, `MelLowHz: 0`, `MelHighHz: 8000`, `LogFloor: 1e-10`, `PeriodicWindow: true` |
-| `MelConfig.FFTLength` | Must be a power of 2 greater than or equal to `FrameLength` (radix-2 FFT). |
-| `MelConfig.MelHighHz` | Defaults to `SampleRate / 2.0` (Nyquist frequency) when `<= 0`. |
+| `MelConfig.FFTLength` | Must be a power of 2 greater than or equal to `max(2, FrameLength)` (radix-2 FFT). |
+| `MelConfig.MelHighHz` | Defaults to `SampleRate / 2.0` (Nyquist frequency) when `<= 0` and must not exceed `SampleRate / 2.0`. |
 
 ---
 

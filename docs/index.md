@@ -10,14 +10,14 @@ hide:
 <div class="lrt-hero-badges">
   <span class="lrt-pill lrt-pill--cyan">Go 1.27+</span>
   <span class="lrt-pill lrt-pill--emerald">LiteRT 2.4.1+</span>
-  <span class="lrt-pill lrt-pill--amber">Linux · macOS · Windows</span>
+  <span class="lrt-pill lrt-pill--amber">Linux · macOS · Windows · ARM64</span>
   <span class="lrt-pill lrt-pill--violet">CPU · GPU · NPU</span>
 </div>
 
-<h1 class="lrt-hero-title">Build Go Applications with <span class="lrt-gradient-text">On-Device ML</span></h1>
+<h1 class="lrt-hero-title">Build Go Programs with <span class="lrt-gradient-text">Local Machine Learning</span></h1>
 
 <p class="lrt-hero-lead">
-  <code>litert-go</code> brings Google's LiteRT runtime directly into Go binaries—powering image classification, object detection, video frame pipelines, audio tagging, vector embeddings, and custom <code>.tflite</code> graphs in-process.
+  Build self-contained, portable Go programs with fast local machine learning inference on desktop and edge platforms. Powered by Google's <a href="https://ai.google.dev/edge/litert">LiteRT</a>, <code>litert-go</code> runs portable <code>.tflite</code> models directly inside your Go applications for image classification, object detection, video analysis, audio tagging, and vector search across CPU, GPU, and NPU.
 </p>
 
 <div class="lrt-hero-actions" markdown>
@@ -40,9 +40,19 @@ go get github.com/vladimirvivien/litert-go@latest
 
 </div>
 
+<div class="lrt-callout" markdown>
+
+## What is LiteRT?
+
+**[LiteRT](https://ai.google.dev/edge/litert)** ([source on GitHub](https://github.com/google-ai-edge/LiteRT)) is Google's on-device runtime for high-performance ML deployment on edge platforms—continuing the legacy of TensorFlow Lite as part of the [Google AI Edge](https://ai.google.dev/edge) ecosystem. Built around its modern **Compiled Model** architecture, LiteRT delivers automated hardware acceleration across **XNNPACK** on CPU, **ML Drift** on GPU (Metal, WebGPU, OpenCL), and **unified NPU** silicon from major edge chipset vendors.
+
+Models trained in **PyTorch**, **TensorFlow**, **JAX**, or **Keras** convert and quantize into portable `.tflite` files (alongside ready-to-run models from the [Hugging Face LiteRT Community](https://huggingface.co/litert-community)). `litert-go` brings that runtime natively into standard Go programs so you can ship portable, self-contained edge and desktop binaries with high-level inference pipelines and direct runtime control.
+
+</div>
+
 ## See It in Action
 
-Choose a workflow below. Each snippet runs inside your Go binary and downloads the verified LiteRT shared runtime automatically when `litert.WithAutoFetch()` is enabled.
+Write idiomatic Go for local on-device inference. Each pipeline below runs directly inside your compiled Go program—reading tensor shapes, normalization stats, and embedded labels from `.tflite` model metadata automatically and fetching the verified LiteRT runtime on first run.
 
 === "Image Classification"
 
@@ -52,11 +62,7 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     img, err := vision.DecodeBytes(rawImg)
     if err != nil { log.Fatal(err) }
 
-    eng, err := litert.Open(ctx, "mobilenet_v2.tflite",
-        litert.WithAutoFetch(),
-        litert.WithAccelerator(litert.AccelCPU),
-        litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
-    )
+    eng, err := litert.Open(ctx, "mobilenet_v2.tflite", litert.WithAutoFetch())
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
@@ -75,38 +81,35 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
 
     Full CLI program: [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go)
 
-=== "Zero-Alloc Video Loop"
+=== "Object Detection"
 
     ```go
-    runner, err := eng.NewRunner()
+    rawImg, err := os.ReadFile("scene.jpg")
     if err != nil { log.Fatal(err) }
-    defer func() { _ = runner.Close() }()
+    img, err := vision.DecodeBytes(rawImg)
+    if err != nil { log.Fatal(err) }
 
-    inSpec := eng.DefaultSignature().Inputs()[0]
-    cfg := vision.Config{
-        Width:  int(inSpec.Type.Shape[2]),
-        Height: int(inSpec.Type.Shape[1]),
-    }
-    out := make([]float32, outCount)
+    eng, err := litert.Open(ctx, "ssd_mobilenet.tflite", litert.WithAutoFetch())
+    if err != nil { log.Fatal(err) }
+    defer func() { _ = eng.Close() }()
 
-    for _, rawRGB := range cameraFrames {
-        frame, err := vision.FromRGB(rawRGB, 640, 480, 0)
-        if err != nil { log.Fatal(err) }
-        tensorIn, _, err := vision.PreprocessFloat32(frame, cfg)
-        if err != nil { log.Fatal(err) }
+    detect, err := pipeline.New(eng,
+        pipeline.Image(pipeline.Resize(vision.ResizeLetterbox)),
+        pipeline.SSD(pipeline.Threshold(0.45), pipeline.NMS(0.50)),
+    )
+    if err != nil { log.Fatal(err) }
 
-        if err := runner.Input(0).WriteSlice(tensorIn); err != nil { log.Fatal(err) }
-        if err := runner.Run(ctx); err != nil { log.Fatal(err) }
-        if err := runner.Output(0).ReadSliceInto(out); err != nil { log.Fatal(err) }
-
-        bestClass := tensor.Argmax(out)
-        fmt.Println("class:", bestClass)
+    // Boxes are automatically unletterboxed back to source coordinates with NMS and labels applied.
+    dets, err := detect.Run(ctx, img)
+    if err != nil { log.Fatal(err) }
+    for _, d := range dets {
+        fmt.Printf("%s (%.2f): %+v\n", d.Label, d.Score, d.Box)
     }
     ```
 
-    Full CLI program: [`examples/video-frames/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/main.go)
+    Full CLI programs: [`examples/detect-objects/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/detect-objects/main.go) · [`examples/video-annotate/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-annotate/main.go)
 
-=== "Audio Spectrogram"
+=== "Audio Tagging"
 
     ```go
     rawWAV, err := os.ReadFile("sound.wav")
@@ -114,20 +117,17 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     pcm, err := audio.DecodeWAVBytes(rawWAV)
     if err != nil { log.Fatal(err) }
 
-    eng, err := litert.Open(ctx, "yamnet.tflite",
-        litert.WithAutoFetch(),
-        litert.WithAccelerator(litert.AccelCPU),
-    )
+    eng, err := litert.Open(ctx, "yamnet.tflite", litert.WithAutoFetch())
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    classifyAudio, err := pipeline.New(eng,
+    tagger, err := pipeline.New(eng,
         pipeline.Audio(pipeline.SampleRate(16000), pipeline.AutoMel()),
         pipeline.Scores(pipeline.TopK(3), pipeline.ScoreSoftmax),
     )
     if err != nil { log.Fatal(err) }
 
-    preds, err := classifyAudio.Run(ctx, pcm)
+    preds, err := tagger.Run(ctx, pcm)
     if err != nil { log.Fatal(err) }
     for _, top := range preds {
         fmt.Printf("%s: %.3f\n", top.Label, top.Score)
@@ -146,22 +146,19 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    inName := eng.DefaultSignature().Inputs()[0].Name
+    embed, err := pipeline.New(eng,
+        pipeline.Vector[float32](),
+        pipeline.Embedding(pipeline.L2Normalize()),
+    )
+    if err != nil { log.Fatal(err) }
 
-    outA, err := eng.Run(ctx, litert.Inputs{inName: vecA})
+    embA, err := embed.Run(ctx, vecA)
     if err != nil { log.Fatal(err) }
-    outB, err := eng.Run(ctx, litert.Inputs{inName: vecB})
+    embB, err := embed.Run(ctx, vecB)
     if err != nil { log.Fatal(err) }
 
-    rawA, err := outA.FirstSlice[float32]()
-    if err != nil { log.Fatal(err) }
-    rawB, err := outB.FirstSlice[float32]()
-    if err != nil { log.Fatal(err) }
-    embA := tensor.L2Normalize(rawA)
-    embB := tensor.L2Normalize(rawB)
     sim, err := tensor.CosineSimilarity(embA, embB)
     if err != nil { log.Fatal(err) }
-
     fmt.Printf("cosine similarity: %.4f\n", sim)
     ```
 
@@ -169,81 +166,57 @@ Choose a workflow below. Each snippet runs inside your Go binary and downloads t
 
 ---
 
-## What You Can Build
+## Why litert-go?
 
-Ship standalone Go CLIs, edge microservices, and desktop media tools powered by LiteRT `2.4.1+`.
+Build portable CLI tools, edge services, IoT appliances, and desktop media applications with local ML inference powered by LiteRT `2.4.1+`.
 
 <div class="grid cards" markdown>
 
--   :material-pipe:{ .lg .middle } __Declarative Inference Pipelines (`pkg/pipeline`)__
+-   :material-devices:{ .lg .middle } __Local Inference, Portable Go Binaries__
 
     ---
 
-    Bind `pipeline.New(exec, in, out)` over `*Engine`, `*Runner`, or `*RunnerPool` to auto-configure image/audio/vector normalization, labels, thresholds, and SSD unletterboxing from `TFLITE_METADATA`.
-
-    [:octicons-arrow-right-24: Pipeline guide](pipeline.md)
-
--   :material-package-down:{ .lg .middle } __Automatic Runtime Provisioning__
-
-    ---
-
-    Download official LiteRT `2.4.1` shared libraries and Windows DirectX Shader Compiler DLLs on demand with MD5 and SHA-256 verification via `pkg/libfetch`.
+    Compile standard Go binaries (`CGO_ENABLED=0`) that run local ML models across Linux (`x86_64` and `ARM64`), macOS Apple Silicon, and Windows (`x86_64` and `ARM64`)—with automatic checksum-verified runtime fetching or pre-staged offline deployment for edge devices and containers.
 
     [:octicons-arrow-right-24: Getting started](getting-started.md)
 
--   :material-speedometer:{ .lg .middle } __Zero-Alloc Inference Runner__
+-   :material-pipe:{ .lg .middle } __Train Anywhere, Run in Go__
 
     ---
 
-    Pre-pin tensor argument slots once with `Engine.NewRunner()` so repeated `runner.Run(ctx)` calls execute with zero steady-state heap allocations.
+    Execute portable `.tflite` models converted from PyTorch, TensorFlow, JAX, or Keras through concise, metadata-driven pipelines. Tensor dimensions, normalization stats, confidence thresholds, box layouts, and embedded labels configure automatically.
 
-    [:octicons-arrow-right-24: Engine & Runner](engine-and-runner.md)
+    [:octicons-arrow-right-24: Pipeline guide](pipeline.md)
 
--   :material-memory:{ .lg .middle } __64-Byte Aligned Zero-Copy Host Buffers & Worker Pools__
-
-    ---
-
-    Allocate typed aligned host memory with `litert.AllocHostBuffer[T]`, map native buffers in place with `buf.ViewRead`/`buf.ViewWrite`, and scale concurrently with `eng.NewRunnerPool(size)`.
-
-    [:octicons-arrow-right-24: Zero-copy buffers & pools](engine-and-runner.md#zero-copy-host-buffers)
-
--   :material-image-filter-center-focus:{ .lg .middle } __Computer Vision & Video Frames__
+-   :material-chip:{ .lg .middle } __Edge-Ready CPU, GPU & NPU Acceleration__
 
     ---
 
-    Decode PNG/JPEG streams, ingest raw RGB, RGBA, and YCbCr420 video planes, apply center-crop or letterbox resizing, and map detections back with `UnletterboxBox`.
-
-    [:octicons-arrow-right-24: Vision, Audio & Tensor](vision-audio-tensor.md#vision-preprocessing-and-postprocessing)
-
--   :material-waveform:{ .lg .middle } __Audio DSP & Log-Mel Spectrograms__
-
-    ---
-
-    Parse RIFF/WAVE audio (8/16/24/32-bit PCM and float32), downmix to mono, resample linearly, and compute STFT log-mel spectrograms using only the Go standard library.
-
-    [:octicons-arrow-right-24: Audio DSP tutorial](tutorial-audio-dsp.md)
-
--   :material-matrix:{ .lg .middle } __Shaped Tensors, Float16/BFloat16 & Vector Math__
-
-    ---
-
-    Work with `tensor.Shape` descriptors, `Float16`/`BFloat16`, shaped `tensor.Tensor[T]`, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `NMS`, and `CosineSimilarity`.
-
-    [:octicons-arrow-right-24: Tensor utilities](vision-audio-tensor.md#tensor-math-and-quantization)
-
--   :material-chip:{ .lg .middle } __CPU, GPU & NPU Acceleration__
-
-    ---
-
-    Configure XNNPACK CPU thread pools and weight caches, WebGPU/Metal/OpenCL GPU delegates with program serialization, and inspect node delegation metrics.
+    Tap into LiteRT's Compiled Model runtime for multi-threaded XNNPACK CPU execution, GPU acceleration on Metal, WebGPU, and OpenCL with cached shader programs, and unified NPU dispatch with delegation metrics.
 
     [:octicons-arrow-right-24: Accelerators & Performance](accelerators-and-performance.md)
 
--   :material-tune-variant:{ .lg .middle } __Full Low-Level Runtime Control__
+-   :material-image-filter-center-focus:{ .lg .middle } __Pure-Go Vision, Audio & Math Helpers__
 
     ---
 
-    Drive `Environment`, `Model`, `Options`, `CompiledModel`, `TensorBuffer`, `Event`, and `Profiler` handles directly for dynamic shape resizing and async execution.
+    Decode JPEG/PNG images, raw RGB/YUV video frames, and WAV recordings, compute STFT log-mel spectrograms, crop detections, and rank vector similarity using built-in helpers powered entirely by the Go standard library.
+
+    [:octicons-arrow-right-24: Vision, Audio & Tensor](vision-audio-tensor.md)
+
+-   :material-speedometer:{ .lg .middle } __Built for Real-Time Edge Throughput__
+
+    ---
+
+    Sustain low-latency video, camera, and audio streams with reusable inference sessions, concurrent worker pools sharing compiled model weights, and 64-byte aligned zero-copy host memory.
+
+    [:octicons-arrow-right-24: Engine & Runner](engine-and-runner.md)
+
+-   :material-tune-variant:{ .lg .middle } __Direct Low-Level Runtime Control__
+
+    ---
+
+    Drop down directly to environments, compiled models, dynamic shape resizing, multi-tensor inputs (such as extractive question answering), and true asynchronous execution for specialized model architectures.
 
     [:octicons-arrow-right-24: Low-level API](low-level.md)
 
@@ -253,64 +226,61 @@ Ship standalone Go CLIs, edge microservices, and desktop media tools powered by 
 
 ## How It Fits Together
 
-Your Go binary loads the official `libLiteRt` shared library directly in-process via dynamic FFI (`purego` and `jupiterrider/ffi`), running `.tflite` models locally without a sidecar model server.
+Compile with standard `go build` (`CGO_ENABLED=0`) for effortless cross-platform portability. At runtime, your Go binary loads Google's official LiteRT Compiled Model library directly in-process so local models execute right alongside your Go application logic on desktop and edge hardware.
 
 ```mermaid
 flowchart LR
-    App["Your Go Application"] --> Pipe["Declarative Pipelines: pkg/pipeline"]
-    Pipe --> HL["Runtime Executors: Engine · Runner · RunnerPool · Outputs"]
-    App --> HL
-    App --> Helpers["Domain Helpers: pkg/vision · pkg/audio · pkg/tensor"]
-    App --> LL["Low-Level API: Environment · Model · CompiledModel · TensorBuffer"]
-    HL --> Bind["In-Process FFI: purego + jupiterrider/ffi"]
-    LL --> Bind
-    Bind --> Lib["Official LiteRT Shared Library: libLiteRt (2.4.1+)"]
-    Lib --> HW["Accelerators: CPU (XNNPACK) · GPU (WebGPU / Metal / OpenCL) · NPU"]
-    Lib --> Model["Local .tflite Model"]
+    App["Portable Go Application"] --> Pipe["High-Level Pipelines & Media Helpers"]
+    App --> Direct["Direct Runtime Control"]
+    Pipe --> Bind["In-Process LiteRT Binding"]
+    Direct --> Bind
+    Bind --> Lib["Google LiteRT Compiled Model Runtime"]
+    Lib --> Model["Portable .tflite Model (PyTorch · TF · JAX · Keras)"]
+    Lib --> HW["Edge & Desktop Hardware (CPU · GPU · NPU)"]
 ```
 
 ---
 
 ## Start Building
 
-Choose the path that matches your goal.
+Choose the path that matches where you want to start.
 
 <div class="grid cards" markdown>
 
--   :material-lightning-bolt:{ .lg .middle } __Install & Run First Inference__
+-   :material-lightning-bolt:{ .lg .middle } __Install & Run Your First Model__
 
     ---
 
-    Add `litert-go` to a Go `1.27+` module, fetch `libLiteRt` automatically, and inspect a `.tflite` model.
+    Add `litert-go` to a Go `1.27+` project, enable automatic runtime provisioning, and run and inspect a local `.tflite` model in minutes.
 
     [:octicons-arrow-right-24: Getting started](getting-started.md)
 
--   :material-compass-outline:{ .lg .middle } __Follow End-to-End Tutorials__
+-   :material-pipe:{ .lg .middle } __Learn the Pipeline API__
 
     ---
 
-    Build four complete projects: image classification, object detection and video streams, audio spectrogram tagging, and vector embeddings.
+    Compose image, audio, vector, and custom model heads cleanly with metadata-driven defaults, concurrent pools, and two-stage detection workflows.
+
+    [:octicons-arrow-right-24: Pipeline guide](pipeline.md)
+
+-   :material-compass-outline:{ .lg .middle } __Follow Step-by-Step Tutorials__
+
+    ---
+
+    Walk through four complete projects: image classification, object detection and video streams, audio spectrogram tagging, and vector similarity search.
 
     [:octicons-arrow-right-24: Open tutorials](tutorials.md)
 
--   :material-code-braces:{ .lg .middle } __Run Repository Examples__
+-   :material-code-braces:{ .lg .middle } __Explore Runnable Examples__
 
     ---
 
-    Run CLI tools in `examples/` covering quickstart, fetching, inspection, classification, detection, video annotation, audio, question answering, embeddings, zero-copy, low-level APIs, and benchmarking.
+    Browse 14 ready-to-run CLI programs spanning high-level pipelines, video filtering, extractive QA, zero-copy memory, low-level runtime control, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
-
--   :material-gauge:{ .lg .middle } __Tune Accelerators & Latency__
-
-    ---
-
-    Configure CPU threads, GPU shader caches, delegation metrics, and steady-state benchmarks.
-
-    [:octicons-arrow-right-24: Accelerators guide](accelerators-and-performance.md)
 
 </div>
 
 ---
 
-> Minimum runtime: **LiteRT 2.4.1+** · Licensed under **Apache-2.0** · Generative `.litertlm` LLM orchestration lives in [litertlm-go](https://github.com/vladimirvivien/litertlm-go).
+> Minimum runtime: **LiteRT 2.4.1+** ([LiteRT docs](https://ai.google.dev/edge/litert) · [GitHub](https://github.com/google-ai-edge/LiteRT)) · Licensed under **Apache-2.0** · Looking to run generative `.litertlm` LLMs in Go? See [litertlm-go](https://github.com/vladimirvivien/litertlm-go).

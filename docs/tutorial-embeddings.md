@@ -1,6 +1,6 @@
 # Generate Embeddings & Similarity Search
 
-Load `.tflite` models into memory via `litert.OpenBytes`, compute dense feature vectors across repeated `Runner` calls, L2-normalize outputs, and rank matches with cosine similarity. The complete runnable program lives in [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) (paired with the minimal pair-comparison example in [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)).
+Load `.tflite` models into memory via `litert.OpenBytes`, bind a `pkg/pipeline` embedding pipeline onto a reusable `Runner` for L2-normalized vectors, and rank matches with cosine similarity. The complete runnable program lives in [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) (paired with the minimal pair-comparison example in [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~8 min</span>

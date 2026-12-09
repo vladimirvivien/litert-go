@@ -1,6 +1,6 @@
 # Classify Images with LiteRT and Go
 
-Run quantized or float32 image classification models directly inside a Go binary without external inference services or Python runtimes. You decode a JPEG or PNG image with `pkg/vision`, bind a metadata-driven `pkg/pipeline` classifier (`pipeline.Image` + `pipeline.Scores`) to your `litert.Engine`, and print Top-K predictions. The complete runnable CLI lives in [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go).
+Run quantized or float32 image classification models locally inside a self-contained Go binary on desktop or edge hardware. You decode a JPEG or PNG image with `pkg/vision`, bind a metadata-driven `pkg/pipeline` classifier (`pipeline.Image` + `pipeline.Scores`) to your `litert.Engine`, and print Top-K predictions. The complete runnable CLI lives in [`examples/classify-image/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/classify-image/main.go).
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~5 min</span>

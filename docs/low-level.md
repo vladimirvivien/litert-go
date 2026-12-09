@@ -6,8 +6,11 @@ Use the low-level types in `pkg/litert` (`Environment`, `Model`, `Options`, `Com
 
 ## High-Level to Low-Level Mapping
 
+`litert-go` spans three composable layers—declarative [`pkg/pipeline`](pipeline.md) workflows, ergonomic `Engine` / `Runner` / `RunnerPool` executors, and direct native runtime handles (`Environment`, `Model`, `CompiledModel`, `TensorBuffer`):
+
 | High-Level Call | Low-Level Equivalent |
 |---|---|
+| `pipeline.New(exec, in, out)` + `p.Run(ctx, x)` | `Model.ParsedMetadata()` + `eng.Do` / `runner.Run` / `pool.Do` + `TensorBuffer.ViewWrite` / `ViewRead` |
 | `litert.Open(ctx, path, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromFile` + `NewOptions` + `Compile` |
 | `litert.OpenBytes(ctx, data, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromBuffer` + `NewOptions` + `Compile` |
 | `litert.OpenFD(ctx, fd, off, sz, opts...)` | `litert.Init` + `NewEnvironment` + `OpenModelFromFD` + `NewOptions` + `Compile` (Unix) |
@@ -96,7 +99,7 @@ for i := range sig.Inputs() {
 	}
 }
 
-outLayouts, err := cm.OutputLayouts(sig.Index(), len(sig.Outputs()), true)
+outLayouts, err := cm.OutputLayouts(sig.Index(), true)
 if err != nil {
 	return err
 }
@@ -104,7 +107,7 @@ inLayout, err := cm.InputLayout(sig.Index(), 0)
 if err != nil {
 	return err
 }
-fmt.Printf("in=%v out=%v\n", inLayout.Dimensions, outLayouts[0].Dimensions)
+fmt.Printf("in=%s out=%s\n", inLayout.Shape, outLayouts[0].Shape)
 ```
 
 ---
@@ -195,7 +198,7 @@ go run ./examples/low-level
 ```
 
 ```text
-Resolved shapes: in=[2 3] out=[2 3]
+Resolved shapes: in=[2, 3] out=[2, 3]
 RunAsync (async=false) output=[30 32 34 36 38 40]
 DelegatedNodes: total=1 accelerators=1
 ```

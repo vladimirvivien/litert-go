@@ -12,7 +12,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Decode PNG/JPEG images and run a `pipeline.Image` + `pipeline.Scores` classification pipeline with automatic dtype dispatch, metadata normalization, and Top-K label lookup.
+    Decode PNG or JPEG images and classify them with automatic dtype handling, metadata normalization, and Top-K label lookup.
 
     **Models:** MobileNetV2 / EfficientNet-Lite · **Time:** ~5 min
 
@@ -22,7 +22,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Letterbox images and decode SSD boxes with `pipeline.SSD` (NMS, `BoundingBoxProperties`, and auto-unletterboxing), and stream continuous RGB/YUV frames through `Runner`.
+    Preserve aspect ratio with letterboxing, filter detections with non-maximum suppression, map boxes back to source images, and stream live video frames.
 
     **Models:** SSD MobileNet / EfficientDet · **Time:** ~10 min
 
@@ -32,7 +32,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Decode RIFF/WAVE files, downmix and resample PCM to 16 kHz mono, configure STFT log-mel spectrograms, and classify audio events via `pipeline.Audio`.
+    Decode WAV recordings, normalize audio to 16 kHz mono PCM, extract log-mel spectrograms automatically, and tag sound events.
 
     **Models:** YAMNet / Whisper frontends · **Time:** ~8 min
 
@@ -42,7 +42,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     ---
 
-    Embed a `.tflite` file inside a Go binary with `//go:embed`, bind a reusable `Runner` to `pipeline.Vector` + `pipeline.Embedding`, and score matches with cosine similarity.
+    Embed a `.tflite` model inside a Go binary, run a reusable inference session for unit-normalized vectors, and rank matches with cosine similarity.
 
     **Models:** MobileNet Embedder / Custom `.tflite` · **Time:** ~8 min
 
