@@ -1,36 +1,41 @@
 # libfetch
 
-Downloads checksum-verified LiteRT prebuilt shared libraries for the host or a specified target platform and prints the staged directory path.
+Downloads checksum-verified LiteRT prebuilt shared libraries from Google Cloud Storage or a custom HTTP(S) URL and prints the staged directory path.
 
 ## What this example shows
 
-The command wraps the `pkg/libfetch` downloader for standalone setup scripts and CI caching:
+The command wraps `pkg/libfetch` for standalone setup scripts and CI caching:
 
-- `libfetch.Fetch` with `WithVersion`, `WithDir`, `WithPlatform`, and `WithLogf`
-- `libfetch.DefaultVersion` (`2.4.1`) as the default prebuilt release target
+- `libfetch.Fetch(ctx, versionOrURL, ...)` with an explicit release version (`libfetch.LatestVersion`, `"2.4.1"`) or custom HTTP(S) archive/library URL
+- `libfetch.WithDir`, `libfetch.WithPlatform`, `libfetch.WithSHA256`, and `libfetch.WithLogf`
+- Deterministic offline cache fallback when GCS is unreachable and the requested target is already cached
 - Stdout path emission so callers can capture the staged directory in shell variables
 
 ## Prerequisites
 
-Install Go `1.27` or newer and ensure network access to Google's LiteRT release storage (plus Microsoft's DirectX Shader Compiler release when targeting `windows_x86_64`).
+Install Go `1.27` or newer and ensure network access to Google's LiteRT release storage (or your custom HTTP(S) mirror), plus Microsoft's DirectX Shader Compiler release when targeting `windows_x86_64`.
 
 ## Flags
 
-Pass flags to override the release version, output path, or target platform:
+Pass flags to choose a GCS release version or custom HTTP(S) URL, output directory, checksum, or target platform:
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-version` | `2.4.1` | LiteRT prebuilt release version (`libfetch.DefaultVersion`). |
+| `-version` | `latest` | LiteRT GCS release version (`latest`, `2.4.1`, etc.). |
+| `-url` | `""` | Custom HTTP(S) archive (`.zip`, `.tar.gz`, `.tgz`) or shared library URL (overrides `-version`). |
+| `-sha256` | `""` | Optional expected 64-character hex SHA-256 digest for `-url` downloads. |
 | `-dir` | `""` | Destination directory; defaults to the OS user cache directory (`litert-go/lib/<version>/<platform>`). |
 | `-platform` | `""` | Target bucket platform override (for example `linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`). |
 | `-q` | `false` | Suppress progress logs on `stderr` so only the destination path prints on `stdout`. |
 
 ## Run
 
-Stage LiteRT `2.4.1` into `.cache/litert-2.4.1`, or capture the default user-cache directory into `LITERT_LIB`:
+Stage the latest LiteRT release into the default cache directory, pin a specific version (such as `2.4.1`), or pull from a custom archive URL:
 
 ```sh
+go run ./examples/libfetch -version latest
 go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+go run ./examples/libfetch -url https://example.com/litert-linux-x64.tar.gz -sha256 <hex>
 ```
 
 ## Example output
@@ -38,7 +43,7 @@ go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
 With `-q` into the default cache directory, stdout prints the resolved library directory (host-specific paths differ):
 
 ```text
-/home/alice/.cache/litert-go/lib/2.4.1/linux_x86_64
+/home/alice/.cache/litert-go/lib/latest/linux_x86_64
 ```
 
 ## Notes

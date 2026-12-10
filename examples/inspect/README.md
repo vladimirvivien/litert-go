@@ -23,7 +23,7 @@ Specify `-model` and optionally point `-lib` to a staged runtime directory or `-
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-model` | `""` (required) | Path to the `.tflite` model file to inspect. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 | `-meta` | `""` | Optional metadata key to read raw bytes from via `Engine.Metadata`. |
 
 ## Run

@@ -1,5 +1,5 @@
-// Command quickstart opens a .tflite model using automatic LiteRT runtime
-// provisioning, prints the ABI version, and executes one-shot inference.
+// Command quickstart stages the LiteRT runtime with libfetch, opens a .tflite
+// model, prints the ABI version, and executes one-shot inference.
 package main
 
 import (
@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 )
 
+// main executes the quickstart CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "quickstart: %v\n", err)
@@ -18,24 +21,33 @@ func main() {
 	}
 }
 
+// run parses CLI flags, resolves or fetches the LiteRT runtime via
+// libfetch.Fetch, opens the model, prints the ABI version, runs one-shot
+// Engine.Run inference, and prints the first output tensor summary.
 func run() error {
 	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 .tflite model")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
 	flag.Parse()
 
-	opts := []litert.OpenOption{
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
+	}
+
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
 		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
-
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	)
 	if err != nil {
 		return err
 	}

@@ -24,7 +24,7 @@ All flags have defaults so the command runs immediately from the repository root
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-model` | `testdata/simple_add_dynamic_shape.tflite` | Path to a `float32` `.tflite` model supporting `{2, 3}` inputs. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 
@@ -47,4 +47,4 @@ DelegatedNodes: total=1 accelerators=1
 
 ## Notes
 
-`ResizeInputNonStrict` runs before `CreateInputBuffers` and `CreateOutputBuffers` so the runtime allocates buffers sized to `[2 3]`. Because CPU XNNPACK executes synchronously in LiteRT `2.4.1`, `RunAsync` returns `async=false`; GPU or NPU delegates may return `async=true` and require `Wait(-1)` on output buffers before `ViewRead`.
+`ResizeInputNonStrict` runs before `CreateInputBuffers` and `CreateOutputBuffers` so the runtime allocates buffers sized to `[2 3]`. Because CPU XNNPACK executes synchronously, `RunAsync` returns `async=false`; GPU or NPU delegates may return `async=true` and require `Wait(-1)` on output buffers before `ViewRead`.

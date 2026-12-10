@@ -9,11 +9,14 @@ import (
 	"image/color"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
+// main executes the detect-objects CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "detect-objects: %v\n", err)
@@ -21,6 +24,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, decodes the image, opens the LiteRT engine, and runs a
+// letterboxed SSD detection pipeline with NMS, automatic coordinate
+// unletterboxing, and label resolution.
 func run() error {
 	modelPath := flag.String("model", "", "path to object detection .tflite model")
 	imagePath := flag.String("image", "", "path to PNG or JPEG image")
@@ -43,15 +49,23 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{litert.WithLogSeverity(litert.LogWarning)}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}

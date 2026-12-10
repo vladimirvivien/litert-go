@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
+// main executes the classify-image CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "classify-image: %v\n", err)
@@ -20,6 +23,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, decodes the input image, opens the LiteRT engine,
+// binds a metadata-driven center-crop classification pipeline, and prints the
+// top-K predictions.
 func run() error {
 	modelPath := flag.String("model", "", "path to image classification .tflite model")
 	imagePath := flag.String("image", "", "path to PNG or JPEG image")
@@ -42,18 +48,24 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}

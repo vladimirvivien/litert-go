@@ -16,7 +16,9 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
@@ -33,6 +35,7 @@ type config struct {
 	libDir    string
 }
 
+// main executes the video-annotate CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "video-annotate: %v\n", err)
@@ -40,9 +43,12 @@ func main() {
 	}
 }
 
+// run parses CLI flags, compiles the SSD detector into a reusable Runner,
+// binds a letterboxed pkg/pipeline detector onto that Runner, streams raw
+// rgb24 frames from stdin to annotated rgba on stdout, and logs FPS to stderr.
 func run() error {
 	var cfg config
-	flag.StringVar(&cfg.modelPath, "model", "", "path to 4-output TFLite SSD object detection model")
+	flag.StringVar(&cfg.modelPath, "model", "", "path to 3- or 4-output TFLite SSD object detection model")
 	flag.IntVar(&cfg.width, "width", 640, "input/output raw frame width in pixels")
 	flag.IntVar(&cfg.height, "height", 360, "input/output raw frame height in pixels")
 	flag.StringVar(&cfg.labels, "labels", "", "optional path to newline-separated label file")
@@ -107,6 +113,10 @@ func run() error {
 	return nil
 }
 
+// annotateStream reads packed rgb24 frames of width x height from in, invokes
+// detect on each frame, paints bounding boxes and label pills into a reused
+// *image.RGBA buffer, and writes raw rgba bytes to out. It exits cleanly on
+// io.EOF and returns an error on truncated frames (io.ErrUnexpectedEOF).
 func annotateStream(
 	in io.Reader,
 	out io.Writer,
@@ -145,6 +155,9 @@ func annotateStream(
 	}
 }
 
+// copyRGB24ToRGBA unpacks tightly packed 24-bit RGB frame bytes into an
+// existing *image.RGBA canvas with opaque alpha (255), avoiding per-frame
+// image allocation.
 func copyRGB24ToRGBA(dst *image.RGBA, rgb []byte, width, height int) {
 	for y := range height {
 		srcRow := rgb[y*width*3:]
@@ -160,20 +173,30 @@ func copyRGB24ToRGBA(dst *image.RGBA, rgb []byte, width, height int) {
 	}
 }
 
+// openEngine resolves or fetches the LiteRT runtime via libfetch.Fetch and
+// compiles cfg.modelPath with CPU XNNPACK threads, optional GPU delegation with
+// CPU fallback, and warning-level logging.
 func openEngine(ctx context.Context, cfg config) (*litert.Engine, error) {
+	dir := cfg.libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+	}
+
 	accel := litert.AccelCPU
 	if cfg.useGPU {
 		accel |= litert.AccelGPU
 	}
-	opts := []litert.OpenOption{
+	return litert.Open(ctx, cfg.modelPath,
+		litert.WithLibDir(dir),
 		litert.WithAccelerator(accel),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: cfg.threads}),
 		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if cfg.libDir != "" {
-		opts = append(opts, litert.WithLibDir(cfg.libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
-	return litert.Open(ctx, cfg.modelPath, opts...)
+	)
 }

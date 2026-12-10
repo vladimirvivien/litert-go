@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 )
 
 type config struct {
@@ -40,6 +42,7 @@ type qaBuffers struct {
 	seqLen      int
 }
 
+// main executes the bert-qa CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "bert-qa: %v\n", err)
@@ -47,6 +50,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, loads the document source and WordPiece vocabulary,
+// compiles the QA model into a reusable Runner, evaluates sliding token
+// windows across the document, and prints the top-K ranked answer spans.
 func run() error {
 	var cfg config
 	flag.StringVar(&cfg.modelPath, "model", "", "path to BERT or MobileBERT QA .tflite model")
@@ -134,24 +140,37 @@ func run() error {
 	return nil
 }
 
+// openEngine resolves or fetches the LiteRT runtime via libfetch.Fetch and
+// compiles cfg.modelPath with CPU XNNPACK threads, optional GPU delegation with
+// CPU fallback, and warning-level logging.
 func openEngine(ctx context.Context, cfg config) (*litert.Engine, error) {
+	dir := cfg.libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+	}
+
 	accel := litert.AccelCPU
 	if cfg.useGPU {
 		accel |= litert.AccelGPU
 	}
-	opts := []litert.OpenOption{
+	return litert.Open(ctx, cfg.modelPath,
+		litert.WithLibDir(dir),
 		litert.WithAccelerator(accel),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: cfg.threads}),
 		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if cfg.libDir != "" {
-		opts = append(opts, litert.WithLibDir(cfg.libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
-	return litert.Open(ctx, cfg.modelPath, opts...)
+	)
 }
 
+// loadModelVocab resolves the WordPiece vocabulary in priority order: an
+// explicit -vocab file, embedded model metadata or ZIP trailer assets, or a
+// sibling vocab.txt beside modelPath.
 func loadModelVocab(eng *litert.Engine, modelPath, vocabPath string) (*vocab, error) {
 	if vocabPath != "" {
 		return loadVocabFile(vocabPath)
@@ -168,6 +187,7 @@ func loadModelVocab(eng *litert.Engine, modelPath, vocabPath string) (*vocab, er
 	return nil, fmt.Errorf("could not locate vocab.txt next to %q or inside model metadata; pass -vocab path/to/vocab.txt", modelPath)
 }
 
+// loadVocabFile opens and parses a newline-delimited WordPiece vocabulary file.
 func loadVocabFile(path string) (*vocab, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -177,6 +197,9 @@ func loadVocabFile(path string) (*vocab, error) {
 	return parseVocab(f)
 }
 
+// findEmbeddedVocab searches TFLITE_METADATA associated files (by VOCABULARY
+// type or vocab.txt filename) and the model ZIP trailer for embedded
+// vocabulary bytes.
 func findEmbeddedVocab(eng *litert.Engine) []byte {
 	if meta, err := eng.ParsedMetadata(); err == nil {
 		if af, ok := meta.AssociatedFileByType("VOCABULARY"); ok {
@@ -207,6 +230,9 @@ func findEmbeddedVocab(eng *litert.Engine) []byte {
 	return nil
 }
 
+// bindQABuffers resolves and validates the three int32 QA input buffers
+// (input_ids, input_mask, segment_ids) and two float32 logit output buffers
+// (start_logits, end_logits) on runner, returning them with the shared seqLen.
 func bindQABuffers(sig *litert.Signature, runner *litert.Runner) (*qaBuffers, error) {
 	if sig == nil {
 		return nil, fmt.Errorf("model has no default signature")
@@ -297,6 +323,9 @@ func bindQABuffers(sig *litert.Signature, runner *litert.Runner) (*qaBuffers, er
 	}, nil
 }
 
+// resolveTensor locates a tensor in specs by exact name first, falling back to
+// case-insensitive substring matching, and returns both its spec and bound
+// Runner TensorBuffer.
 func resolveTensor(
 	specs []litert.TensorSpec,
 	getBuf func(int) *litert.TensorBuffer,
@@ -327,6 +356,9 @@ func resolveTensor(
 	return litert.TensorSpec{}, nil, fmt.Errorf("tensor %q not found in model signature", exact)
 }
 
+// answerDocument runs each sliding-window qaFeature through the reusable
+// runner, extracts candidate answer spans from start and end logits, and
+// returns the deduplicated top-K answers ranked across all windows.
 func answerDocument(
 	ctx context.Context,
 	runner *litert.Runner,

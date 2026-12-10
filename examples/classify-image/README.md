@@ -25,7 +25,7 @@ Specify `-model` and `-image`, with optional overrides for labels, prediction co
 | `-labels` | `""` | Optional newline-separated label file; falls back to embedded model labels when present. |
 | `-topk` | `5` | Number of top-scoring predictions to print. |
 | `-threads` | `4` | CPU XNNPACK thread count. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

@@ -25,6 +25,8 @@ var detectionPalette = []color.RGBA{
 	{R: 234, G: 179, B: 8, A: 255},  // yellow
 }
 
+// classColor selects a deterministic palette color for classID, wrapping
+// negative indices into [0, len(detectionPalette)).
 func classColor(classID int) color.RGBA {
 	idx := classID % len(detectionPalette)
 	if idx < 0 {
@@ -33,6 +35,10 @@ func classColor(classID int) color.RGBA {
 	return detectionPalette[idx]
 }
 
+// drawDetection converts a normalized [0, 1] bounding box into pixel
+// coordinates on dst, draws a scaled outline in c, and renders a luminance-
+// contrasted "<label> <score>" tag pill anchored above (or tucked inside) the
+// top-left corner.
 func drawDetection(dst *image.RGBA, box tensor.Box, label string, score float32, c color.RGBA) {
 	if dst == nil {
 		return
@@ -91,6 +97,8 @@ func drawDetection(dst *image.RGBA, box tensor.Box, label string, score float32,
 	drawText(dst, px0+pad, py0+pad, tag, textColor, scale)
 }
 
+// drawRectOutline paints a rectangular border of the given pixel thickness
+// inside [x0, x1) x [y0, y1) on dst.
 func drawRectOutline(dst *image.RGBA, x0, y0, x1, y1, thickness int, c color.RGBA) {
 	if thickness < 1 {
 		thickness = 1
@@ -102,6 +110,8 @@ func drawRectOutline(dst *image.RGBA, x0, y0, x1, y1, thickness int, c color.RGB
 	fillRect(dst, x1-t, y0, x1, y1, c)
 }
 
+// fillRect fills the clipped rectangle [x0, x1) x [y0, y1) directly in
+// dst.Pix with solid color c.
 func fillRect(dst *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
 	b := dst.Bounds()
 	cx0 := max(x0, b.Min.X)
@@ -123,11 +133,15 @@ func fillRect(dst *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
 	}
 }
 
+// isFinite32 reports whether v is neither NaN nor infinite.
 func isFinite32(v float32) bool {
 	f := float64(v)
 	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
+// drawText renders ASCII text onto dst at (x, y) using the built-in 5x7
+// bitmap font scaled by an integer factor, falling back to '?' for unknown
+// runes.
 func drawText(dst *image.RGBA, x, y int, text string, c color.RGBA, scale int) {
 	if scale < 1 {
 		scale = 1
@@ -152,6 +166,8 @@ func drawText(dst *image.RGBA, x, y int, text string, c color.RGBA, scale int) {
 	}
 }
 
+// clampInt constrains v to the closed interval [lo, hi], returning lo when
+// hi < lo.
 func clampInt(v, lo, hi int) int {
 	if hi < lo {
 		return lo

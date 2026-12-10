@@ -10,10 +10,13 @@ import (
 	"os"
 
 	"github.com/vladimirvivien/litert-go/pkg/audio"
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 )
 
+// main executes the classify-audio CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "classify-audio: %v\n", err)
@@ -21,6 +24,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, decodes a WAV file, compiles the model on CPU, and
+// executes a pipeline.Audio + pipeline.Scores classifier with automatic
+// resampling and log-mel spectrogram extraction.
 func run() error {
 	modelPath := flag.String("model", "", "path to audio .tflite model")
 	wavPath := flag.String("wav", "", "path to RIFF/WAVE audio file")
@@ -43,19 +49,25 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
+	}
+
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
 		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
-
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	)
 	if err != nil {
 		return err
 	}

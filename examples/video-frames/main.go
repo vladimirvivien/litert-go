@@ -10,10 +10,13 @@ import (
 	"os"
 	"time"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
+// main executes the video-frames CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "video-frames: %v\n", err)
@@ -21,6 +24,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, opens a 4D NHWC vision model, allocates a reusable
+// Runner plus scratch RGB/RGBA frame buffers, and streams synthetic frames
+// through writePreprocessed, runner.Run, and ReadSliceInto to report FPS.
 func run() error {
 	modelPath := flag.String("model", "", "path to 4D NHWC vision .tflite model")
 	srcWidth := flag.Int("width", 640, "raw video frame width")
@@ -33,18 +39,24 @@ func run() error {
 		return fmt.Errorf("usage: video-frames -model mobilenet.tflite [-width 640 -height 480 -frames 30]")
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}
@@ -109,6 +121,8 @@ func run() error {
 	return nil
 }
 
+// fillGradient writes a synthetic animated RGB24 test pattern for frame tick
+// into rgb (packed w x h x 3 bytes).
 func fillGradient(rgb []byte, w, h, tick int) {
 	offset := byte(tick * 7)
 	for y := range h {
@@ -122,6 +136,8 @@ func fillGradient(rgb []byte, w, h, tick int) {
 	}
 }
 
+// copyRGBToRGBA unpacks tightly packed 24-bit RGB bytes into a reused
+// *image.RGBA canvas with opaque alpha (255) to avoid per-frame allocations.
 func copyRGBToRGBA(dst *image.RGBA, rgb []byte, w, h int) {
 	for y := range h {
 		srcRow := rgb[y*w*3:]
@@ -137,6 +153,9 @@ func copyRGBToRGBA(dst *image.RGBA, rgb []byte, w, h int) {
 	}
 }
 
+// writePreprocessed maps buf in place via ViewWrite and writes resized NHWC
+// pixels directly into native tensor memory using the vision.Preprocess*Into
+// helper matching dtype (u8, i8, or f32).
 func writePreprocessed(buf *litert.TensorBuffer, img image.Image, cfg vision.Config, dtype litert.ElementType) error {
 	switch dtype {
 	case litert.ElementUInt8:

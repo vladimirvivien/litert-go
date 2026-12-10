@@ -1,33 +1,33 @@
 # litert-go Examples
 
-Fourteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1`.
+Fifteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1+`.
 
 ## Running examples
 
-Every inference example accepts `-lib <dir>` or reads `LITERT_LIB` to locate the LiteRT shared libraries (`libLiteRt.so`, `libLiteRt.dylib`, or `libLiteRt.dll`). When you omit both `-lib` and `LITERT_LIB`, each program resolves the runtime automatically through `litert.WithAutoFetch()` (or `libfetch.Fetch` in `low-level`).
+Every inference example accepts `-lib <dir>` or reads `LITERT_LIB` to locate the LiteRT shared libraries (`libLiteRt.so`, `libLiteRt.dylib`, or `libLiteRt.dll`). When both `-lib` and `LITERT_LIB` are omitted, each example calls `libfetch.Fetch(ctx, libfetch.LatestVersion)` explicitly before opening the model. Models must exist locally (or be staged beforehand via `examples/modelfetch` or `modelfetch.Fetch`).
 
-To run an example directly with automatic download and verification:
+To run an example directly (staging the latest LiteRT runtime via `libfetch.Fetch`):
 
 ```sh
 go run ./examples/quickstart
 ```
 
-To pre-stage the LiteRT `2.4.1` shared libraries once into a local directory and reuse them across commands:
+To pre-stage the LiteRT shared libraries once into a local directory and reuse them across commands:
 
 ```sh
-go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go run ./examples/quickstart
+go run ./examples/libfetch -dir .cache/litert-latest -version latest
+LITERT_LIB="$PWD/.cache/litert-latest" go run ./examples/quickstart
 ```
 
 On Windows PowerShell:
 
 ```powershell
-go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
-$Env:LITERT_LIB = "$PWD\.cache\litert-2.4.1"
+go run ./examples/libfetch -dir .cache/litert-latest -version latest
+$Env:LITERT_LIB = "$PWD\.cache\litert-latest"
 go run ./examples/quickstart
 ```
 
-When passing `-lib` on Windows, use an absolute directory path (such as `$PWD\.cache\litert-2.4.1`) or rely on `WithAutoFetch()` so Windows resolves sibling accelerator and shader-compiler DLLs from the same directory.
+When passing `-lib` on Windows, use an absolute directory path (such as `$PWD\.cache\litert-latest`) or let `libfetch.Fetch` stage the default user cache directory so Windows resolves sibling accelerator and shader-compiler DLLs from the same directory.
 
 ## High-Level Pipeline Examples (`pkg/pipeline`)
 
@@ -47,20 +47,21 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
-| [quickstart](./quickstart/README.md) | `litert.Open`, `WithAutoFetch`, `RuntimeABIVersion`, `Engine.Run`, `outputs.FirstSlice[float32]()` | [main.go](./quickstart/main.go) |
+| [quickstart](./quickstart/README.md) | `libfetch.Fetch`, `litert.Open`, `RuntimeABIVersion`, `Engine.Run`, `outputs.FirstSlice[float32]()` | [main.go](./quickstart/main.go) |
 | [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Signatures`, quantization, `ParsedMetadata` (`ContentProperties`, `ScoreThresholding`), `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
 | [embed](./embed/README.md) | `Engine.Run`, `outputs.FirstSlice[float32]()`, `tensor.L2Normalize`, `tensor.CosineSimilarity` | [main.go](./embed/main.go) |
-| [video-frames](./video-frames/README.md) | `vision.FromRGB`, `Preprocess*` (`InterpBilinear`), `Engine.NewRunner`, `buf.WriteSlice`/`buf.ReadSliceInto` | [main.go](./video-frames/main.go) |
+| [video-frames](./video-frames/README.md) | `Engine.NewRunner`, `buf.ViewWrite`, `Preprocess*Into` (`InterpBilinear`), `buf.ReadSliceInto` | [main.go](./video-frames/main.go) |
 | [bert-qa](./bert-qa/README.md) | WordPiece tokenization, sliding windows, HTTP/file `-src`, named tensor binding on `litert.Runner`, `meta.AssociatedFileByType` | [main.go](./bert-qa/main.go) |
 | [zerocopy](./zerocopy/README.md) | `AllocHostBuffer[float32]`, `HostBuffer.Buffer`, `litert.NewRunner`, `Runner.Run` | [main.go](./zerocopy/main.go) |
 | [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `buf.ViewRead`/`buf.ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
 | [benchmark](./benchmark/README.md) | `Engine.NewRunner`, warmup and p50/mean/p95 latency, `FullyAccelerated`, `DelegationMetrics` | [main.go](./benchmark/main.go) |
 
-## Runtime Fetcher
+## Runtime & Model Fetchers
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
-| [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `WithVersion`, `WithDir`, `WithPlatform`, `WithLogf` | [main.go](./libfetch/main.go) |
+| [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `LatestVersion`, `WithDir`, `WithPlatform`, `WithSHA256`, `WithLogf` | [main.go](./libfetch/main.go) |
+| [modelfetch](./modelfetch/README.md) | `modelfetch.Fetch`, `WithDir`, `WithFilename`, `WithSHA256`, `WithAuthToken`, `WithProgress` | [main.go](./modelfetch/main.go) |
 
 ## Included test fixtures
 

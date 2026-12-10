@@ -25,7 +25,7 @@ Specify `-model` and `-wav`, and optionally customize labels, result count, or t
 | `-labels` | `""` | Optional newline-separated class label file; falls back to embedded model labels when present. |
 | `-topk` | `5` | Number of top-scoring predictions to display. |
 | `-rate` | `16000` | Target sample rate in Hz (`pipeline.SampleRate`). |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

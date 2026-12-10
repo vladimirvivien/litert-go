@@ -49,6 +49,8 @@ type answer struct {
 	ByteEnd   int
 }
 
+// parseVocab reads a newline-delimited WordPiece vocabulary and resolves the
+// required BERT special tokens ([PAD], [UNK], [CLS], [SEP]).
 func parseVocab(r io.Reader) (*vocab, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
@@ -86,6 +88,9 @@ func parseVocab(r io.Reader) (*vocab, error) {
 	return v, nil
 }
 
+// tokenize runs basic whitespace/punctuation/CJK splitting, lowercasing,
+// accent folding, and greedy WordPiece subword encoding while preserving
+// byte offsets into the original text.
 func tokenize(v *vocab, text string) []textToken {
 	var tokens []textToken
 	iterBasicSubTokens(text, func(sub string, origStart, origEnd int) {
@@ -98,6 +103,9 @@ func tokenize(v *vocab, text string) []textToken {
 	return tokens
 }
 
+// iterBasicSubTokens splits text on BERT whitespace, control characters,
+// punctuation, and CJK ideographs, invoking fn with each basic token and its
+// [origStart, origEnd) byte range in text.
 func iterBasicSubTokens(text string, fn func(sub string, origStart, origEnd int)) {
 	tokStart := -1
 	for i := 0; i < len(text); {
@@ -126,6 +134,8 @@ func iterBasicSubTokens(text string, fn func(sub string, origStart, origEnd int)
 	}
 }
 
+// normalizeWordPieceToken removes control characters and combining marks,
+// lowercases runes, and folds common accented Latin letters to ASCII.
 func normalizeWordPieceToken(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -138,6 +148,9 @@ func normalizeWordPieceToken(s string) string {
 	return b.String()
 }
 
+// appendWordPiece greedily splits norm into longest-matching vocabulary
+// subwords (prefixing continuation pieces with "##"), emitting [UNK] if norm
+// exceeds maxWordPieceChars or contains an unmatchable segment.
 func appendWordPiece(dst []textToken, v *vocab, norm string, origStart, origEnd int) []textToken {
 	if utf8.RuneCountInString(norm) > maxWordPieceChars {
 		return append(dst, textToken{id: v.unkID, origStart: origStart, origEnd: origEnd})
@@ -175,6 +188,8 @@ func appendWordPiece(dst []textToken, v *vocab, norm string, origStart, origEnd 
 	return dst
 }
 
+// buildFeatures truncates queryTokens if needed and slices docTokens into
+// overlapping sliding windows of width seqLen advancing by docStride.
 func buildFeatures(v *vocab, queryTokens, docTokens []textToken, seqLen, maxQueryLen, docStride int) ([]qaFeature, error) {
 	if seqLen < 8 {
 		return nil, fmt.Errorf("sequence length %d too small (need >= 8)", seqLen)
@@ -208,6 +223,9 @@ func buildFeatures(v *vocab, queryTokens, docTokens []textToken, seqLen, maxQuer
 	return features, nil
 }
 
+// packWindow assembles one fixed-length BERT QA input sequence
+// ("[CLS] query [SEP] doc [SEP] [PAD]...") along with attention masks,
+// segment IDs, and per-token source byte offsets.
 func packWindow(v *vocab, queryTokens, docSlice []textToken, seqLen int) qaFeature {
 	feat := qaFeature{
 		inputIDs:     make([]int32, seqLen),
@@ -257,6 +275,9 @@ func packWindow(v *vocab, queryTokens, docSlice []textToken, seqLen int) qaFeatu
 	return feat
 }
 
+// collectWindowCandidates pairs the top nBest start and end logit positions
+// inside a window's document span, filters invalid or over-length spans, and
+// slices the corresponding raw text from docText.
 func collectWindowCandidates(
 	feat qaFeature,
 	docText string,
@@ -311,6 +332,8 @@ func collectWindowCandidates(
 	return candidates
 }
 
+// topNLogitIndices returns up to n indices in [lo, hi) ordered by descending
+// logit value, breaking ties by lowest index.
 func topNLogitIndices(logits []float32, lo, hi, n int) []int {
 	if hi <= lo || n <= 0 {
 		return nil
@@ -331,6 +354,9 @@ func topNLogitIndices(logits []float32, lo, hi, n int) []int {
 	return indices
 }
 
+// rankAnswers sorts candidate spans by descending score (then shorter length
+// and earlier byte offset) and returns up to topK case-insensitively unique
+// answer strings.
 func rankAnswers(candidates []answer, topK int) []answer {
 	if len(candidates) == 0 || topK <= 0 {
 		return nil
@@ -362,10 +388,14 @@ func rankAnswers(candidates []answer, topK int) []answer {
 	return out
 }
 
+// isBERTWhitespace reports whether r is treated as a token-separating space
+// under BERT basic tokenization.
 func isBERTWhitespace(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || unicode.Is(unicode.Zs, r)
 }
 
+// isBERTControl reports whether r is a control or format character stripped
+// during BERT text cleaning (preserving tab, LF, and CR as whitespace).
 func isBERTControl(r rune) bool {
 	if r == 0 || r == '\ufffd' {
 		return true
@@ -376,6 +406,8 @@ func isBERTControl(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
+// isBERTPunctuation reports whether r is ASCII or Unicode punctuation split
+// into its own basic token.
 func isBERTPunctuation(r rune) bool {
 	if (r >= 33 && r <= 47) ||
 		(r >= 58 && r <= 64) ||
@@ -386,6 +418,8 @@ func isBERTPunctuation(r rune) bool {
 	return unicode.IsPunct(r)
 }
 
+// isCJK reports whether r lies in a Unicode CJK ideograph block tokenized
+// one rune at a time.
 func isCJK(r rune) bool {
 	return (r >= 0x4E00 && r <= 0x9FFF) ||
 		(r >= 0x3400 && r <= 0x4DBF) ||
@@ -397,6 +431,8 @@ func isCJK(r rune) bool {
 		(r >= 0x2F800 && r <= 0x2FA1F)
 }
 
+// foldLatinRune maps common lowercased accented Latin letters to their base
+// ASCII equivalents for uncased WordPiece matching.
 func foldLatinRune(r rune) rune {
 	switch r {
 	case 'à', 'á', 'â', 'ã', 'ä', 'å':

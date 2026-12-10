@@ -18,11 +18,14 @@ const (
 	httpTimeout    = 30 * time.Second
 )
 
+// isHTTPURL reports whether src starts with an http:// or https:// scheme.
 func isHTTPURL(src string) bool {
 	lower := strings.ToLower(src)
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
+// loadSource reads plain text from a local file path or HTTP/HTTPS URL,
+// stripping HTML markup when present and normalizing whitespace.
 func loadSource(ctx context.Context, src string) (string, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
@@ -47,6 +50,8 @@ func loadSource(ctx context.Context, src string) (string, error) {
 	return text, nil
 }
 
+// loadHTTP fetches rawURL with client under a 5 MiB body cap, returning
+// extracted visible text for HTML responses or whitespace-normalized text.
 func loadHTTP(ctx context.Context, client *http.Client, rawURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
@@ -80,6 +85,8 @@ func loadHTTP(ctx context.Context, client *http.Client, rawURL string) (string, 
 	return normalizeWhitespace(string(body)), nil
 }
 
+// loadLocalFile reads a local text or HTML file from disk, stripping HTML tags
+// when detected by file extension or content prefix.
 func loadLocalFile(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -92,6 +99,8 @@ func loadLocalFile(path string) (string, error) {
 	return normalizeWhitespace(string(raw)), nil
 }
 
+// looksLikeHTML inspects up to the first 1 KiB of raw for common HTML document
+// opening tags (<!doctype html, <html, <head, <body).
 func looksLikeHTML(raw []byte) bool {
 	if len(raw) > 1024 {
 		raw = raw[:1024]
@@ -103,6 +112,9 @@ func looksLikeHTML(raw []byte) bool {
 		strings.HasPrefix(head, "<body")
 }
 
+// extractTextFromHTML strips HTML comments, raw non-content blocks (script,
+// style, noscript, svg), and markup tags, unescapes HTML entities, and
+// collapses whitespace into single spaces.
 func extractTextFromHTML(raw string) string {
 	var b strings.Builder
 	b.Grow(len(raw))
@@ -139,6 +151,8 @@ func extractTextFromHTML(raw string) string {
 	return normalizeWhitespace(html.UnescapeString(b.String()))
 }
 
+// isHTMLTagStart reports whether raw[idx] ('<') begins a tag, closing tag,
+// comment/doctype declaration, or processing instruction.
 func isHTMLTagStart(raw string, idx int) bool {
 	if idx+1 >= len(raw) {
 		return false
@@ -147,10 +161,13 @@ func isHTMLTagStart(raw string, idx int) bool {
 	return next == '/' || next == '!' || next == '?' || isASCIILetter(next)
 }
 
+// isASCIILetter reports whether c is an ASCII uppercase or lowercase letter.
 func isASCIILetter(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// findTagEnd returns the index of the closing '>' starting at start while
+// ignoring '>' characters inside single- or double-quoted attribute values.
 func findTagEnd(raw string, start int) int {
 	var quote byte
 	for i := start; i < len(raw); i++ {
@@ -172,6 +189,8 @@ func findTagEnd(raw string, start int) int {
 	return -1
 }
 
+// parseTagName extracts the lowercased ASCII opening tag name from the
+// interior of an HTML tag, returning "" for closing tags or declarations.
 func parseTagName(tagContent string) string {
 	s := strings.TrimSpace(tagContent)
 	if s == "" || s[0] == '/' || s[0] == '!' || s[0] == '?' {
@@ -184,6 +203,8 @@ func parseTagName(tagContent string) string {
 	return strings.ToLower(s[:end])
 }
 
+// isRawHTMLBlock reports whether tag encloses non-prose content whose body
+// should be discarded until its matching closing tag.
 func isRawHTMLBlock(tag string) bool {
 	switch tag {
 	case "script", "style", "noscript", "svg":
@@ -193,6 +214,8 @@ func isRawHTMLBlock(tag string) bool {
 	}
 }
 
+// skipUntilClosingTag advances pos past the matching </tag> delimiter
+// (case-insensitive), or returns len(raw) if unclosed.
 func skipUntilClosingTag(raw string, pos int, tag string) int {
 	target := "</" + tag
 	for pos < len(raw) {
@@ -216,6 +239,8 @@ func skipUntilClosingTag(raw string, pos int, tag string) int {
 	return len(raw)
 }
 
+// normalizeWhitespace strips BOM and non-space control characters and
+// collapses consecutive Unicode whitespace runs into single ASCII spaces.
 func normalizeWhitespace(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

@@ -22,7 +22,7 @@ All flags have defaults so the command runs immediately from the repository root
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-model` | `testdata/simple_l2_norm.tflite` | Path to a statically sized `float32` embedding `.tflite` model. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

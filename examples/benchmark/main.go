@@ -10,9 +10,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 )
 
+// main executes the benchmark CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "benchmark: %v\n", err)
@@ -20,6 +23,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, compiles the model into a reusable Runner, zero-fills
+// inputs, runs warm-up and timed iterations, and prints latency percentiles
+// (min/p50/mean/p95/max), throughput, and accelerator delegation metrics.
 func run() error {
 	modelPath := flag.String("model", "", "path to .tflite model file")
 	warmup := flag.Int("warmup", 5, "number of warm-up runs")
@@ -33,23 +39,30 @@ func run() error {
 		return fmt.Errorf("usage: benchmark -model model.tflite [-warmup 5 -iters 50 -threads 4 -gpu]")
 	}
 
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
+	}
+
 	accel := litert.AccelCPU
 	if *useGPU {
 		accel |= litert.AccelGPU
 	}
-	opts := []litert.OpenOption{
+
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
 		litert.WithAccelerator(accel),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
 		litert.WithLogSeverity(litert.LogWarning),
-	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
-	}
-
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	)
 	if err != nil {
 		return err
 	}

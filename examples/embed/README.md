@@ -6,7 +6,7 @@ Runs a float32 embedding or normalization `.tflite` model twice via `Engine.Run`
 
 The program demonstrates one-shot embedding extraction and vector math across `pkg/litert` and `pkg/tensor`:
 
-- `litert.Open` with `WithLibDir` or `WithAutoFetch()`
+- `libfetch.Fetch(ctx, libfetch.LatestVersion)` paired with `litert.Open(..., litert.WithLibDir(dir))`
 - `eng.DefaultSignature()` and `inSpec.Type.NumElements()` for static input sizing
 - `eng.Run` called on two deterministic float32 input vectors (`A` and `B`)
 - `outputs.FirstSlice[float32]()` to retrieve each embedding slice
@@ -23,7 +23,7 @@ Pass `-model` to select the `.tflite` graph and optionally `-lib` to specify a s
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-model` | `""` (required) | Path to a static `float32` embedding `.tflite` model. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

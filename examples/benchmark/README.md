@@ -6,7 +6,7 @@ Measures warm-up and steady-state inference latency (`min`, `p50`, `mean`, `p95`
 
 The program isolates inference execution time from buffer transfer overhead:
 
-- `litert.Open` configured with `AccelCPU` (and optional `AccelGPU`), `CPUOptions`, and `WithLibDir` / `WithAutoFetch()`
+- `libfetch.Fetch(ctx, libfetch.LatestVersion)` (when `-lib` and `LITERT_LIB` are unset) paired with `litert.Open(..., litert.WithLibDir(dir))`, `AccelCPU` (and optional `AccelGPU`), and `CPUOptions`
 - `eng.NewRunner()` and one-time input zero-initialization (`TensorBuffer.Clear` with `WriteBytes` fallback)
 - Unmeasured `-warmup` iterations followed by `-iters` timed `runner.Run(ctx)` calls
 - Summary latency percentiles (`min`, `p50`, `mean`, `p95`, `max`) and throughput (`inf/sec`)
@@ -27,7 +27,7 @@ Specify `-model` and adjust iteration count, CPU threads, or GPU delegation as n
 | `-iters` | `50` | Number of timed inference iterations (`> 0`). |
 | `-threads` | `4` | CPU XNNPACK thread count. |
 | `-gpu` | `false` | Enable `litert.AccelGPU` alongside `litert.AccelCPU` fallback. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

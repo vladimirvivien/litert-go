@@ -1,19 +1,20 @@
 # quickstart
 
-Opens a `.tflite` model with automatic LiteRT runtime provisioning, prints the runtime ABI version, and executes one-shot inference.
+Stages the LiteRT runtime with `libfetch.Fetch`, opens a local `.tflite` model, prints the runtime ABI version, and executes one-shot inference.
 
 ## What this example shows
 
-The program wires the direct `Engine` API end to end on a static `float32` model:
+The program wires `pkg/libfetch` and the direct `Engine` API end to end on a static `float32` model:
 
-- `litert.Open` with `WithAutoFetch()`, `WithLibDir`, `WithAccelerator(litert.AccelCPU)`, `WithCPUOptions`, and `WithLogSeverity`
+- `libfetch.Fetch(ctx, libfetch.LatestVersion)` when `-lib` and `LITERT_LIB` are unset
+- `litert.Open` with `WithLibDir`, `WithAccelerator(litert.AccelCPU)`, `WithCPUOptions`, and `WithLogSeverity`
 - `litert.RuntimeABIVersion` to report the loaded C API ABI version
 - `eng.DefaultSignature()` and `inSpec.Type.NumElements()` to size input data from model metadata
 - `eng.Run` with `litert.Inputs` and `outputs.FirstSlice[float32]()` to retrieve the first output tensor
 
 ## Prerequisites
 
-Install Go `1.27` or newer. Provide a `.tflite` model (defaults to `testdata/simple_l2_norm.tflite`) and optionally point `-lib` or `LITERT_LIB` to a directory containing LiteRT `2.4.1` shared libraries.
+Install Go `1.27` or newer. Provide a local `.tflite` model (defaults to `testdata/simple_l2_norm.tflite`) and optionally point `-lib` or `LITERT_LIB` to a pre-staged LiteRT library directory.
 
 ## Flags
 
@@ -22,11 +23,11 @@ All flags have defaults so the command runs immediately from the repository root
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `-model` | `testdata/simple_l2_norm.tflite` | Path to a statically sized `float32` `.tflite` model. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 
-Run from the repository root using automatic runtime provisioning, or pass `-lib` to reuse a staged runtime directory:
+Run from the repository root (fetching the latest LiteRT runtime if `LITERT_LIB` is unset), or pass `-lib` to reuse a staged runtime directory:
 
 ```sh
 go run ./examples/quickstart

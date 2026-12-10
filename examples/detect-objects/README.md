@@ -25,7 +25,7 @@ Specify `-model` and `-image`, and tune confidence or NMS IoU filtering with opt
 | `-labels` | `""` | Optional newline-separated label file; falls back to embedded model labels when present. |
 | `-threshold` | `0.45` | Minimum detection confidence score. |
 | `-iou` | `0.50` | Intersection-over-Union threshold for `tensor.NMS`. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Run
 

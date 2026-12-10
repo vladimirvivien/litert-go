@@ -17,7 +17,7 @@ Build a Go CLI program ([main.go](./main.go), [wordpiece.go](./wordpiece.go), an
 
 Unlike generative language models that sample new text token by token, an extractive QA model points directly to the start and end positions of an answer already present in the source passage. Three focused parts divide the work cleanly:
 
-- **`litert-go` (`pkg/litert`):** Resolves and loads `libLiteRt` via `litert.WithAutoFetch()`, extracts `vocab.txt` when packed inside `.tflite` metadata, and pins `input_ids`, `input_mask`, `segment_ids`, `start_logits`, and `end_logits` buffers inside one `litert.Runner` reused across document windows.
+- **`litert-go` (`pkg/libfetch`, `pkg/litert`):** Stages `libLiteRt` via `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or `-lib` / `LITERT_LIB`), opens the model locally with `litert.Open`, extracts `vocab.txt` when packed inside `.tflite` metadata, and pins `input_ids`, `input_mask`, `segment_ids`, `start_logits`, and `end_logits` buffers inside one `litert.Runner` reused across document windows.
 - **[wordpiece.go](./wordpiece.go):** Implements uncased WordPiece tokenization (`##` subword continuations, Latin accent folding, punctuation and CJK splitting) using the Go standard library while preserving exact UTF-8 byte offsets back into the original document so extracted answers keep their original casing and formatting.
 - **[source.go](./source.go):** Loads documents from disk or over HTTP/HTTPS (`net/http`), strips `<script>`, `<style>`, comments, and HTML markup (`html.UnescapeString`), and normalizes whitespace before tokenization.
 
@@ -59,7 +59,7 @@ Verify the model's signature and tensor order with [inspect](../inspect/README.m
 go run ./examples/inspect -model /tmp/litert-qa/mobilebert_float_20191023.tflite
 ```
 
-On the first run without `-lib` or `LITERT_LIB`, `litert.WithAutoFetch()` downloads and caches LiteRT `2.4.1` shared libraries automatically before printing the signature:
+On the first run without `-lib` or `LITERT_LIB`, `libfetch.Fetch(ctx, libfetch.LatestVersion)` downloads and caches the LiteRT shared libraries automatically before printing the signature:
 
 ```text
 LiteRT ABI: 1.7.0
@@ -162,7 +162,7 @@ Pass flags after `go run ./examples/bert-qa` to customize vocabulary resolution,
 | `-stride` | `128` | Sliding-window stride in WordPiece tokens for documents longer than one window. |
 | `-threads` | `4` | CPU XNNPACK thread count. |
 | `-gpu` | `false` | Enable `litert.AccelGPU` alongside `litert.AccelCPU` fallback. |
-| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `WithAutoFetch()`. |
+| `-lib` | `""` | Directory containing `libLiteRt`; falls back to `LITERT_LIB` or `libfetch.Fetch(ctx, libfetch.LatestVersion)`. |
 
 ## Code walkthrough
 
@@ -222,7 +222,7 @@ func tokenize(v *vocab, text string) []textToken {
 
 ### Step 3 — Open LiteRT and bind tensors by name
 
-`openEngine` opens and compiles the `.tflite` model with `litert.AccelCPU` (plus `litert.AccelGPU` when `-gpu` is set), XNNPACK threads, and `litert.WithAutoFetch()`. `loadModelVocab` checks `-vocab`, embedded `TFLITE_METADATA` associated files (`meta.AssociatedFileByType("VOCABULARY")`), and a sibling `vocab.txt` next to `-model`.
+`openEngine` resolves `-lib`, `LITERT_LIB`, or `libfetch.Fetch(ctx, libfetch.LatestVersion)`, then opens and compiles the `.tflite` model with `litert.WithLibDir(dir)`, `litert.AccelCPU` (plus `litert.AccelGPU` when `-gpu` is set), and XNNPACK threads. `loadModelVocab` checks `-vocab`, embedded `TFLITE_METADATA` associated files (`meta.AssociatedFileByType("VOCABULARY")`), and a sibling `vocab.txt` next to `-model`.
 
 Because MobileBERT QA emits `end_logits` at `output[0]` and `start_logits` at `output[1]`, `bindQABuffers` uses `resolveTensor` to match each signature tensor by exact name first (falling back to substring matching) and verifies element dtypes (`i32` inputs, `f32` outputs) and buffer byte lengths:
 
@@ -306,4 +306,4 @@ For related text, embedding, and model inspection examples, see:
 - [inspect](../inspect/README.md) — print model signatures, input/output tensor names, quantization metadata, and embedded files
 - [embed](../embed/README.md) — compute normalized embeddings and cosine similarity across runs
 - [embed-search](../embed-search/README.md) — rank document vectors with `pkg/pipeline` over a reusable `litert.Runner`
-- [quickstart](../quickstart/README.md) — open a fixture model with `litert.WithAutoFetch()` and run one-shot inference
+- [quickstart](../quickstart/README.md) — fetch the runtime with `libfetch.Fetch`, open a local fixture model, and run one-shot inference

@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 )
 
+// main executes the zerocopy CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "zerocopy: %v\n", err)
@@ -18,23 +21,32 @@ func main() {
 	}
 }
 
+// run parses CLI flags, opens a float32 model, allocates 64-byte-aligned
+// input and output HostBuffers, binds them directly to litert.NewRunner, and
+// runs inference without copying through managed runtime buffers.
 func run() error {
 	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 .tflite model")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
 	flag.Parse()
 
-	opts := []litert.OpenOption{
-		litert.WithAccelerator(litert.AccelCPU),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}

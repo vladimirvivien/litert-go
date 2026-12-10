@@ -10,11 +10,14 @@ import (
 	"math"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
+// main executes the embed-search CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "embed-search: %v\n", err)
@@ -22,6 +25,9 @@ func main() {
 	}
 }
 
+// run loads a .tflite model from memory with litert.OpenBytes, binds a
+// reusable Runner to a L2-normalized embedding pipeline, encodes three sample
+// vectors, and prints cosine similarity against the baseline.
 func run() error {
 	modelPath := flag.String("model", "testdata/simple_l2_norm.tflite", "path to float32 embedding .tflite model")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
@@ -32,18 +38,24 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithAccelerator(litert.AccelCPU),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.OpenBytes(ctx, modelBytes, opts...)
+	eng, err := litert.OpenBytes(ctx, modelBytes,
+		litert.WithLibDir(dir),
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}
@@ -105,6 +117,8 @@ func run() error {
 	return nil
 }
 
+// makePattern builds a deterministic n-element float32 test vector alternating
+// between a sine-modulated value around a on even indices and b on odd indices.
 func makePattern(n int, a, b float32) []float32 {
 	v := make([]float32, n)
 	for i := range n {

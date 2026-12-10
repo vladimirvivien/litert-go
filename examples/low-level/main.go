@@ -15,6 +15,7 @@ import (
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
+// main executes the low-level CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "low-level: %v\n", err)
@@ -22,6 +23,10 @@ func main() {
 	}
 }
 
+// run exercises the explicit low-level LiteRT lifecycle: runtime loading,
+// Environment, Model, Options, CompiledModel compilation, dynamic shape
+// resizing, ViewWrite/ViewRead buffer mapping, RunAsync execution, and LIFO
+// resource teardown.
 func run() error {
 	modelPath := flag.String("model", "testdata/simple_add_dynamic_shape.tflite", "path to float32 .tflite model")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
@@ -34,7 +39,7 @@ func run() error {
 	}
 	if dir == "" {
 		var fetchErr error
-		dir, fetchErr = libfetch.Fetch(ctx)
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
 		if fetchErr != nil {
 			return fetchErr
 		}
@@ -148,6 +153,8 @@ func run() error {
 	return nil
 }
 
+// closeBufs closes every TensorBuffer handle in bufs, ignoring individual
+// close errors during deferred cleanup.
 func closeBufs(bufs []*litert.TensorBuffer) {
 	for _, b := range bufs {
 		_ = b.Close()

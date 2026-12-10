@@ -11,9 +11,12 @@ import (
 	"os"
 	"slices"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 )
 
+// main executes the inspect CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "inspect: %v\n", err)
@@ -21,6 +24,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, opens the .tflite model, and prints the runtime ABI
+// version, every signature's tensor specs and quantization parameters, parsed
+// TFLITE_METADATA, ZIP associated files, and an optional raw metadata entry.
 func run() error {
 	modelPath := flag.String("model", "", "path to .tflite model file")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
@@ -31,16 +37,23 @@ func run() error {
 		return fmt.Errorf("usage: inspect -model path/to/model.tflite [-lib dir] [-meta key]")
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	eng, err := litert.Open(context.Background(), *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}
@@ -87,6 +100,8 @@ func run() error {
 	return nil
 }
 
+// printTensor formats one input or output TensorSpec including its index,
+// name, element dtype, shape, and quantization parameters when quantized.
 func printTensor(kind string, idx int, sp litert.TensorSpec) {
 	fmt.Printf("%s[%d] %q dtype=%s shape=%v", kind, idx, sp.Name, sp.Type.ElementType, sp.Type.Shape)
 	switch sp.Quantization.Type {
@@ -100,6 +115,8 @@ func printTensor(kind string, idx int, sp litert.TensorSpec) {
 	fmt.Println()
 }
 
+// printParsedMetadata displays top-level TFLITE_METADATA model attributes and
+// per-tensor input/output metadata sections when present.
 func printParsedMetadata(meta *litert.ModelMetadata) {
 	fmt.Printf("\nTFLITE_METADATA:\n")
 	if meta.Name != "" {
@@ -124,6 +141,9 @@ func printParsedMetadata(meta *litert.ModelMetadata) {
 	}
 }
 
+// printTensorMetaDetails appends content properties (image, bounding box, or
+// audio), normalization statistics, score thresholds, and associated file
+// summaries for a single TensorMetadata entry.
 func printTensorMetaDetails(tm litert.TensorMetadata) {
 	if tm.Content != nil {
 		switch tm.Content.Type {

@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
 
+// main executes the embed CLI and exits non-zero on error.
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "embed: %v\n", err)
@@ -19,6 +22,9 @@ func main() {
 	}
 }
 
+// run parses CLI flags, opens the float32 model, executes two one-shot
+// Engine.Run calls on distinct synthetic input vectors, L2-normalizes both
+// outputs, and prints their cosine similarity.
 func run() error {
 	modelPath := flag.String("model", "", "path to float32 embedding .tflite model")
 	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
@@ -28,15 +34,23 @@ func run() error {
 		return fmt.Errorf("usage: embed -model model.tflite [-lib dir]")
 	}
 
-	opts := []litert.OpenOption{litert.WithLogSeverity(litert.LogWarning)}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
+	}
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}
