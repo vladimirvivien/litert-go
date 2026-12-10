@@ -10,11 +10,16 @@
 
 ## Opening an Engine
 
-Load a model file from disk with `litert.Open` or from an in-memory slice with `litert.OpenBytes`. Always defer `eng.Close()` to release the compiled model, model flatbuffer, and runtime environment in LIFO order.
+Load a local `.tflite` model file from disk with `litert.Open` or from an in-memory slice with `litert.OpenBytes`. Stage the LiteRT runtime beforehand with `libfetch.Fetch` (or set `LITERT_LIB`) and stage remote models beforehand with `modelfetch.Fetch`. Always defer `eng.Close()` to release the compiled model, model flatbuffer, and runtime environment in LIFO order.
 
 ```go
+libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+if err != nil {
+	return err
+}
+
 eng, err := litert.Open(ctx, "model.tflite",
-	litert.WithAutoFetch(),
+	litert.WithLibDir(libDir),
 	litert.WithAccelerator(litert.AccelCPU),
 	litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
 	litert.WithLogSeverity(litert.LogWarning),
@@ -32,7 +37,6 @@ When using `litert.OpenBytes(ctx, modelBytes, opts...)`, LiteRT pins `modelBytes
 | Option | Effect |
 |---|---|
 | `WithLibDir(dir)` | Directory or file path for `libLiteRt`; overrides `LITERT_LIB`. |
-| `WithAutoFetch(opts...)` | Automatically downloads verified LiteRT `2.4.1` libraries via `pkg/libfetch` when `Init` cannot locate an existing runtime (ignored if `WithLibDir` is non-empty). |
 | `WithAccelerator(accel)` | Accelerator bitmask (`AccelCPU`, `AccelGPU`, `AccelNPU`, or `AccelGPU | AccelCPU`). Defaults to `AccelCPU`. |
 | `WithCPUOptions(cfg)` | Configures XNNPACK / CPU delegate options (`CPUOptions`). |
 | `WithGPUOptions(cfg)` | Configures GPU delegate options (`GPUOptions`). |

@@ -4,7 +4,7 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
 !!! tip "Before You Begin"
 
-    Every tutorial requires **Go `1.27` or newer**. Enable `litert.WithAutoFetch()` in your `litert.Open` call to download and verify LiteRT `2.4.1` shared libraries automatically on first run. Most domain workflows bind via `pkg/pipeline` on top of `*litert.Engine` or `*litert.Runner`—see the [Pipeline Guide](pipeline.md) for details.
+    Every tutorial requires **Go `1.27` or newer**. Stage LiteRT shared libraries explicitly with `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or set `LITERT_LIB`), and download or supply your `.tflite` model beforehand (for example with `modelfetch.Fetch`). Most domain workflows bind via `pkg/pipeline` on top of `*litert.Engine`, `*litert.Runner`, or `*litert.RunnerPool`—see the [Pipeline Guide](pipeline.md) for details.
 
 <div class="grid cards" markdown>
 
@@ -18,11 +18,11 @@ Follow these step-by-step walkthroughs to build real AI workflows inside Go bina
 
     [:octicons-arrow-right-24: Start Tutorial 1](tutorial-image-classification.md)
 
--   :material-vector-square:{ .lg .middle } __2. Detect Objects & Stream Video Frames__
+-   :material-vector-square:{ .lg .middle } __2. Detect Objects & Tag Video Streams__
 
     ---
 
-    Preserve aspect ratio with letterboxing, filter detections with non-maximum suppression, map boxes back to source images, and stream live video frames.
+    Detect objects with letterboxing, NMS, and coordinate restoration, then bind `pkg/pipeline` onto `Runner` or `RunnerPool` to tag live video streams.
 
     **Models:** SSD MobileNet / EfficientDet · **Time:** ~10 min
 

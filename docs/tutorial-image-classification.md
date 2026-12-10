@@ -26,7 +26,7 @@ go get github.com/vladimirvivien/litert-go@latest
 
 ## Step 2 — Decode the Image and Open the Engine
 
-Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Open your `.tflite` model with `litert.Open`, passing `litert.WithAutoFetch()` (or `litert.WithLibDir`) so `libLiteRt` downloads automatically if not already present:
+Use `vision.DecodeBytes` to turn PNG or JPEG bytes into a standard `image.Image`. Stage the LiteRT runtime with `libfetch.Fetch(ctx, libfetch.LatestVersion)` when neither `-lib` nor `LITERT_LIB` is set, then open your local `.tflite` model with `litert.Open` (stage remote `.tflite` models beforehand with `modelfetch.Fetch` or `examples/modelfetch`):
 
 ```go
 package main
@@ -37,7 +37,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
@@ -71,18 +73,24 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.Open(ctx, *modelPath, opts...)
+	eng, err := litert.Open(ctx, *modelPath,
+		litert.WithLibDir(dir),
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: *threads}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}
@@ -149,5 +157,5 @@ go run ./examples/classify-image -model path/to/mobilenet_v2.tflite -image path/
 
 ## Next Steps
 
-* Move to [Detect Objects & Stream Video Frames](tutorial-object-detection.md) for letterbox coordinates, NMS, and `Runner` video loops.
+* Move to [Detect Objects & Tag Video Streams](tutorial-object-detection.md) for letterbox coordinates, NMS, and `pkg/pipeline` video tagging over `Runner` and `RunnerPool`.
 * Explore every input/output option in the [Pipeline Guide](pipeline.md) or lower-level preprocessing helpers in [Vision, Audio & Tensor](vision-audio-tensor.md).

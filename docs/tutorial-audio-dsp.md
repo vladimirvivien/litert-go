@@ -40,8 +40,13 @@ fmt.Printf("Decoded WAV: %d Hz, %d ch, %d samples\n",
     Audio models that embed `RFFT2D` or `COMPLEX64` operations inside the `.tflite` graph (such as waveform YAMNet) should run with `litert.WithAccelerator(litert.AccelCPU)`. Compute spectrograms in Go with `pkg/audio` / `AutoMel()` or execute those graphs on CPU XNNPACK.
 
 ```go
+libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+if err != nil {
+	log.Fatalf("fetch lib: %v", err)
+}
+
 eng, err := litert.Open(ctx, modelPath,
-	litert.WithAutoFetch(),
+	litert.WithLibDir(libDir),
 	litert.WithAccelerator(litert.AccelCPU),
 	litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
 	litert.WithLogSeverity(litert.LogWarning),

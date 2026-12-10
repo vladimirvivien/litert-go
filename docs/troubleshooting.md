@@ -8,12 +8,12 @@ Common runtime, build, and accelerator errors with their causes and resolutions.
 
 **Symptom.** `litert.Init` or `litert.Open` returns `loader: library path not set (pass dir or set LITERT_LIB)` or `loader: missing library ...`.
 
-**Cause.** No directory was passed to `litert.Init` / `litert.WithLibDir`, `LITERT_LIB` is unset, or `litert.WithAutoFetch()` was omitted.
+**Cause.** No directory was passed to `litert.Init` / `litert.WithLibDir` and `LITERT_LIB` is unset.
 
 **Fix.** Choose one approach:
 
-* Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` to download and cache LiteRT `2.4.1` libraries automatically.
-* Download libraries manually via `go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1` and export `LITERT_LIB` or pass `litert.WithLibDir(...)`.
+* Stage libraries programmatically at startup via `libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.4.1"` or a custom HTTP(S) URL) and pass `litert.WithLibDir(libDir)` to `litert.Open` / `litert.OpenBytes`.
+* Download libraries manually via `go run ./examples/libfetch -dir .cache/litert-latest -version latest` and export `LITERT_LIB` or pass `litert.WithLibDir(...)`.
 
 ---
 

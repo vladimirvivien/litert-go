@@ -92,13 +92,12 @@ Pass `litert.WithCacheDir(dir)` to enable the `Environment` compiler cache (`Env
 
 ---
 
-## Verified Runtime Provisioning (`pkg/libfetch`)
+## Verified Runtime & Model Provisioning (`pkg/libfetch` & `pkg/modelfetch`)
 
-`pkg/libfetch` fetches official LiteRT `2.4.1` prebuilt shared libraries (`libLiteRt`, accelerator libraries, and on `windows/amd64`, DirectX Shader Compiler `dxcompiler.dll` + `dxil.dll`) atomically with streaming MD5 and SHA-256 verification.
+`pkg/libfetch` downloads LiteRT shared libraries (`libLiteRt`, accelerator libraries, and on `windows/amd64`, DirectX Shader Compiler `dxcompiler.dll` + `dxil.dll`) atomically with streaming MD5/SHA-256 verification. Callers specify the target explicitly: `libfetch.LatestVersion` (`"latest"`), a pinned Google Cloud Storage release (such as `"2.4.1"`), or a full HTTP(S) URL to an archive (`.zip`, `.tar.gz`, `.tgz`) or shared library (`.so`, `.dylib`, `.dll`):
 
 ```go
-dir, err := libfetch.Fetch(ctx,
-	libfetch.WithVersion("2.4.1"),
+libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion,
 	libfetch.WithDir(cacheDir),
 	libfetch.WithLogf(func(format string, args ...any) {
 		log.Printf(format, args...)
@@ -106,15 +105,32 @@ dir, err := libfetch.Fetch(ctx,
 )
 ```
 
-| Helper / Option | Effect |
+| Helper / Option (`pkg/libfetch`) | Effect |
 |---|---|
-| `libfetch.Fetch(ctx, opts...)` | Downloads and verifies platform shared libraries into target directory (defaults to user cache dir). |
-| `libfetch.DefaultVersion` | `"2.4.1"`. |
-| `libfetch.DefaultDir()` / `DefaultDirFor(ver, plat)` | Resolves default cache paths (`os.UserCacheDir()/litert-go/lib/<ver>/<plat>`). |
-| `libfetch.Platform()` | Maps host `GOOS/GOARCH` to LiteRT bucket names (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`). |
-| `WithVersion`, `WithDir`, `WithPlatform` | Override release version, output path, or target bucket platform. |
-| `WithHTTPClient`, `WithLogf` | Inject custom `*http.Client` or progress logger. |
-| `WithIncludeDXC(bool)` | Toggles downloading `dxcompiler.dll` and `dxil.dll` on `windows_x86_64` (enabled by default). |
+| `libfetch.Fetch(ctx, versionOrURL, opts...)` | Downloads and verifies libraries for an explicit GCS release (`"latest"`, `"2.4.1"`) or custom HTTP(S) URL; falls back deterministically to the local cache when GCS is unreachable and the requested target is already staged. |
+| `libfetch.LatestVersion` | `"latest"` (Google's rolling GCS release prefix). |
+| `libfetch.DefaultDirFor(ver, plat)` / `DefaultDirForURL(url, plat)` | Resolves default user cache paths (`<UserCacheDir>/litert-go/lib/<ver>/<plat>` or `.../url/<hash>/<plat>`). |
+| `libfetch.Platform()` / `PlatformFor(goos, goarch)` | Maps OS/arch pairs to LiteRT bucket names (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`, `android_arm64`). |
+| `libfetch.WithDir`, `WithPlatform`, `WithSHA256` | Override output path, target bucket platform, or expected SHA-256 digest (for custom HTTP(S) URLs). |
+| `libfetch.WithHTTPClient`, `WithLogf`, `WithIncludeDXC` | Inject custom `*http.Client`, progress logger, or toggle Windows DXC DLL downloads. |
+
+`pkg/modelfetch` downloads and caches `.tflite` models from Hugging Face (`owner/repo/.../model.tflite` or `hf:owner/repo/.../model.tflite`) or any direct HTTP(S) URL with collision-free cache namespacing, HTTP `Range` resume, atomic rename, host-scoped `HF_TOKEN` auth, optional SHA-256 verification, and deterministic offline cache hits:
+
+```go
+modelPath, err := modelfetch.Fetch(ctx, "owner/repo/efficientdet_lite0.tflite",
+	modelfetch.WithProgress(func(downloaded, total int64, pct float64) {
+		log.Printf("%.1f%% (%d/%d bytes)", pct, downloaded, total)
+	}),
+)
+```
+
+| Helper / Option (`pkg/modelfetch`) | Effect |
+|---|---|
+| `modelfetch.Fetch(ctx, ref, opts...)` | Resolves Hugging Face `owner/repo/.../model.tflite` or direct HTTP(S) URLs into a cached local `.tflite` path. |
+| `modelfetch.DefaultCacheDir()` | Returns `LITERT_MODELS_DIR` or `<UserCacheDir>/litert-go/models`. |
+| `modelfetch.WithDir`, `WithFilename` | Override destination directory (disabling default namespacing) or filename. |
+| `modelfetch.WithSHA256`, `WithSkipIfExists` | Verify SHA-256 on cached and downloaded files, or force remote refresh. |
+| `modelfetch.WithAuthToken`, `WithProgress`, `WithTimeout`, `WithHTTPClient` | Configure Bearer auth, progress callbacks, timeout, or custom `*http.Client`. |
 
 ---
 

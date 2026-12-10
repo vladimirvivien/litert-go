@@ -25,7 +25,9 @@ import (
 	"math"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/loader"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/tensor"
 )
@@ -47,18 +49,24 @@ func run() error {
 		return err
 	}
 
-	opts := []litert.OpenOption{
-		litert.WithAccelerator(litert.AccelCPU),
-		litert.WithLogSeverity(litert.LogWarning),
+	ctx := context.Background()
+	dir := *libDir
+	if dir == "" {
+		dir = os.Getenv(loader.EnvVar)
 	}
-	if *libDir != "" {
-		opts = append(opts, litert.WithLibDir(*libDir))
-	} else {
-		opts = append(opts, litert.WithAutoFetch())
+	if dir == "" {
+		var fetchErr error
+		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+		if fetchErr != nil {
+			return fetchErr
+		}
 	}
 
-	ctx := context.Background()
-	eng, err := litert.OpenBytes(ctx, modelBytes, opts...)
+	eng, err := litert.OpenBytes(ctx, modelBytes,
+		litert.WithLibDir(dir),
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
 	if err != nil {
 		return err
 	}

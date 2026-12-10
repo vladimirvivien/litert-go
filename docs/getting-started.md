@@ -1,6 +1,6 @@
 # Getting Started with litert-go
 
-`litert-go` brings Google's [LiteRT](https://ai.google.dev/edge/litert) `2.4.1+` ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge and desktop platforms—directly into Go programs. You can provision the native runtime automatically in code or point the loader to a pre-staged directory on disk.
+`litert-go` brings Google's [LiteRT](https://ai.google.dev/edge/litert) `2.4.1+` ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge and desktop platforms—directly into Go programs. `litert.Open` loads local `.tflite` files and runtime libraries strictly offline; stage runtime libraries programmatically with `pkg/libfetch` and `.tflite` models with `pkg/modelfetch`, or point to pre-staged paths on disk.
 
 !!! tip "Looking for image, video, or audio walkthroughs?"
 
@@ -21,15 +21,15 @@ Build portable binaries with standard `go build` (`CGO_ENABLED=0`); `litert-go` 
 
 ---
 
-## 2. Method 1: Automatic Runtime Fetching
+## 2. Method 1: Programmatic Runtime & Model Staging (`libfetch` & `modelfetch`)
 
-Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your application starts. On the first run, `pkg/libfetch` downloads the official LiteRT `2.4.1` binaries for your OS and architecture into your user cache directory, verifies their MD5 and SHA-256 hashes, and loads them in-process.
+Stage the LiteRT runtime explicitly with `libfetch.Fetch(ctx, target, opts...)`—passing `libfetch.LatestVersion` (`"latest"`), a pinned release such as `"2.4.1"`, or a custom HTTP(S) archive/library URL—and stage remote `.tflite` models with `modelfetch.Fetch(ctx, ref, opts...)` using a Hugging Face path (`owner/repo/model.tflite`) or any HTTP(S) URL. Both cache downloads locally and fall back deterministically to the local cache when offline, failing fast if the requested artifact is not cached.
 
 ### Example Programs
 
 === "High-Level Pipeline (Recommended)"
 
-    Bind `pipeline.New` directly onto `*litert.Engine` so `litert-go` inspects tensor shapes and element types automatically and runs `embed.Run(ctx, inData)` against the included `testdata/simple_l2_norm.tflite` fixture:
+    Stage the LiteRT runtime with `libfetch.Fetch`, open the local `testdata/simple_l2_norm.tflite` fixture, and bind `pipeline.New` onto `*litert.Engine`:
 
     ```go
     package main
@@ -39,14 +39,20 @@ Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your a
     	"fmt"
     	"log"
 
+    	"github.com/vladimirvivien/litert-go/pkg/libfetch"
     	"github.com/vladimirvivien/litert-go/pkg/litert"
     	"github.com/vladimirvivien/litert-go/pkg/pipeline"
     )
 
     func main() {
     	ctx := context.Background()
+    	libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+
     	eng, err := litert.Open(ctx, "testdata/simple_l2_norm.tflite",
-    		litert.WithAutoFetch(),
+    		litert.WithLibDir(libDir),
     		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
     		litert.WithLogSeverity(litert.LogWarning),
     	)
@@ -102,7 +108,9 @@ Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your a
     	"fmt"
     	"os"
 
+    	"github.com/vladimirvivien/litert-go/pkg/libfetch"
     	"github.com/vladimirvivien/litert-go/pkg/litert"
+    	"github.com/vladimirvivien/litert-go/pkg/loader"
     )
 
     func main() {
@@ -117,19 +125,25 @@ Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your a
     	libDir := flag.String("lib", "", "directory containing libLiteRt shared library")
     	flag.Parse()
 
-    	opts := []litert.OpenOption{
+    	ctx := context.Background()
+    	dir := *libDir
+    	if dir == "" {
+    		dir = os.Getenv(loader.EnvVar)
+    	}
+    	if dir == "" {
+    		var fetchErr error
+    		dir, fetchErr = libfetch.Fetch(ctx, libfetch.LatestVersion)
+    		if fetchErr != nil {
+    			return fetchErr
+    		}
+    	}
+
+    	eng, err := litert.Open(ctx, *modelPath,
+    		litert.WithLibDir(dir),
     		litert.WithAccelerator(litert.AccelCPU),
     		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 2}),
     		litert.WithLogSeverity(litert.LogWarning),
-    	}
-    	if *libDir != "" {
-    		opts = append(opts, litert.WithLibDir(*libDir))
-    	} else {
-    		opts = append(opts, litert.WithAutoFetch())
-    	}
-
-    	ctx := context.Background()
-    	eng, err := litert.Open(ctx, *modelPath, opts...)
+    	)
     	if err != nil {
     		return err
     	}
@@ -181,23 +195,25 @@ Pass `litert.WithAutoFetch()` to `litert.Open` or `litert.OpenBytes` when your a
 
 ---
 
-## 3. Method 2: Explicit Library Directory
+## 3. Method 2: Pre-Staged Runtime & Models on Disk
 
-For air-gapped hosts, containers, or CI jobs, prefetch the shared libraries once using `examples/libfetch` and set `LITERT_LIB` or pass `litert.WithLibDir(dir)`.
+For air-gapped hosts, containers, or CI jobs, prefetch the shared libraries once using `examples/libfetch` and download `.tflite` models with `examples/modelfetch` (or `curl`), then set `LITERT_LIB` or pass `litert.WithLibDir(dir)`.
 
 === "Linux / macOS"
 
     ```bash
-    go run github.com/vladimirvivien/litert-go/examples/libfetch@latest -dir "$HOME/.cache/litert-2.4.1" -version 2.4.1
-    LITERT_LIB="$HOME/.cache/litert-2.4.1" go run main.go
+    go run github.com/vladimirvivien/litert-go/examples/libfetch@latest -dir "$HOME/.cache/litert-latest" -version latest
+    MODEL=$(go run github.com/vladimirvivien/litert-go/examples/modelfetch@latest -q -model owner/repo/model.tflite)
+    LITERT_LIB="$HOME/.cache/litert-latest" go run main.go -model "$MODEL"
     ```
 
 === "Windows PowerShell"
 
     ```powershell
-    go run github.com/vladimirvivien/litert-go/examples/libfetch@latest -dir "$Env:USERPROFILE\.cache\litert-2.4.1" -version 2.4.1
-    $Env:LITERT_LIB = "$Env:USERPROFILE\.cache\litert-2.4.1"
-    go run main.go
+    go run github.com/vladimirvivien/litert-go/examples/libfetch@latest -dir "$Env:USERPROFILE\.cache\litert-latest" -version latest
+    $Model = go run github.com/vladimirvivien/litert-go/examples/modelfetch@latest -q -model owner/repo/model.tflite
+    $Env:LITERT_LIB = "$Env:USERPROFILE\.cache\litert-latest"
+    go run main.go -model $Model
     ```
 
 In code, call `litert.WithLibDir(dir)` to override `LITERT_LIB`:
@@ -213,7 +229,7 @@ eng, err := litert.Open(ctx, "model.tflite",
 
 ## 4. Supported Desktop & Edge Platforms
 
-`pkg/libfetch` resolves the prebuilt LiteRT `2.4.1` runtime automatically for these desktop and edge targets:
+`pkg/libfetch` resolves prebuilt LiteRT (`2.4.1+`) shared libraries automatically for these desktop and edge targets:
 
 | `GOOS/GOARCH` | Bucket Platform | Shared Library | Notes |
 |---|---|---|---|

@@ -21,11 +21,11 @@ go get github.com/vladimirvivien/litert-go@latest
 
 `litert-go` targets official **LiteRT `2.4.1+`** prebuilt shared libraries (`libLiteRt`) loaded dynamically at runtime via `jupiterrider/ffi` and `purego`. Supported desktop and edge platforms include `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`.
 
-Runtime shared libraries can be resolved automatically with `litert.WithAutoFetch()`, prefetched via the `examples/libfetch` command, or pointed to explicitly via `LITERT_LIB` or `litert.WithLibDir(...)`.
+Runtime shared libraries are staged explicitly with `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.4.1"` or a custom HTTP(S) URL), prefetched via `examples/libfetch`, or located via `LITERT_LIB` or `litert.WithLibDir(...)`. `.tflite` models are loaded from local disk or memory—or downloaded and cached beforehand via `modelfetch.Fetch(ctx, ref)` from Hugging Face (`owner/repo/model.tflite`) or any HTTP(S) URL.
 
 ## Quickstart
 
-`litert.Open` loads the shared runtime, creates an `Environment`, and compiles a `.tflite` model into an `Engine`. Bind high-level pipelines with `pkg/pipeline` for everyday vision, audio, and embedding tasks, or drive `Engine.Run`, reusable `Runner` buffers, `RunnerPool`, and low-level runtime handles directly when you need explicit tensor control.
+`libfetch.Fetch` stages the LiteRT shared runtime and `modelfetch.Fetch` downloads and caches `.tflite` models from Hugging Face or HTTP(S) URLs. `litert.Open` loads local `.tflite` files and compiles them into an `Engine`. Bind high-level pipelines with `pkg/pipeline` for everyday vision, audio, and embedding tasks, or drive `Engine.Run`, reusable `Runner` buffers, `RunnerPool`, and low-level runtime handles directly when you need explicit tensor control.
 
 ### High-Level Classification Pipeline (`pkg/pipeline`)
 
@@ -39,12 +39,14 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
+	"github.com/vladimirvivien/litert-go/pkg/modelfetch"
 	"github.com/vladimirvivien/litert-go/pkg/pipeline"
 	"github.com/vladimirvivien/litert-go/pkg/vision"
 )
 
-func classify(ctx context.Context, modelPath, imagePath string) error {
+func classify(ctx context.Context, modelRef, imagePath string) error {
 	rawImg, err := os.ReadFile(imagePath)
 	if err != nil {
 		return err
@@ -54,8 +56,17 @@ func classify(ctx context.Context, modelPath, imagePath string) error {
 		return err
 	}
 
+	libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+	if err != nil {
+		return err
+	}
+	modelPath, err := modelfetch.Fetch(ctx, modelRef)
+	if err != nil {
+		return err
+	}
+
 	eng, err := litert.Open(ctx, modelPath,
-		litert.WithAutoFetch(),
+		litert.WithLibDir(libDir),
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
 	)
@@ -119,7 +130,8 @@ Built-in `.tflite` metadata and trailing ZIP archives can be inspected directly 
 | :--- | :--- |
 | `internal/capi` | Lazy FFI symbol binding, ABI layout codecs, memory pinning helpers |
 | `pkg/loader` | Cross-platform shared library discovery (`LITERT_LIB`) and Windows DLL path configuration |
-| `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT `2.4.1` prebuilt runtimes and DXC |
+| `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT prebuilt runtimes (GCS releases or custom HTTP(S) URLs) and DXC |
+| `pkg/modelfetch` | Cached, resumable `.tflite` model downloader for Hugging Face (`owner/repo/model.tflite`) and HTTP(S) URLs |
 | `pkg/litert` | `Engine`, `Runner`, `RunnerPool`, `HostBuffer[T]`, `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Outputs`, metadata |
 | `pkg/pipeline` | Declarative, metadata-driven `Pipeline[In, Out]` with functional options over `Engine`, `Runner`, and `RunnerPool` |
 | `pkg/tensor` | `Shape` descriptors, `Float16`/`BFloat16`, shaped `Tensor[T]`, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `L2Normalize`, `CosineSimilarity`, `NMS` |
@@ -144,11 +156,12 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 
 | Command | Description |
 | :--- | :--- |
-| [`examples/quickstart`](./examples/quickstart/README.md) | Opens `testdata/simple_l2_norm.tflite` with `WithAutoFetch` and runs one-shot `Engine.Run` (`outputs.FirstSlice[float32]()`) |
-| [`examples/libfetch`](./examples/libfetch/README.md) | Downloads verified LiteRT shared libraries for the current or target platform |
+| [`examples/quickstart`](./examples/quickstart/README.md) | Stages the LiteRT runtime with `libfetch.Fetch`, opens `testdata/simple_l2_norm.tflite`, and runs one-shot `Engine.Run` (`outputs.FirstSlice[float32]()`) |
+| [`examples/libfetch`](./examples/libfetch/README.md) | Downloads verified LiteRT shared libraries from GCS releases or a custom HTTP(S) URL |
+| [`examples/modelfetch`](./examples/modelfetch/README.md) | Downloads and caches `.tflite` models from Hugging Face (`owner/repo/model.tflite`) or direct HTTP(S) URLs |
 | [`examples/inspect`](./examples/inspect/README.md) | Prints runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA` (`ContentProperties`), and associated files |
 | [`examples/embed`](./examples/embed/README.md) | Runs two one-shot `Engine.Run` embedding inferences and computes cosine similarity |
-| [`examples/video-frames`](./examples/video-frames/README.md) | Demonstrates explicit `Runner` buffer writes/reads (`WriteSlice`/`ReadSliceInto`) from raw RGB frames |
+| [`examples/video-frames`](./examples/video-frames/README.md) | Streams raw RGB frames via `Runner`, `buf.ViewWrite` (`Preprocess*Into`), and `ReadSliceInto` |
 | [`examples/bert-qa`](./examples/bert-qa/README.md) | Multi-tensor (`input_ids`, `input_mask`, `segment_ids`) sliding-window QA over files or HTTP URLs with MobileBERT QA |
 | [`examples/zerocopy`](./examples/zerocopy/README.md) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
 | [`examples/low-level`](./examples/low-level/README.md) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
@@ -173,14 +186,14 @@ LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg
 
 ## Documentation
 
-* [Getting Started](https://vladimirvivien.github.io/litert-go/getting-started/) — Module installation, automatic runtime fetching, and model inspection
+* [Getting Started](https://vladimirvivien.github.io/litert-go/getting-started/) — Module installation, runtime and model provisioning (`libfetch` / `modelfetch`), and model inspection
 * [Tutorials](https://vladimirvivien.github.io/litert-go/tutorials/) — End-to-end walkthroughs for vision, video frames, audio DSP, and embeddings
 * [Pipeline Guide](https://vladimirvivien.github.io/litert-go/pipeline/) — Metadata-driven `pkg/pipeline` abstractions, custom escape hatches, and concurrency
 * [Engine & Runner](https://vladimirvivien.github.io/litert-go/engine-and-runner/) — `Engine.Run`, zero-allocation `Runner`, zero-copy host buffers, and cancellation
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
 * [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 14 CLI programs and committed `.tflite` test fixtures
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 15 CLI programs and committed `.tflite` test fixtures
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License

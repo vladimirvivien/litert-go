@@ -52,7 +52,7 @@ Models trained in **PyTorch**, **TensorFlow**, **JAX**, or **Keras** convert and
 
 ## See It in Action
 
-Write idiomatic Go for local on-device inference. Each pipeline below runs directly inside your compiled Go program—reading tensor shapes, normalization stats, and embedded labels from `.tflite` model metadata automatically and fetching the verified LiteRT runtime on first run.
+Write idiomatic Go for local on-device inference. Stage the LiteRT runtime with `libfetch.Fetch` and models with `modelfetch.Fetch` (or pass local paths directly); each pipeline reads tensor shapes, normalization stats, and embedded labels from `.tflite` metadata automatically.
 
 === "Image Classification"
 
@@ -62,7 +62,12 @@ Write idiomatic Go for local on-device inference. Each pipeline below runs direc
     img, err := vision.DecodeBytes(rawImg)
     if err != nil { log.Fatal(err) }
 
-    eng, err := litert.Open(ctx, "mobilenet_v2.tflite", litert.WithAutoFetch())
+    libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+    if err != nil { log.Fatal(err) }
+    modelPath, err := modelfetch.Fetch(ctx, "owner/repo/mobilenet_v2.tflite")
+    if err != nil { log.Fatal(err) }
+
+    eng, err := litert.Open(ctx, modelPath, litert.WithLibDir(libDir))
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
@@ -89,7 +94,12 @@ Write idiomatic Go for local on-device inference. Each pipeline below runs direc
     img, err := vision.DecodeBytes(rawImg)
     if err != nil { log.Fatal(err) }
 
-    eng, err := litert.Open(ctx, "ssd_mobilenet.tflite", litert.WithAutoFetch())
+    libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+    if err != nil { log.Fatal(err) }
+    modelPath, err := modelfetch.Fetch(ctx, "owner/repo/efficientdet_lite0.tflite")
+    if err != nil { log.Fatal(err) }
+
+    eng, err := litert.Open(ctx, modelPath, litert.WithLibDir(libDir))
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
@@ -117,7 +127,12 @@ Write idiomatic Go for local on-device inference. Each pipeline below runs direc
     pcm, err := audio.DecodeWAVBytes(rawWAV)
     if err != nil { log.Fatal(err) }
 
-    eng, err := litert.Open(ctx, "yamnet.tflite", litert.WithAutoFetch())
+    libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+    if err != nil { log.Fatal(err) }
+    modelPath, err := modelfetch.Fetch(ctx, "owner/repo/yamnet.tflite")
+    if err != nil { log.Fatal(err) }
+
+    eng, err := litert.Open(ctx, modelPath, litert.WithLibDir(libDir))
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
@@ -142,7 +157,10 @@ Write idiomatic Go for local on-device inference. Each pipeline below runs direc
     //go:embed models/embedder.tflite
     var modelBytes []byte
 
-    eng, err := litert.OpenBytes(ctx, modelBytes, litert.WithAutoFetch())
+    libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
+    if err != nil { log.Fatal(err) }
+
+    eng, err := litert.OpenBytes(ctx, modelBytes, litert.WithLibDir(libDir))
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
@@ -176,7 +194,7 @@ Build portable CLI tools, edge services, IoT appliances, and desktop media appli
 
     ---
 
-    Compile standard Go binaries (`CGO_ENABLED=0`) that run local ML models across Linux (`x86_64` and `ARM64`), macOS Apple Silicon, and Windows (`x86_64` and `ARM64`)—with automatic checksum-verified runtime fetching or pre-staged offline deployment for edge devices and containers.
+    Compile standard Go binaries (`CGO_ENABLED=0`) that run local ML models across Linux (`x86_64` and `ARM64`), macOS Apple Silicon, and Windows (`x86_64` and `ARM64`)—with checksum-verified runtime and model staging (`pkg/libfetch`, `pkg/modelfetch`) or offline pre-staged deployment for edge devices and containers.
 
     [:octicons-arrow-right-24: Getting started](getting-started.md)
 
@@ -251,7 +269,7 @@ Choose the path that matches where you want to start.
 
     ---
 
-    Add `litert-go` to a Go `1.27+` project, enable automatic runtime provisioning, and run and inspect a local `.tflite` model in minutes.
+    Add `litert-go` to a Go `1.27+` project, stage the LiteRT runtime and `.tflite` models with `libfetch` and `modelfetch`, and run your first model in minutes.
 
     [:octicons-arrow-right-24: Getting started](getting-started.md)
 
@@ -275,7 +293,7 @@ Choose the path that matches where you want to start.
 
     ---
 
-    Browse 14 ready-to-run CLI programs spanning high-level pipelines, video filtering, extractive QA, zero-copy memory, low-level runtime control, and benchmarking.
+    Browse 15 ready-to-run CLI programs spanning high-level pipelines, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 
