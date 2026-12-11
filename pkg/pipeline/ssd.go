@@ -74,7 +74,8 @@ func NoNMS() SSDOption {
 }
 
 // OutputIndices explicitly specifies output tensor indices for
-// boxes, classes, scores, and optional count (pass count < 0 for 3-output models).
+// boxes, classes, scores, and optional count (pass count < 0 for 3-output
+// models, or classes < 0 and count < 0 for 2-output MediaPipe anchor models).
 func OutputIndices(boxes, classes, scores, count int) SSDOption {
 	return ssdOptFunc(func(c *ssdCfg) {
 		c.hasIndices = true
@@ -85,9 +86,11 @@ func OutputIndices(boxes, classes, scores, count int) SSDOption {
 	})
 }
 
-// SSD configures decoding of 3- or 4-output TFLite SSD detection models,
-// applying BoundingBoxProperties remapping, NMS, automatic unletterboxing when
-// paired with Image(Resize(vision.ResizeLetterbox)), and label lookup.
+// SSD configures decoding of 2-output MediaPipe anchor-based SSD models (with
+// embedded DETECTOR_METADATA) as well as 3- or 4-output TFLite SSD detection
+// models, applying BoundingBoxProperties remapping, NMS, automatic
+// unletterboxing when paired with Image(Resize(vision.ResizeLetterbox)), and
+// label lookup.
 func SSD(opts ...SSDOption) OutputSpec[[]Detection] {
 	cfg := ssdCfg{nmsIOU: 0.5}
 	for _, o := range opts {
@@ -106,8 +109,11 @@ func SSD(opts ...SSDOption) OutputSpec[[]Detection] {
 			}
 
 			outSpecs := bc.sig.outputs
-			if len(outSpecs) < 3 {
-				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: SSD expects >= 3 output tensors, got %d", litert.ErrInvalidArgument, len(outSpecs))
+			if len(outSpecs) == 2 {
+				return bindTwoOutputSSD(cfg, bc)
+			}
+			if len(outSpecs) < 2 {
+				return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: SSD expects 2, 3, or 4 output tensors, got %d", litert.ErrInvalidArgument, len(outSpecs))
 			}
 
 			boxesIdx, classesIdx, scoresIdx, countIdx, err := resolveSSDIndices(cfg, outSpecs, bc.meta)
@@ -575,4 +581,350 @@ func lookupLabel(labels []string, classID int) string {
 		return labels[classID]
 	}
 	return fmt.Sprintf("class_%d", classID)
+}
+
+func bindTwoOutputSSD(cfg ssdCfg, bc bindContext) (boundOutput[[]Detection], error) {
+	if bc.meta == nil || bc.meta.Detector == nil || bc.meta.Detector.Decoding == nil || len(bc.meta.Detector.Anchors) == 0 {
+		return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: 2-output SSD model requires embedded DETECTOR_METADATA anchors and decoding options", litert.ErrInvalidArgument)
+	}
+	det := bc.meta.Detector
+	dec := det.Decoding
+	if dec.NumBoxes <= 0 || dec.NumClasses <= 0 || dec.NumCoords < 4 {
+		return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: invalid DETECTOR_METADATA decoding dims (boxes=%d, classes=%d, coords=%d)",
+			litert.ErrInvalidArgument, dec.NumBoxes, dec.NumClasses, dec.NumCoords)
+	}
+	if int64(dec.NumBoxes) > math.MaxInt/int64(dec.NumClasses) || int64(dec.NumBoxes) > math.MaxInt/int64(dec.NumCoords) {
+		return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: DETECTOR_METADATA tensor size overflow (boxes=%d, classes=%d, coords=%d)",
+			litert.ErrInvalidArgument, dec.NumBoxes, dec.NumClasses, dec.NumCoords)
+	}
+	if len(det.Anchors) < int(dec.NumBoxes) {
+		return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: DETECTOR_METADATA has %d anchors, need at least %d",
+			litert.ErrInvalidArgument, len(det.Anchors), dec.NumBoxes)
+	}
+	for _, sc := range []struct {
+		name string
+		val  float32
+	}{
+		{"x_scale", dec.XScale},
+		{"y_scale", dec.YScale},
+		{"w_scale", dec.WScale},
+		{"h_scale", dec.HScale},
+	} {
+		f := float64(sc.val)
+		if math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+			return boundOutput[[]Detection]{}, fmt.Errorf("pipeline: %w: invalid DETECTOR_METADATA %s=%v",
+				litert.ErrInvalidArgument, sc.name, sc.val)
+		}
+	}
+
+	outSpecs := bc.sig.outputs
+	boxesIdx, scoresIdx, err := resolveTwoOutputSSDIndices(cfg, outSpecs, bc.meta, dec)
+	if err != nil {
+		return boundOutput[[]Detection]{}, err
+	}
+
+	labels, labelSrc, err := resolveLabels(cfg.labels, cfg.labelsFile, bc.meta, scoresIdx)
+	if err != nil {
+		return boundOutput[[]Detection]{}, err
+	}
+
+	skipBackground := len(labels) > 0 && strings.EqualFold(strings.TrimSpace(labels[0]), "background")
+
+	thresh := float32(0.5)
+	threshSrc := "default"
+	switch {
+	case cfg.hasThreshold:
+		thresh = cfg.threshold
+		threshSrc = "explicit"
+	case scoresIdx < len(bc.meta.Outputs) && bc.meta.Outputs[scoresIdx].ScoreThresholding != nil && !math.IsNaN(float64(bc.meta.Outputs[scoresIdx].ScoreThresholding.GlobalThreshold)):
+		thresh = bc.meta.Outputs[scoresIdx].ScoreThresholding.GlobalThreshold
+		threshSrc = "metadata"
+	}
+
+	anchors := slices.Clone(det.Anchors[:dec.NumBoxes])
+	decCopy := *dec
+
+	desc := fmt.Sprintf("boxes=%s scores=%s anchors=%d thresh=%.3g(%s) labels=%s",
+		outSpecs[boxesIdx].Name, outSpecs[scoresIdx].Name, decCopy.NumBoxes,
+		thresh, threshSrc, labelSrc)
+
+	return boundOutput[[]Detection]{
+		desc: desc,
+		read: func(ec *execCtx, rm *runMeta) ([]Detection, error) {
+			rawDets, dErr := decodeAnchorSSDOutputs(
+				ec.outBufs, boxesIdx, scoresIdx,
+				anchors, decCopy, thresh, skipBackground,
+			)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if !cfg.noNMS {
+				if cfg.classAgnostic {
+					rawDets = tensor.NMSClassAgnostic(rawDets, cfg.nmsIOU)
+				} else {
+					rawDets = tensor.NMS(rawDets, cfg.nmsIOU)
+				}
+			}
+			out := make([]Detection, len(rawDets))
+			for i, d := range rawDets {
+				if rm != nil && rm.hasLetterbox {
+					d.Box = vision.UnletterboxBox(d.Box, rm.letterbox)
+				}
+				out[i] = Detection{
+					Detection: d,
+					Label:     lookupLabel(labels, d.ClassID),
+				}
+			}
+			return out, nil
+		},
+	}, nil
+}
+
+func resolveTwoOutputSSDIndices(cfg ssdCfg, outSpecs []litert.TensorSpec, meta *litert.ModelMetadata, dec *litert.TensorsDecodingOptions) (boxesIdx, scoresIdx int, err error) {
+	if cfg.hasIndices {
+		if cfg.classesIdx >= 0 || cfg.countIdx >= 0 {
+			return 0, 0, fmt.Errorf("pipeline: %w: 2-output SSD requires classes < 0 and count < 0 in OutputIndices", litert.ErrInvalidArgument)
+		}
+		if cfg.boxesIdx < 0 || cfg.boxesIdx >= 2 || cfg.scoresIdx < 0 || cfg.scoresIdx >= 2 || cfg.boxesIdx == cfg.scoresIdx {
+			return 0, 0, fmt.Errorf("pipeline: %w: invalid 2-output SSD indices (boxes=%d, scores=%d)", litert.ErrInvalidArgument, cfg.boxesIdx, cfg.scoresIdx)
+		}
+		boxesIdx, scoresIdx = cfg.boxesIdx, cfg.scoresIdx
+	} else {
+		boxesIdx, scoresIdx = -1, -1
+		if meta != nil {
+			for i := range min(2, len(meta.Outputs)) {
+				om := meta.Outputs[i]
+				switch {
+				case boxesIdx < 0 && om.Content != nil && om.Content.Type == litert.ContentBoundingBox:
+					boxesIdx = i
+				case scoresIdx < 0 && (hasLabelAssocFile(om.AssociatedFiles) || om.ScoreThresholding != nil):
+					scoresIdx = i
+				}
+			}
+		}
+		if boxesIdx < 0 {
+			for i, sp := range outSpecs {
+				if i != scoresIdx && matchesAnchorTensorShape(sp.Type.Shape, dec.NumBoxes, dec.NumCoords) {
+					boxesIdx = i
+					break
+				}
+			}
+		}
+		if scoresIdx < 0 {
+			for i, sp := range outSpecs {
+				if i != boxesIdx && matchesAnchorTensorShape(sp.Type.Shape, dec.NumBoxes, dec.NumClasses) {
+					scoresIdx = i
+					break
+				}
+			}
+		}
+		if boxesIdx < 0 && scoresIdx >= 0 {
+			boxesIdx = 1 - scoresIdx
+		} else if scoresIdx < 0 && boxesIdx >= 0 {
+			scoresIdx = 1 - boxesIdx
+		}
+		if boxesIdx < 0 || scoresIdx < 0 {
+			for i, sp := range outSpecs {
+				switch {
+				case boxesIdx < 0 && hasSSDNameKeyword(sp, meta, i, "box", "loc"):
+					boxesIdx = i
+				case scoresIdx < 0 && hasSSDNameKeyword(sp, meta, i, "score", "prob"):
+					scoresIdx = i
+				}
+			}
+		}
+		if boxesIdx < 0 && scoresIdx >= 0 {
+			boxesIdx = 1 - scoresIdx
+		} else if scoresIdx < 0 && boxesIdx >= 0 {
+			scoresIdx = 1 - boxesIdx
+		}
+		if boxesIdx < 0 || scoresIdx < 0 || boxesIdx == scoresIdx {
+			return 0, 0, fmt.Errorf("pipeline: %w: could not infer 2-output SSD tensor layout; specify OutputIndices(boxes, -1, scores, -1) explicitly", litert.ErrInvalidArgument)
+		}
+	}
+
+	for _, idx := range []int{boxesIdx, scoresIdx} {
+		if outSpecs[idx].Type.ElementType != litert.ElementFloat32 {
+			return 0, 0, fmt.Errorf("pipeline: %w: SSD output tensor %q must have element type f32, got %s",
+				litert.ErrInvalidArgument, outSpecs[idx].Name, outSpecs[idx].Type.ElementType)
+		}
+	}
+	if !matchesAnchorTensorShape(outSpecs[boxesIdx].Type.Shape, dec.NumBoxes, dec.NumCoords) {
+		return 0, 0, fmt.Errorf("pipeline: %w: SSD boxes tensor %q shape %s does not match [%d, %d]",
+			litert.ErrInvalidArgument, outSpecs[boxesIdx].Name, outSpecs[boxesIdx].Type.Shape.String(), dec.NumBoxes, dec.NumCoords)
+	}
+	if !matchesAnchorTensorShape(outSpecs[scoresIdx].Type.Shape, dec.NumBoxes, dec.NumClasses) {
+		return 0, 0, fmt.Errorf("pipeline: %w: SSD scores tensor %q shape %s does not match [%d, %d]",
+			litert.ErrInvalidArgument, outSpecs[scoresIdx].Name, outSpecs[scoresIdx].Type.Shape.String(), dec.NumBoxes, dec.NumClasses)
+	}
+	return boxesIdx, scoresIdx, nil
+}
+
+// matchesAnchorTensorShape accepts [1, N, D], [1, 1, N, D], [N, D], or
+// dynamic/unranked placeholder shapes whose concrete trailing dimensions match.
+func matchesAnchorTensorShape(sh tensor.Shape, wantBoxes, wantLast int32) bool {
+	if len(sh) == 0 {
+		return true
+	}
+	if len(sh) < 2 || len(sh) > 4 {
+		return false
+	}
+	for _, d := range sh[:len(sh)-2] {
+		if d > 0 && d != 1 {
+			return false
+		}
+	}
+	nDim := sh[len(sh)-2]
+	dDim := sh[len(sh)-1]
+	if nDim > 0 && nDim != wantBoxes {
+		return false
+	}
+	if dDim > 0 && dDim != wantLast {
+		return false
+	}
+	return true
+}
+
+type anchorHit struct {
+	anchorIdx int
+	classID   int
+	score     float32
+}
+
+func decodeAnchorSSDOutputs(
+	outBufs []tensorBuf,
+	boxesIdx, scoresIdx int,
+	anchors []litert.FixedAnchor,
+	dec litert.TensorsDecodingOptions,
+	threshold float32,
+	skipBackground bool,
+) ([]tensor.Detection, error) {
+	numBoxes := int(dec.NumBoxes)
+	numClasses := int(dec.NumClasses)
+	numCoords := int(dec.NumCoords)
+
+	startClass := 0
+	if skipBackground {
+		startClass = 1
+	}
+	if startClass >= numClasses {
+		return nil, nil
+	}
+
+	useRawPreFilter := dec.SigmoidScore && threshold > 0 && threshold < 1
+	var rawThresh float32
+	if useRawPreFilter {
+		rawThresh = float32(math.Log(float64(threshold) / (1.0 - float64(threshold))))
+	}
+
+	var hits []anchorHit
+	if err := outBufs[scoresIdx].viewReadFloat32(func(rawScores []float32) error {
+		need := numBoxes * numClasses
+		if len(rawScores) < need {
+			return fmt.Errorf("pipeline: %w: SSD scores buffer too short (got %d, need %d)",
+				litert.ErrInvalidArgument, len(rawScores), need)
+		}
+		for i := range numBoxes {
+			row := rawScores[i*numClasses : (i+1)*numClasses]
+			bestClass := -1
+			var bestVal float32
+			for c := startClass; c < numClasses; c++ {
+				v := row[c]
+				if math.IsNaN(float64(v)) {
+					continue
+				}
+				if bestClass < 0 || v > bestVal {
+					bestVal = v
+					bestClass = c
+				}
+			}
+			if bestClass < 0 {
+				continue
+			}
+			score := bestVal
+			if dec.SigmoidScore {
+				if threshold > 1 {
+					continue
+				}
+				if useRawPreFilter && bestVal < rawThresh-1e-6 {
+					continue
+				}
+				score = float32(1.0 / (1.0 + math.Exp(-float64(bestVal))))
+			}
+			if score >= threshold {
+				hits = append(hits, anchorHit{
+					anchorIdx: i,
+					classID:   bestClass,
+					score:     score,
+				})
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if len(hits) == 0 {
+		return nil, nil
+	}
+
+	xScale := float64(dec.XScale)
+	yScale := float64(dec.YScale)
+	wScale := float64(dec.WScale)
+	hScale := float64(dec.HScale)
+
+	var out []tensor.Detection
+	if err := outBufs[boxesIdx].viewReadFloat32(func(rawBoxes []float32) error {
+		need := numBoxes * numCoords
+		if len(rawBoxes) < need {
+			return fmt.Errorf("pipeline: %w: SSD boxes buffer too short (got %d, need %d)",
+				litert.ErrInvalidArgument, len(rawBoxes), need)
+		}
+		out = make([]tensor.Detection, 0, len(hits))
+		for _, h := range hits {
+			base := h.anchorIdx * numCoords
+			rawY := float64(rawBoxes[base])
+			rawX := float64(rawBoxes[base+1])
+			rawH := float64(rawBoxes[base+2])
+			rawW := float64(rawBoxes[base+3])
+			if math.IsNaN(rawY) || math.IsNaN(rawX) || math.IsNaN(rawH) || math.IsNaN(rawW) ||
+				math.IsInf(rawY, 0) || math.IsInf(rawX, 0) || math.IsInf(rawH, 0) || math.IsInf(rawW, 0) {
+				continue
+			}
+
+			a := anchors[h.anchorIdx]
+			aW := float64(a.Width)
+			aH := float64(a.Height)
+			xCenter := rawX/xScale*aW + float64(a.XCenter)
+			yCenter := rawY/yScale*aH + float64(a.YCenter)
+
+			var bh, bw float64
+			if dec.ApplyExponentialOnBoxSize {
+				bh = math.Exp(rawH/hScale) * aH
+				bw = math.Exp(rawW/wScale) * aW
+			} else {
+				bh = rawH / hScale * aH
+				bw = rawW / wScale * aW
+			}
+			if math.IsNaN(bh) || math.IsNaN(bw) || math.IsInf(bh, 0) || math.IsInf(bw, 0) ||
+				math.IsNaN(xCenter) || math.IsNaN(yCenter) || math.IsInf(xCenter, 0) || math.IsInf(yCenter, 0) {
+				continue
+			}
+
+			out = append(out, tensor.Detection{
+				Box: tensor.Box{
+					YMin: float32(yCenter - bh*0.5),
+					XMin: float32(xCenter - bw*0.5),
+					YMax: float32(yCenter + bh*0.5),
+					XMax: float32(xCenter + bw*0.5),
+				},
+				ClassID: h.classID,
+				Score:   h.score,
+			})
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

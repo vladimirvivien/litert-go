@@ -42,6 +42,26 @@ func FuzzParseModelMetadata(f *testing.F) {
 	})
 }
 
+// FuzzParseDetectorMetadata fuzzes MediaPipe DETECTOR_METADATA ("V001")
+// FlatBuffer decoding against arbitrary, truncated, cyclic, and out-of-bounds
+// payloads to guarantee panic freedom and bounded resource usage.
+func FuzzParseDetectorMetadata(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte("V001"))
+	f.Add([]byte{0x0c, 0x00, 0x00, 0x00, 'V', '0', '0', '1', 0x00, 0x00, 0x00, 0x00})
+	f.Add([]byte{
+		0x10, 0x00, 0x00, 0x00, 'V', '0', '0', '1',
+		0x06, 0x00, 0x08, 0x00, 0x04, 0x00, 0x00, 0x00,
+		0x08, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+	})
+	f.Add([]byte{0xff, 0xff, 0xff, 0x7f, 'V', '0', '0', '1', 0xff, 0xff, 0xff, 0xff, 0x80, 0x00, 0x00, 0x00})
+	f.Add(bytes.Repeat([]byte{0x04, 0x00, 0x00, 0x00}, 16))
+
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		_, _ = litert.ParseDetectorMetadata(data)
+	})
+}
+
 // FuzzReadAssociatedFilesBytes fuzzes trailing ZIP archive extraction over
 // arbitrary .tflite-like byte buffers.
 func FuzzReadAssociatedFilesBytes(f *testing.F) {

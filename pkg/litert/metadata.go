@@ -15,6 +15,8 @@ import (
 const (
 	metadataKey            = "TFLITE_METADATA"
 	metadataFileIdentifier = "M001"
+	detectorMetadataName   = "DETECTOR_METADATA"
+	detectorFileIdentifier = "V001"
 	maxAssociatedFileBytes = 256 << 20 // 256 MiB per-entry cap
 	maxFlatBufferDepth     = 16
 )
@@ -183,6 +185,45 @@ type TensorMetadata struct {
 	AssociatedFiles   []AssociatedFile
 }
 
+// CustomMetadata holds a named binary payload from SubGraphMetadata.custom_metadata.
+type CustomMetadata struct {
+	Name string
+	Data []byte
+}
+
+// FixedAnchor holds normalized center coordinates and dimensions for one SSD anchor.
+type FixedAnchor struct {
+	XCenter float32
+	YCenter float32
+	Width   float32
+	Height  float32
+}
+
+// TensorsDecodingOptions holds raw SSD anchor-box and score decoding parameters
+// from MediaPipe's DETECTOR_METADATA ("V001") schema.
+type TensorsDecodingOptions struct {
+	NumClasses                int32
+	NumBoxes                  int32
+	NumCoords                 int32
+	KeypointCoordOffset       int32
+	NumKeypoints              int32
+	NumValuesPerKeypoint      int32
+	XScale                    float32
+	YScale                    float32
+	WScale                    float32
+	HScale                    float32
+	ApplyExponentialOnBoxSize bool
+	SigmoidScore              bool
+}
+
+// DetectorMetadata holds parsed MediaPipe ObjectDetectorOptions from
+// SubGraphMetadata.custom_metadata ("DETECTOR_METADATA", identifier "V001").
+type DetectorMetadata struct {
+	MinParserVer string
+	Anchors      []FixedAnchor
+	Decoding     *TensorsDecodingOptions
+}
+
 // ModelMetadata holds parsed TFLite model metadata from "TFLITE_METADATA" along
 // with any hydrated associated files present in the .tflite ZIP trailer.
 type ModelMetadata struct {
@@ -195,6 +236,8 @@ type ModelMetadata struct {
 	Inputs          []TensorMetadata
 	Outputs         []TensorMetadata
 	AssociatedFiles []AssociatedFile
+	CustomMetadata  []CustomMetadata
+	Detector        *DetectorMetadata
 }
 
 // OutputLabels returns trimmed lines from the first hydrated label file
@@ -651,9 +694,148 @@ func ParseModelMetadata(flatbuf []byte) (*ModelMetadata, error) {
 		if len(sgFiles) > 0 {
 			meta.AssociatedFiles = append(meta.AssociatedFiles, sgFiles...)
 		}
+		customMeta, cErr := parseCustomMetadata(sg, 9, 2)
+		if cErr != nil {
+			return nil, cErr
+		}
+		if len(customMeta) > 0 {
+			meta.CustomMetadata = customMeta
+			for _, cm := range customMeta {
+				if cm.Name == detectorMetadataName && len(cm.Data) > 0 && meta.Detector == nil {
+					det, dErr := ParseDetectorMetadata(cm.Data)
+					if dErr != nil {
+						return nil, dErr
+					}
+					meta.Detector = det
+				}
+			}
+		}
 	}
 
 	return meta, nil
+}
+
+// ParseDetectorMetadata parses a raw MediaPipe "DETECTOR_METADATA" FlatBuffer
+// (schema identifier "V001") containing SSD anchor coordinates and tensor
+// decoding parameters using strictly bounds-checked decoding.
+func ParseDetectorMetadata(flatbuf []byte) (*DetectorMetadata, error) {
+	if len(flatbuf) < 8 {
+		return nil, fbDetError("detector metadata flatbuffer shorter than 8-byte header")
+	}
+	if string(flatbuf[4:8]) != detectorFileIdentifier {
+		return nil, fbDetError(fmt.Sprintf("unexpected detector metadata file identifier %q, want %q", flatbuf[4:8], detectorFileIdentifier))
+	}
+	rootOffset := binary.LittleEndian.Uint32(flatbuf[0:4])
+	if rootOffset < 8 || int64(rootOffset)+4 > int64(len(flatbuf)) {
+		return nil, fbDetError(fmt.Sprintf("root table offset %d out of bounds (len=%d)", rootOffset, len(flatbuf)))
+	}
+
+	fb := fbBuf{b: flatbuf}
+	root, err := fb.readTable(int64(rootOffset))
+	if err != nil {
+		return nil, err
+	}
+
+	out := &DetectorMetadata{}
+	if out.MinParserVer, err = root.stringField(0); err != nil {
+		return nil, err
+	}
+
+	if ssdOpts, hasSSD, sErr := root.tableField(1, 1); sErr != nil {
+		return nil, sErr
+	} else if hasSSD {
+		if fixedSchema, hasFixed, fErr := ssdOpts.tableField(0, 2); fErr != nil {
+			return nil, fErr
+		} else if hasFixed {
+			anchorTbls, aErr := fixedSchema.tableVec(0, 3)
+			if aErr != nil {
+				return nil, aErr
+			}
+			if len(anchorTbls) > 0 {
+				anchors := make([]FixedAnchor, len(anchorTbls))
+				for i, at := range anchorTbls {
+					if anchors[i].XCenter, _, err = at.float32Field(0); err != nil {
+						return nil, err
+					}
+					if anchors[i].YCenter, _, err = at.float32Field(1); err != nil {
+						return nil, err
+					}
+					if anchors[i].Width, _, err = at.float32Field(2); err != nil {
+						return nil, err
+					}
+					if anchors[i].Height, _, err = at.float32Field(3); err != nil {
+						return nil, err
+					}
+				}
+				out.Anchors = anchors
+			}
+		}
+	}
+
+	if decTbl, hasDec, dErr := root.tableField(2, 1); dErr != nil {
+		return nil, dErr
+	} else if hasDec {
+		dec := &TensorsDecodingOptions{}
+		if dec.NumClasses, _, err = decTbl.int32Field(0); err != nil {
+			return nil, err
+		}
+		if dec.NumBoxes, _, err = decTbl.int32Field(1); err != nil {
+			return nil, err
+		}
+		if dec.NumCoords, _, err = decTbl.int32Field(2); err != nil {
+			return nil, err
+		}
+		if dec.KeypointCoordOffset, _, err = decTbl.int32Field(3); err != nil {
+			return nil, err
+		}
+		if dec.NumKeypoints, _, err = decTbl.int32Field(4); err != nil {
+			return nil, err
+		}
+		if dec.NumValuesPerKeypoint, _, err = decTbl.int32Field(5); err != nil {
+			return nil, err
+		}
+		if dec.XScale, _, err = decTbl.float32Field(6); err != nil {
+			return nil, err
+		}
+		if dec.YScale, _, err = decTbl.float32Field(7); err != nil {
+			return nil, err
+		}
+		if dec.WScale, _, err = decTbl.float32Field(8); err != nil {
+			return nil, err
+		}
+		if dec.HScale, _, err = decTbl.float32Field(9); err != nil {
+			return nil, err
+		}
+		if dec.ApplyExponentialOnBoxSize, _, err = decTbl.boolField(10); err != nil {
+			return nil, err
+		}
+		if dec.SigmoidScore, _, err = decTbl.boolField(11); err != nil {
+			return nil, err
+		}
+		out.Decoding = dec
+	}
+
+	return out, nil
+}
+
+func parseCustomMetadata(parent fbTable, slot, depth int) ([]CustomMetadata, error) {
+	tables, err := parent.tableVec(slot, depth)
+	if err != nil {
+		return nil, err
+	}
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	out := make([]CustomMetadata, len(tables))
+	for i, tbl := range tables {
+		if out[i].Name, err = tbl.stringField(0); err != nil {
+			return nil, err
+		}
+		if out[i].Data, err = tbl.byteVec(1); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func parseTensorMetadataList(sg fbTable, slot, depth int) ([]TensorMetadata, error) {
@@ -897,6 +1079,10 @@ func fbError(msg string) error {
 	return &Error{Op: "ParseModelMetadata", Sentinel: ErrInvalidFlatbuffer, Msg: msg}
 }
 
+func fbDetError(msg string) error {
+	return &Error{Op: "ParseDetectorMetadata", Sentinel: ErrInvalidFlatbuffer, Msg: msg}
+}
+
 func (fb fbBuf) readTable(pos int64) (fbTable, error) {
 	n := int64(len(fb.b))
 	if pos < 8 || pos+4 > n {
@@ -969,6 +1155,40 @@ func (t fbTable) uint8Field(slot int) (uint8, bool, error) {
 func (t fbTable) int8Field(slot int) (int8, bool, error) {
 	v, ok, err := t.uint8Field(slot)
 	return int8(v), ok, err
+}
+
+func (t fbTable) boolField(slot int) (bool, bool, error) {
+	v, ok, err := t.uint8Field(slot)
+	return v != 0, ok, err
+}
+
+func (t fbTable) int32Field(slot int) (int32, bool, error) {
+	v, ok, err := t.uint32Field(slot)
+	return int32(v), ok, err
+}
+
+func (t fbTable) byteVec(slot int) ([]byte, error) {
+	pos, ok, err := t.fieldPos(slot, 4)
+	if err != nil || !ok {
+		return nil, err
+	}
+	vecPos, err := t.fb.uoffsetTarget(pos)
+	if err != nil {
+		return nil, err
+	}
+	n := int64(len(t.fb.b))
+	if vecPos+4 > n {
+		return nil, fbError(fmt.Sprintf("byte vector header at %d out of bounds (len=%d)", vecPos, n))
+	}
+	cnt := int64(binary.LittleEndian.Uint32(t.fb.b[vecPos : vecPos+4]))
+	start := vecPos + 4
+	if cnt > n-start {
+		return nil, fbError(fmt.Sprintf("byte vector count %d at %d exceeds buffer (len=%d)", cnt, start, n))
+	}
+	if cnt == 0 {
+		return nil, nil
+	}
+	return bytes.Clone(t.fb.b[start : start+cnt]), nil
 }
 
 func (t fbTable) stringField(slot int) (string, error) {

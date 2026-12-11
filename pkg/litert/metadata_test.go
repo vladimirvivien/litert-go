@@ -29,9 +29,21 @@ type testFBBuilder struct {
 }
 
 func newTestFBBuilder() *testFBBuilder {
+	return newTestFBBuilderWithID("M001")
+}
+
+func newTestFBBuilderWithID(id string) *testFBBuilder {
 	b := &testFBBuilder{buf: make([]byte, 8)}
-	copy(b.buf[4:8], "M001")
+	copy(b.buf[4:8], id)
 	return b
+}
+
+func (b *testFBBuilder) addByteVec(vals []byte) int {
+	b.align(4)
+	pos := len(b.buf)
+	b.buf = binary.LittleEndian.AppendUint32(b.buf, uint32(len(vals)))
+	b.buf = append(b.buf, vals...)
+	return pos
 }
 
 func (b *testFBBuilder) align(n int) {
@@ -990,5 +1002,215 @@ func TestParseModelMetadataMalformedUint32Vec(t *testing.T) {
 	binary.LittleEndian.PutUint32(out[len(out)-8:len(out)-4], 0x7fffffff)
 	if _, err := litert.ParseModelMetadata(out); !errors.Is(err, litert.ErrInvalidFlatbuffer) {
 		t.Fatalf("expected ErrInvalidFlatbuffer for corrupt uint32Vec, got %v", err)
+	}
+}
+
+func buildTestDetectorMetadataFB() []byte {
+	b := newTestFBBuilderWithID("V001")
+	return b.finish(func() int {
+		return b.addTable(3, []fbSlotSpec{
+			{slot: 0, width: 4, build: func() int { return b.addString("1.0.0") }},
+			{
+				slot:  1,
+				width: 4,
+				build: func() int {
+					return b.addTable(1, []fbSlotSpec{
+						{
+							slot:  0,
+							width: 4,
+							build: func() int {
+								return b.addTable(1, []fbSlotSpec{
+									{
+										slot:  0,
+										width: 4,
+										build: func() int {
+											return b.addTableVec([]func() int{
+												func() int {
+													return b.addTable(4, []fbSlotSpec{
+														b.float32Slot(0, 0.25),
+														b.float32Slot(1, 0.50),
+														b.float32Slot(2, 0.20),
+														b.float32Slot(3, 0.40),
+													})
+												},
+												func() int {
+													return b.addTable(4, []fbSlotSpec{
+														b.float32Slot(0, 0.75),
+														b.float32Slot(1, 0.30),
+														b.float32Slot(2, 0.10),
+														b.float32Slot(3, 0.20),
+													})
+												},
+											})
+										},
+									},
+								})
+							},
+						},
+					})
+				},
+			},
+			{
+				slot:  2,
+				width: 4,
+				build: func() int {
+					return b.addTable(12, []fbSlotSpec{
+						b.uint32Slot(0, 90),  // num_classes
+						b.uint32Slot(1, 2),   // num_boxes
+						b.uint32Slot(2, 4),   // num_coords
+						b.uint32Slot(3, 4),   // keypoint_coord_offset
+						b.uint32Slot(4, 0),   // num_keypoints
+						b.uint32Slot(5, 2),   // num_values_per_keypoint
+						b.float32Slot(6, 10), // x_scale
+						b.float32Slot(7, 10), // y_scale
+						b.float32Slot(8, 5),  // w_scale
+						b.float32Slot(9, 5),  // h_scale
+						{slot: 10, width: 1, u8: 1},
+						{slot: 11, width: 1, u8: 1},
+					})
+				},
+			},
+		})
+	})
+}
+
+func TestParseDetectorMetadataAndCustomMetadata(t *testing.T) {
+	detFB := buildTestDetectorMetadataFB()
+
+	det, err := litert.ParseDetectorMetadata(detFB)
+	if err != nil {
+		t.Fatalf("ParseDetectorMetadata: %v", err)
+	}
+	if det.MinParserVer != "1.0.0" {
+		t.Fatalf("MinParserVer = %q, want 1.0.0", det.MinParserVer)
+	}
+	wantAnchors := []litert.FixedAnchor{
+		{XCenter: 0.25, YCenter: 0.50, Width: 0.20, Height: 0.40},
+		{XCenter: 0.75, YCenter: 0.30, Width: 0.10, Height: 0.20},
+	}
+	if !reflect.DeepEqual(det.Anchors, wantAnchors) {
+		t.Fatalf("Anchors = %+v, want %+v", det.Anchors, wantAnchors)
+	}
+	wantDec := &litert.TensorsDecodingOptions{
+		NumClasses:                90,
+		NumBoxes:                  2,
+		NumCoords:                 4,
+		KeypointCoordOffset:       4,
+		NumKeypoints:              0,
+		NumValuesPerKeypoint:      2,
+		XScale:                    10,
+		YScale:                    10,
+		WScale:                    5,
+		HScale:                    5,
+		ApplyExponentialOnBoxSize: true,
+		SigmoidScore:              true,
+	}
+	if !reflect.DeepEqual(det.Decoding, wantDec) {
+		t.Fatalf("Decoding = %+v, want %+v", det.Decoding, wantDec)
+	}
+
+	// Embed inside M001 SubGraphMetadata.custom_metadata (slot 9).
+	mb := newTestFBBuilder()
+	modelFB := mb.finish(func() int {
+		return mb.addTable(4, []fbSlotSpec{
+			{slot: 0, width: 4, build: func() int { return mb.addString("ObjectDetector") }},
+			{
+				slot:  3,
+				width: 4,
+				build: func() int {
+					return mb.addTableVec([]func() int{
+						func() int {
+							return mb.addTable(10, []fbSlotSpec{
+								{
+									slot:  9,
+									width: 4,
+									build: func() int {
+										return mb.addTableVec([]func() int{
+											func() int {
+												return mb.addTable(2, []fbSlotSpec{
+													{slot: 0, width: 4, build: func() int { return mb.addString("OTHER_META") }},
+													{slot: 1, width: 4, build: func() int { return mb.addByteVec([]byte{1, 2, 3}) }},
+												})
+											},
+											func() int {
+												return mb.addTable(2, []fbSlotSpec{
+													{slot: 0, width: 4, build: func() int { return mb.addString("DETECTOR_METADATA") }},
+													{slot: 1, width: 4, build: func() int { return mb.addByteVec(detFB) }},
+												})
+											},
+										})
+									},
+								},
+							})
+						},
+					})
+				},
+			},
+		})
+	})
+
+	meta, err := litert.ParseModelMetadata(modelFB)
+	if err != nil {
+		t.Fatalf("ParseModelMetadata with custom_metadata: %v", err)
+	}
+	if len(meta.CustomMetadata) != 2 || meta.CustomMetadata[0].Name != "OTHER_META" || !bytes.Equal(meta.CustomMetadata[0].Data, []byte{1, 2, 3}) {
+		t.Fatalf("unexpected CustomMetadata: %+v", meta.CustomMetadata)
+	}
+	if meta.Detector == nil || !reflect.DeepEqual(meta.Detector.Anchors, wantAnchors) || !reflect.DeepEqual(meta.Detector.Decoding, wantDec) {
+		t.Fatalf("unexpected embedded Detector metadata: %+v", meta.Detector)
+	}
+}
+
+func TestParseDetectorMetadataMalformed(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"empty", nil},
+		{"short", []byte("V001")},
+		{"wrong_id", []byte{0x0c, 0, 0, 0, 'M', '0', '0', '1', 0, 0, 0, 0}},
+		{"root_oob", []byte{0xff, 0xff, 0, 0, 'V', '0', '0', '1', 0, 0, 0, 0}},
+		{"root_too_small", []byte{0x04, 0, 0, 0, 'V', '0', '0', '1', 0, 0, 0, 0}},
+	}
+	for _, tc := range cases {
+		if _, err := litert.ParseDetectorMetadata(tc.raw); !errors.Is(err, litert.ErrInvalidFlatbuffer) {
+			t.Errorf("%s: expected ErrInvalidFlatbuffer, got %v", tc.name, err)
+		}
+	}
+
+	// Corrupt embedded DETECTOR_METADATA payload inside valid M001 must fail cleanly.
+	mb := newTestFBBuilder()
+	badModel := mb.finish(func() int {
+		return mb.addTable(4, []fbSlotSpec{
+			{
+				slot:  3,
+				width: 4,
+				build: func() int {
+					return mb.addTableVec([]func() int{
+						func() int {
+							return mb.addTable(10, []fbSlotSpec{
+								{
+									slot:  9,
+									width: 4,
+									build: func() int {
+										return mb.addTableVec([]func() int{
+											func() int {
+												return mb.addTable(2, []fbSlotSpec{
+													{slot: 0, width: 4, build: func() int { return mb.addString("DETECTOR_METADATA") }},
+													{slot: 1, width: 4, build: func() int { return mb.addByteVec([]byte("not-a-v001-flatbuffer")) }},
+												})
+											},
+										})
+									},
+								},
+							})
+						},
+					})
+				},
+			},
+		})
+	})
+	if _, err := litert.ParseModelMetadata(badModel); !errors.Is(err, litert.ErrInvalidFlatbuffer) {
+		t.Fatalf("expected ErrInvalidFlatbuffer for corrupt embedded DETECTOR_METADATA, got %v", err)
 	}
 }

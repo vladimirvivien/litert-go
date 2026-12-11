@@ -330,6 +330,82 @@ func TestE2EDownloadedObjectDetectionSSD(t *testing.T) {
 	}
 }
 
+func TestE2EDownloadedMediaPipeTwoOutputSSD(t *testing.T) {
+	libDir := requireE2ERuntime(t)
+	assertNoLeakedHandles(t)
+
+	modelPath := downloadModel(t, modelMediaPipeObjectDetector)
+	ctx := t.Context()
+
+	eng, err := litert.Open(ctx, modelPath,
+		litert.WithLibDir(libDir),
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatalf("Open MediaPipe SSD model: %v", err)
+	}
+	defer func() {
+		if cErr := eng.Close(); cErr != nil {
+			t.Errorf("eng.Close: %v", cErr)
+		}
+	}()
+
+	meta, err := eng.ParsedMetadata()
+	if err != nil || meta == nil {
+		t.Fatalf("MediaPipe SSD ParsedMetadata: %v", err)
+	}
+	if meta.Detector == nil || meta.Detector.Decoding == nil || len(meta.Detector.Anchors) != 19206 {
+		t.Fatalf("expected 19206 DETECTOR_METADATA anchors, got %+v", meta.Detector)
+	}
+	if meta.Detector.Decoding.NumBoxes != 19206 || meta.Detector.Decoding.NumClasses != 90 || meta.Detector.Decoding.NumCoords != 4 {
+		t.Fatalf("unexpected DETECTOR_METADATA decoding options: %+v", meta.Detector.Decoding)
+	}
+
+	runner, err := eng.NewRunner()
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	defer func() { _ = runner.Close() }()
+
+	detectPipe, err := pipeline.New(runner,
+		pipeline.Image(
+			pipeline.Resize(vision.ResizeLetterbox),
+			pipeline.Interpolation(vision.InterpBilinear),
+			pipeline.PadColor(color.RGBA{R: 114, G: 114, B: 114, A: 255}),
+		),
+		pipeline.SSD(
+			pipeline.Threshold(0.05),
+			pipeline.NMS(0.5),
+		),
+	)
+	if err != nil {
+		t.Fatalf("pipeline.New(MediaPipe 2-output SSD): %v", err)
+	}
+	desc := detectPipe.Describe()
+	if !strings.Contains(desc, "anchors=19206") || !strings.Contains(desc, "labels=metadata") {
+		t.Fatalf("unexpected MediaPipe SSD Describe(): %q", desc)
+	}
+
+	img, err := vision.DecodeBytes(encodePatternPNG(t, 640, 360, "gradient"))
+	if err != nil {
+		t.Fatalf("DecodeBytes: %v", err)
+	}
+	dets, err := detectPipe.Run(ctx, img)
+	if err != nil {
+		t.Fatalf("MediaPipe SSD Run: %v", err)
+	}
+	for _, d := range dets {
+		if d.Box.XMin < 0 || d.Box.YMin < 0 || d.Box.XMax > 1 || d.Box.YMax > 1 {
+			t.Fatalf("unletterboxed box out of [0,1]: %+v", d.Box)
+		}
+		if d.Label == "" || strings.HasPrefix(d.Label, "class_") {
+			t.Fatalf("expected embedded COCO label, got %q", d.Label)
+		}
+	}
+}
+
 func TestE2EDownloadedAudioYAMNet(t *testing.T) {
 	libDir := requireE2ERuntime(t)
 	assertNoLeakedHandles(t)

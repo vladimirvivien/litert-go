@@ -918,3 +918,189 @@ func TestPipelineConcurrencyAndOptionsValidation(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", rErr)
 	}
 }
+
+func TestSSDPipelineTwoOutputMediaPipe(t *testing.T) {
+	ctx := context.Background()
+	// Wide 400x200 image letterboxed into 200x200 -> active Y=[0.25, 0.75], X=[0, 1].
+	wide := solidImage(400, 200, color.RGBA{R: 120, G: 200, B: 80, A: 255})
+
+	// Case 1: EfficientDet-Lite0 output order [scores, boxes], exp box sizing, raw probabilities.
+	execED := &fakeExecutor{
+		sig: &sigInfo{
+			key: "mp_efficientdet",
+			inputs: []litert.TensorSpec{{
+				Name: "images",
+				Type: litert.TensorType{ElementType: litert.ElementUInt8, Shape: tensor.Shape{1, 200, 200, 3}},
+			}},
+			outputs: []litert.TensorSpec{
+				{Name: "output_1", Type: litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{1, 3, 3}}},
+				{Name: "output_0", Type: litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{1, 3, 4}}},
+			},
+		},
+		meta: &litert.ModelMetadata{
+			Outputs: []litert.TensorMetadata{
+				{
+					Name:              "score",
+					AssociatedFiles:   []litert.AssociatedFile{{Type: "TENSOR_AXIS_LABELS", Data: []byte("person\nbicycle\ncar\n")}},
+					ScoreThresholding: &litert.ScoreThresholding{GlobalThreshold: 0.4},
+				},
+				{
+					Name:    "location",
+					Content: &litert.ContentProperties{Type: litert.ContentBoundingBox},
+				},
+			},
+			Detector: &litert.DetectorMetadata{
+				Anchors: []litert.FixedAnchor{
+					// Anchor 0: centered at (0.5, 0.5) with w=1.0, h=0.5 -> Y=[0.25, 0.75], X=[0, 1].
+					{XCenter: 0.5, YCenter: 0.5, Width: 1.0, Height: 0.5},
+					// Anchor 1: nearly identical box (should be suppressed by NMS).
+					{XCenter: 0.5, YCenter: 0.5, Width: 0.96, Height: 0.5},
+					// Anchor 2: below threshold (0.3 < 0.4).
+					{XCenter: 0.2, YCenter: 0.5, Width: 0.2, Height: 0.2},
+				},
+				Decoding: &litert.TensorsDecodingOptions{
+					NumClasses:                3,
+					NumBoxes:                  3,
+					NumCoords:                 4,
+					XScale:                    1,
+					YScale:                    1,
+					WScale:                    1,
+					HScale:                    1,
+					ApplyExponentialOnBoxSize: true,
+					SigmoidScore:              false,
+				},
+			},
+		},
+		invoke: func(_ context.Context, _ []*memBuf, outBufs []*memBuf) error {
+			// output_1 (scores [3, 3]): anchor0=car(0.9), anchor1=car(0.7), anchor2=person(0.3).
+			copy(outBufs[0].f32, []float32{
+				0.1, 0.05, 0.9,
+				0.1, 0.05, 0.7,
+				0.3, 0.1, 0.05,
+			})
+			// output_0 (boxes [3, 4] YXHW): zero deltas keep exact anchor boxes (exp(0)=1).
+			copy(outBufs[1].f32, []float32{
+				0, 0, 0, 0,
+				0, 0, 0, 0,
+				0, 0, 0, 0,
+			})
+			return nil
+		},
+	}
+
+	pED, err := New(execED, Image(Resize(vision.ResizeLetterbox)), SSD(NMS(0.5)))
+	if err != nil {
+		t.Fatalf("New 2-output EfficientDet: %v", err)
+	}
+	if desc := pED.Describe(); !strings.Contains(desc, "anchors=3") || !strings.Contains(desc, "labels=metadata") {
+		t.Fatalf("unexpected Describe(): %q", desc)
+	}
+	detsED, err := pED.Run(ctx, wide)
+	if err != nil {
+		t.Fatalf("Run 2-output EfficientDet: %v", err)
+	}
+	if len(detsED) != 1 || detsED[0].Label != "car" || detsED[0].ClassID != 2 {
+		t.Fatalf("expected 1 car detection, got %+v", detsED)
+	}
+	// Active Y=[0.25, 0.75] unletterboxed on 400x200 -> [0, 1].
+	if math.Abs(float64(detsED[0].Box.YMin)) > 1e-4 || math.Abs(float64(detsED[0].Box.YMax-1.0)) > 1e-4 ||
+		math.Abs(float64(detsED[0].Box.XMin)) > 1e-4 || math.Abs(float64(detsED[0].Box.XMax-1.0)) > 1e-4 {
+		t.Fatalf("unexpected unletterboxed box: %+v", detsED[0].Box)
+	}
+
+	// Case 2: SSD-MobileNet-V2 order [boxes, scores], 4D GPU shapes, background class 0 skipped,
+	// sigmoid_score=true, apply_exponential_on_box_size=false, non-unit scales.
+	execMN := &fakeExecutor{
+		sig: &sigInfo{
+			key: "mp_ssd_mobilenet",
+			inputs: []litert.TensorSpec{{
+				Name: "inputs",
+				Type: litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{1, 200, 200, 3}},
+			}},
+			outputs: []litert.TensorSpec{
+				{Name: "detection_boxes", Type: litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{1, 1, 2, 4}}},
+				{Name: "detection_scores", Type: litert.TensorType{ElementType: litert.ElementFloat32, Shape: tensor.Shape{1, 1, 2, 3}}},
+			},
+		},
+		meta: &litert.ModelMetadata{
+			Outputs: []litert.TensorMetadata{
+				{Name: "location", Content: &litert.ContentProperties{Type: litert.ContentBoundingBox}},
+				{Name: "score", AssociatedFiles: []litert.AssociatedFile{{Type: "TENSOR_AXIS_LABELS", Data: []byte("background\nperson\ncar\n")}}},
+			},
+			Detector: &litert.DetectorMetadata{
+				Anchors: []litert.FixedAnchor{
+					{XCenter: 0.5, YCenter: 0.5, Width: 0.2, Height: 0.2},
+					{XCenter: 0.2, YCenter: 0.2, Width: 0.2, Height: 0.2},
+				},
+				Decoding: &litert.TensorsDecodingOptions{
+					NumClasses:                3,
+					NumBoxes:                  2,
+					NumCoords:                 4,
+					XScale:                    10,
+					YScale:                    10,
+					WScale:                    5,
+					HScale:                    5,
+					ApplyExponentialOnBoxSize: false,
+					SigmoidScore:              true,
+				},
+			},
+		},
+		invoke: func(_ context.Context, _ []*memBuf, outBufs []*memBuf) error {
+			// Anchor 0: rawY=5 (/10 * 0.2 = +0.1 -> yCenter=0.6), rawX=-5 (-0.1 -> xCenter=0.4),
+			// rawH=5 (/5 * 0.2 = 0.2), rawW=10 (/5 * 0.2 = 0.4) -> Y=[0.5,0.7], X=[0.2,0.6].
+			// Anchor 1: NaN raw box (skipped gracefully).
+			copy(outBufs[0].f32, []float32{
+				5, -5, 5, 10,
+				float32(math.NaN()), 0, 0, 0,
+			})
+			// Background logit is huge (+10) on anchor 0 and must be skipped; person logit=+2 -> sigmoid≈0.8808.
+			copy(outBufs[1].f32, []float32{
+				10.0, 2.0, -3.0,
+				10.0, 3.0, -1.0,
+			})
+			return nil
+		},
+	}
+
+	pMN, err := New(execMN, Image(Resize(vision.ResizeStretch)), SSD(Threshold(0.8), OutputIndices(0, -1, 1, -1)))
+	if err != nil {
+		t.Fatalf("New 2-output MobileNet: %v", err)
+	}
+	detsMN, err := pMN.Run(ctx, wide)
+	if err != nil {
+		t.Fatalf("Run 2-output MobileNet: %v", err)
+	}
+	if len(detsMN) != 1 || detsMN[0].Label != "person" || detsMN[0].ClassID != 1 {
+		t.Fatalf("expected 1 person detection (skipping background), got %+v", detsMN)
+	}
+	wantScore := float32(1.0 / (1.0 + math.Exp(-2.0)))
+	if math.Abs(float64(detsMN[0].Score-wantScore)) > 1e-4 {
+		t.Fatalf("Score = %v, want %v", detsMN[0].Score, wantScore)
+	}
+	b := detsMN[0].Box
+	if math.Abs(float64(b.YMin-0.5)) > 1e-4 || math.Abs(float64(b.YMax-0.7)) > 1e-4 ||
+		math.Abs(float64(b.XMin-0.2)) > 1e-4 || math.Abs(float64(b.XMax-0.6)) > 1e-4 {
+		t.Fatalf("unexpected decoded linear box: %+v", b)
+	}
+
+	// Case 3: Validation failures for 2-output SSD.
+	noDetExec := *execED
+	noDetExec.meta = &litert.ModelMetadata{Outputs: execED.meta.Outputs}
+	if _, err = New(&noDetExec, Image(), SSD()); !errors.Is(err, litert.ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument when DETECTOR_METADATA missing, got %v", err)
+	}
+	if _, err = New(execED, Image(), SSD(OutputIndices(1, 0, 0, -1))); !errors.Is(err, litert.ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for classes>=0 on 2-output SSD, got %v", err)
+	}
+	badScaleExec := *execED
+	badMeta := *execED.meta
+	badDet := *execED.meta.Detector
+	badDec := *execED.meta.Detector.Decoding
+	badDec.XScale = 0
+	badDet.Decoding = &badDec
+	badMeta.Detector = &badDet
+	badScaleExec.meta = &badMeta
+	if _, err = New(&badScaleExec, Image(), SSD()); !errors.Is(err, litert.ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for zero x_scale, got %v", err)
+	}
+}

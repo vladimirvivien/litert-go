@@ -31,6 +31,10 @@ var (
 		name: "lite-model_efficientdet_lite0_detection_metadata_1.tflite",
 		url:  "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite",
 	}
+	modelMediaPipeObjectDetector = modelSpec{
+		name: "mediapipe_efficientdet_lite0_int8.tflite",
+		url:  "litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/efficientdet_lite0_int8.tflite",
+	}
 	modelAudioYAMNet = modelSpec{
 		name: "yamnet.tflite",
 		url:  "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/latest/yamnet.tflite",
