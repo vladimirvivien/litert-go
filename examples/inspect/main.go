@@ -139,6 +139,14 @@ func printParsedMetadata(meta *litert.ModelMetadata) {
 			fmt.Println()
 		}
 	}
+	if meta.Detector != nil {
+		fmt.Printf("  detector=DETECTOR_METADATA anchors=%d", len(meta.Detector.Anchors))
+		if d := meta.Detector.Decoding; d != nil {
+			fmt.Printf(" boxes=%d classes=%d coords=%d expBox=%t sigmoid=%t",
+				d.NumBoxes, d.NumClasses, d.NumCoords, d.ApplyExponentialOnBoxSize, d.SigmoidScore)
+		}
+		fmt.Println()
+	}
 }
 
 // printTensorMetaDetails appends content properties (image, bounding box, or

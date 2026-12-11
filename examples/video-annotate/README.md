@@ -37,7 +37,7 @@ Binding `pipeline.New(runner, pipeline.Image(...), pipeline.SSD(...))` resolves 
 3. **Embedded label resolution:** When `-labels` is empty (`""`), `pipeline.LabelsFile(cfg.labels)` falls back to `labelmap.txt` extracted from `"TFLITE_METADATA"`.
 4. **Automatic unletterboxing:** Pairing `pipeline.Image(pipeline.Resize(vision.ResizeLetterbox), ...)` with `pipeline.SSD(...)` maps every surviving detection back into normalized `[0, 1]` source-frame coordinates before [draw.go](./draw.go) paints overlays.
 
-Any 3- or 4-output TFLite SSD model (such as metadata-embedded SSD MobileNet or EfficientDet-Lite) runs through the same pipeline without code changes.
+Any 2-output MediaPipe anchor-based detector (with embedded `DETECTOR_METADATA`, such as Hugging Face `litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0`) or 3-/4-output TFLite SSD model runs through the same pipeline without code changes.
 
 ## Run the example
 
@@ -101,7 +101,7 @@ Pass flags after `go run ./examples/video-annotate` to adjust frame dimensions, 
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-model` | `""` (required) | Path to a 3- or 4-output TFLite SSD object detection `.tflite` model. |
+| `-model` | `""` (required) | Path to a 2-output MediaPipe (`DETECTOR_METADATA`) or 3-/4-output TFLite SSD object detection `.tflite` model. |
 | `-width` | `640` | Input and output raw frame width in pixels. |
 | `-height` | `360` | Input and output raw frame height in pixels. |
 | `-labels` | `""` | Optional newline-separated class label file; falls back to embedded model labels when present. |

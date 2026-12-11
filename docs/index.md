@@ -96,7 +96,7 @@ Write idiomatic Go for local on-device inference. Stage the LiteRT runtime with 
 
     libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
     if err != nil { log.Fatal(err) }
-    modelPath, err := modelfetch.Fetch(ctx, "owner/repo/efficientdet_lite0.tflite")
+    modelPath, err := modelfetch.Fetch(ctx, "litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/efficientdet_lite0_int8.tflite")
     if err != nil { log.Fatal(err) }
 
     eng, err := litert.Open(ctx, modelPath, litert.WithLibDir(libDir))

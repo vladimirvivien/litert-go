@@ -8,7 +8,7 @@ The program connects `pkg/vision`, `pkg/litert`, and `pkg/pipeline`:
 
 - `vision.DecodeBytes` to decode PNG or JPEG bytes
 - `pipeline.Image(pipeline.Resize(vision.ResizeLetterbox), pipeline.PadColor(...))` to letterbox frames directly into mapped native input memory while tracking per-run `LetterboxInfo`
-- `pipeline.SSD(pipeline.Threshold(...), pipeline.NMS(...), pipeline.LabelsFile(...))` to decode SSD boxes (honoring `BoundingBoxProperties`), filter confidence scores, apply `tensor.NMS`, restore source-image box coordinates via `vision.UnletterboxBox`, and resolve external or embedded labels automatically
+- `pipeline.SSD(pipeline.Threshold(...), pipeline.NMS(...), pipeline.LabelsFile(...))` to decode 2-output MediaPipe anchor-based models (`DETECTOR_METADATA`) and 3- or 4-output TFLite SSD models (honoring `BoundingBoxProperties`), filter confidence scores, apply `tensor.NMS`, restore source-image box coordinates via `vision.UnletterboxBox`, and resolve external or embedded labels automatically
 
 ## Prerequisites
 
@@ -46,4 +46,4 @@ bicycle              score=0.784 box=[0.302, 0.411, 0.845, 0.918]
 
 ## Notes
 
-`detect-objects` supports 3- or 4-output TFLite SSD detection models (and reordered EfficientDet-Lite signatures inferred via tensor shapes and `TFLITE_METADATA`).
+`detect-objects` supports both 2-output MediaPipe anchor-based SSD models (with embedded `DETECTOR_METADATA`, such as Hugging Face `litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0` and `MediaPipe-ObjectDetector-SSD-MobileNet-V2`) and 3- or 4-output TFLite SSD detection models (including reordered EfficientDet-Lite signatures inferred via tensor shapes and `TFLITE_METADATA`).

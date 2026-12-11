@@ -48,7 +48,7 @@ func main() {
 // rgb24 frames from stdin to annotated rgba on stdout, and logs FPS to stderr.
 func run() error {
 	var cfg config
-	flag.StringVar(&cfg.modelPath, "model", "", "path to 3- or 4-output TFLite SSD object detection model")
+	flag.StringVar(&cfg.modelPath, "model", "", "path to 2-, 3-, or 4-output SSD object detection model")
 	flag.IntVar(&cfg.width, "width", 640, "input/output raw frame width in pixels")
 	flag.IntVar(&cfg.height, "height", 360, "input/output raw frame height in pixels")
 	flag.StringVar(&cfg.labels, "labels", "", "optional path to newline-separated label file")
