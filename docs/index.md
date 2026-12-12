@@ -154,25 +154,33 @@ Write idiomatic Go for local on-device inference. Stage the LiteRT runtime with 
 === "Vector Embeddings"
 
     ```go
-    //go:embed models/embedder.tflite
-    var modelBytes []byte
-
     libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)
     if err != nil { log.Fatal(err) }
+    modelPath, err := modelfetch.Fetch(ctx, "litert-community/MediaPipe-ImageEmbedder-MobileNet-V3-Small/mobilenet_v3_small.tflite")
+    if err != nil { log.Fatal(err) }
 
-    eng, err := litert.OpenBytes(ctx, modelBytes, litert.WithLibDir(libDir))
+    eng, err := litert.Open(ctx, modelPath, litert.WithLibDir(libDir))
     if err != nil { log.Fatal(err) }
     defer func() { _ = eng.Close() }()
 
-    embed, err := pipeline.New(eng,
-        pipeline.Vector[float32](),
+    runner, err := eng.NewRunner()
+    if err != nil { log.Fatal(err) }
+    defer func() { _ = runner.Close() }()
+
+    embed, err := pipeline.New(runner,
+        pipeline.Image(pipeline.Resize(vision.ResizeCenterCrop)),
         pipeline.Embedding(pipeline.L2Normalize()),
     )
     if err != nil { log.Fatal(err) }
 
-    embA, err := embed.Run(ctx, vecA)
+    rawA, _ := os.ReadFile("photo_a.jpg")
+    rawB, _ := os.ReadFile("photo_b.jpg")
+    imgA, _ := vision.DecodeBytes(rawA)
+    imgB, _ := vision.DecodeBytes(rawB)
+
+    embA, err := embed.Run(ctx, imgA)
     if err != nil { log.Fatal(err) }
-    embB, err := embed.Run(ctx, vecB)
+    embB, err := embed.Run(ctx, imgB)
     if err != nil { log.Fatal(err) }
 
     sim, err := tensor.CosineSimilarity(embA, embB)
@@ -180,7 +188,7 @@ Write idiomatic Go for local on-device inference. Stage the LiteRT runtime with 
     fmt.Printf("cosine similarity: %.4f\n", sim)
     ```
 
-    Full CLI programs: [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) · [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)
+    Full CLI programs: [`examples/embed-images/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-images/main.go) · [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) · [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)
 
 ---
 
@@ -293,7 +301,7 @@ Choose the path that matches where you want to start.
 
     ---
 
-    Browse 15 ready-to-run CLI programs spanning high-level pipelines, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
+    Browse 16 ready-to-run CLI programs spanning high-level pipelines, image similarity, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 

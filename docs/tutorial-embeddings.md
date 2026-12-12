@@ -1,6 +1,6 @@
 # Generate Embeddings & Similarity Search
 
-Load `.tflite` models into memory via `litert.OpenBytes`, bind a `pkg/pipeline` embedding pipeline onto a reusable `Runner` for L2-normalized vectors, and rank matches with cosine similarity. The complete runnable program lives in [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) (paired with the minimal pair-comparison example in [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)).
+Load `.tflite` models into memory via `litert.OpenBytes`, bind a `pkg/pipeline` embedding pipeline onto a reusable `Runner` for L2-normalized vectors, and rank matches with cosine similarity. The vector-search example lives in [`examples/embed-search/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-search/main.go) (paired with [`examples/embed/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)), and [`examples/embed-images/main.go`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-images/main.go) applies the same pipeline to real PNG/JPEG photos using MediaPipe MobileNetV3-Small.
 
 <div class="lrt-meta-bar">
   <span class="lrt-pill lrt-pill--cyan">~8 min</span>
@@ -181,6 +181,12 @@ go run ./examples/embed -model testdata/simple_l2_norm.tflite
 
 ```text
 Embedding dim=768, CosineSimilarity(A, B) = 0.659991
+```
+
+Or compare real PNG/JPEG photos using MediaPipe MobileNetV3-Small with [`examples/embed-images`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed-images/main.go):
+
+```bash
+go run ./examples/embed-images -query path/to/query.jpg path/to/photo1.jpg path/to/photo2.jpg
 ```
 
 ## Next Steps

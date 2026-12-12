@@ -150,6 +150,7 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 | [`examples/detect-objects`](./examples/detect-objects/README.md) | Letterboxed `pipeline.SSD` object detection with NMS, `BoundingBoxProperties`, and auto-unletterboxing |
 | [`examples/video-annotate`](./examples/video-annotate/README.md) | Filters `stdin` `rgb24` frames with `pipeline.New(runner, ...)` SSD detection + Go box overlays to `stdout` `rgba` |
 | [`examples/classify-audio`](./examples/classify-audio/README.md) | Decodes WAV audio and runs `pipeline.Audio(..., pipeline.AutoMel())` + `pipeline.Scores(...)` |
+| [`examples/embed-images`](./examples/embed-images/README.md) | Extracts L2-normalized image embeddings with MediaPipe MobileNetV3-Small (`pipeline.Image` + `pipeline.Embedding`) and ranks similar images |
 | [`examples/embed-search`](./examples/embed-search/README.md) | Loads model bytes with `OpenBytes`, binds `Runner` to `pipeline.Vector` + `pipeline.Embedding`, and ranks candidates |
 
 ### Lower-Level Runtime, Zero-Copy & Multi-Tensor Examples
@@ -193,7 +194,7 @@ LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
 * [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 15 CLI programs and committed `.tflite` test fixtures
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 16 CLI programs and committed `.tflite` test fixtures
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License

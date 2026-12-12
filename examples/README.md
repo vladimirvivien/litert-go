@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Fifteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1+`.
+Sixteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1+`.
 
 ## Running examples
 
@@ -39,6 +39,7 @@ These domain programs use `pipeline.New(...)` over `*litert.Engine` or `*litert.
 | [detect-objects](./detect-objects/README.md) | `pipeline.New`, `pipeline.Image(Resize(ResizeLetterbox))`, `pipeline.SSD(Threshold, NMS, LabelsFile)` | [main.go](./detect-objects/main.go) |
 | [video-annotate](./video-annotate/README.md) | `stdin` `rgb24` -> `stdout` `rgba` filter, `eng.NewRunner()`, `pipeline.New(runner, Image, SSD)`, box overlay | [main.go](./video-annotate/main.go) |
 | [classify-audio](./classify-audio/README.md) | `audio.DecodeWAVBytes`, `pipeline.Audio(SampleRate, AutoMel)`, `pipeline.Scores(TopK, ScoreSoftmax)` | [main.go](./classify-audio/main.go) |
+| [embed-images](./embed-images/README.md) | `modelfetch.Fetch`, `eng.NewRunner()`, `pipeline.New(runner, Image(ResizeCenterCrop), Embedding(L2Normalize()))`, `CosineSimilarity` | [main.go](./embed-images/main.go) |
 | [embed-search](./embed-search/README.md) | `litert.OpenBytes`, `eng.NewRunner()`, `pipeline.New(runner, Vector[float32](), Embedding(L2Normalize()))`, `CosineSimilarity` | [main.go](./embed-search/main.go) |
 
 ## Lower-Level Runtime & Custom Multi-Tensor Examples (`pkg/litert`)
