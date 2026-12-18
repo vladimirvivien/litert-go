@@ -1,4 +1,4 @@
-// Package litert provides Go bindings for the LiteRT 2.4.1 CompiledModel
+// Package litert provides Go bindings for the LiteRT 2.5.0+ CompiledModel
 // runtime, targeting general-purpose on-device .tflite inference.
 package litert
 
@@ -11,7 +11,7 @@ import (
 // Status represents a LiteRtStatus code returned by the LiteRT C runtime.
 type Status int32
 
-// Status codes defined in litert/c/litert_common.h (2.4.1).
+// Status codes defined in litert/c/litert_common.h (2.5.0).
 const (
 	StatusOk                             Status = 0
 	StatusErrorInvalidArgument           Status = 1

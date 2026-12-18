@@ -16,7 +16,7 @@ func TestLayoutCodec(t *testing.T) {
 	if len(raw) != RankedTensorTypeSize {
 		t.Fatalf("len(raw) = %d, want %d", len(raw), RankedTensorTypeSize)
 	}
-	// Verify fixed 2.4.1 offsets: elem@0, header@4, dims@8.
+	// Verify fixed LiteRT 2.5.0+ offsets: elem@0, header@4, dims@8.
 	if got := int32(binary.LittleEndian.Uint32(raw[0:4])); got != 1 {
 		t.Fatalf("element_type = %d, want 1", got)
 	}

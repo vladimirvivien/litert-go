@@ -12,7 +12,7 @@ Common runtime, build, and accelerator errors with their causes and resolutions.
 
 **Fix.** Choose one approach:
 
-* Stage libraries programmatically at startup via `libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.4.1"` or a custom HTTP(S) URL) and pass `litert.WithLibDir(libDir)` to `litert.Open` / `litert.OpenBytes`.
+* Stage libraries programmatically at startup via `libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.5.0"` or a custom HTTP(S) URL) and pass `litert.WithLibDir(libDir)` to `litert.Open` / `litert.OpenBytes`.
 * Download libraries manually via `go run ./examples/libfetch -dir .cache/litert-latest -version latest` and export `LITERT_LIB` or pass `litert.WithLibDir(...)`.
 
 ---
@@ -86,7 +86,7 @@ When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict
 
 **Cause.** Windows WebGPU / Direct3D 12 delegation requires `dxcompiler.dll`, `dxil.dll`, and `libLiteRtWebGpuAccelerator.dll` in the same directory as `libLiteRt.dll`.
 
-**Fix.** Fetch libraries with `pkg/libfetch` (which downloads and SHA-256 verifies DXC DLLs automatically on `windows_x86_64` when `WithIncludeDXC` is left at its default `true`), or verify all four DLLs sit together inside `LITERT_LIB`.
+**Fix.** Fetch libraries with `pkg/libfetch` (which downloads and SHA-256 verifies DXC DLLs automatically on `windows_x86_64` when `WithGPUSupport` and `WithIncludeDXC` are left at their default `true`), or verify all four DLLs sit together inside `LITERT_LIB`.
 
 ---
 
@@ -94,7 +94,7 @@ When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict
 
 **Symptom.** Running waveform audio models that embed `COMPLEX64` or `RFFT2D` operations (such as `yamnet.tflite`) with `AccelGPU` aborts inside the WebGPU accelerator plugin.
 
-**Cause.** LiteRT `2.4.1` WebGPU partial delegation does not support graphs containing `COMPLEX64` / `RFFT2D` kernels.
+**Cause.** LiteRT `2.5.0+` WebGPU partial delegation does not support graphs containing `COMPLEX64` / `RFFT2D` kernels.
 
 **Fix.** Configure those models with `litert.WithAccelerator(litert.AccelCPU)` or compute STFT log-mel features in Go via `pipeline.Audio(..., pipeline.AutoMel())` / `pipeline.MelConfig(...)` (or directly with `pkg/audio`) before inference.
 
@@ -124,9 +124,9 @@ When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict
 
 **Symptom.** A runtime call returns an error wrapping `litert.ErrMissingSymbol`.
 
-**Cause.** The shared library loaded from `LITERT_LIB` is older than LiteRT `2.4.1` or built without a required `LiteRt*` symbol.
+**Cause.** The shared library loaded from `LITERT_LIB` is older than LiteRT `2.5.0` or built without a required `LiteRt*` symbol.
 
-**Fix.** Check `litert.RuntimeABIVersion()` and fetch or stage LiteRT `2.4.1+` shared libraries using `examples/libfetch`.
+**Fix.** Check `litert.RuntimeABIVersion()` and fetch or stage LiteRT `2.5.0+` shared libraries using `examples/libfetch`.
 
 ---
 

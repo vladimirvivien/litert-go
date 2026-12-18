@@ -78,19 +78,19 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Cache LiteRT 2.4.1 prebuilts
+      - name: Cache LiteRT 2.5.0 prebuilts
         uses: actions/cache@v6
         with:
-          path: .cache/litert-2.4.1
-          key: litert-2.4.1-${{ runner.os }}-${{ runner.arch }}-v1
+          path: .cache/litert-2.5.0
+          key: litert-2.5.0-${{ runner.os }}-${{ runner.arch }}-v1
 
-      - name: Download LiteRT 2.4.1 prebuilts
-        run: go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+      - name: Download LiteRT 2.5.0 prebuilts
+        run: go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0
 
       - name: Run live LiteRT runtime integration tests
         env:
-          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.4.1
-        run: go test -race -v ./pkg/litert/... ./pkg/pipeline/...
+          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.5.0
+        run: go test -tags litertprofile -race -v ./pkg/litert/... ./pkg/pipeline/...
 
   e2e:
     name: end-to-end (${{ matrix.os }})
@@ -110,23 +110,23 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Cache LiteRT 2.4.1 prebuilts
+      - name: Cache LiteRT 2.5.0 prebuilts
         uses: actions/cache@v6
         with:
-          path: .cache/litert-2.4.1
-          key: litert-2.4.1-${{ runner.os }}-${{ runner.arch }}-v1
+          path: .cache/litert-2.5.0
+          key: litert-2.5.0-${{ runner.os }}-${{ runner.arch }}-v1
 
-      - name: Download LiteRT 2.4.1 prebuilts
-        run: go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+      - name: Download LiteRT 2.5.0 prebuilts
+        run: go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0
 
       - name: Run end-to-end verification suite
         env:
-          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.4.1
+          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.5.0
           LITERT_E2E: "1"
         run: go test -tags litertprofile -race -v -count=1 ./tests/e2e/...
 
       - name: Run extended battery suite
         env:
-          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.4.1
+          LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.5.0
           LITERT_BATTERY: "1"
         run: go test -tags litertprofile -race -v -count=1 ./tests/battery/...

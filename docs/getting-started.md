@@ -1,6 +1,6 @@
 # Getting Started with litert-go
 
-`litert-go` brings Google's [LiteRT](https://ai.google.dev/edge/litert) `2.4.1+` ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge and desktop platforms—directly into Go programs. `litert.Open` loads local `.tflite` files and runtime libraries strictly offline; stage runtime libraries programmatically with `pkg/libfetch` and `.tflite` models with `pkg/modelfetch`, or point to pre-staged paths on disk.
+`litert-go` brings Google's [LiteRT](https://ai.google.dev/edge/litert) `2.5.0+` ([GitHub](https://github.com/google-ai-edge/LiteRT))—Google's on-device runtime for high-performance ML deployment on edge and desktop platforms—directly into Go programs. `litert.Open` loads local `.tflite` files and runtime libraries strictly offline; stage runtime libraries programmatically with `pkg/libfetch` and `.tflite` models with `pkg/modelfetch`, or point to pre-staged paths on disk.
 
 !!! tip "Looking for image, video, or audio walkthroughs?"
 
@@ -23,7 +23,7 @@ Build portable binaries with standard `go build` (`CGO_ENABLED=0`); `litert-go` 
 
 ## 2. Method 1: Programmatic Runtime & Model Staging (`libfetch` & `modelfetch`)
 
-Stage the LiteRT runtime explicitly with `libfetch.Fetch(ctx, target, opts...)`—passing `libfetch.LatestVersion` (`"latest"`), a pinned release such as `"2.4.1"`, or a custom HTTP(S) archive/library URL—and stage remote `.tflite` models with `modelfetch.Fetch(ctx, ref, opts...)` using a Hugging Face path (`owner/repo/model.tflite`) or any HTTP(S) URL. Both cache downloads locally and fall back deterministically to the local cache when offline, failing fast if the requested artifact is not cached.
+Stage the LiteRT runtime explicitly with `libfetch.Fetch(ctx, target, opts...)`—passing `libfetch.LatestVersion` (`"latest"`), a pinned release such as `"2.5.0"`, or a custom HTTP(S) archive/library URL—and stage remote `.tflite` models with `modelfetch.Fetch(ctx, ref, opts...)` using a Hugging Face path (`owner/repo/model.tflite`) or any HTTP(S) URL. GCS fetches stage the core runtime and GPU accelerators by default; pass `libfetch.WithGPUSupport(false)` for the core runtime only or repeatable `libfetch.WithVendor(...)` options to add vendor NPU plugins. Both cache downloads locally and fall back deterministically to the local cache when offline, failing fast if the requested artifact is not cached.
 
 ### Example Programs
 
@@ -220,7 +220,7 @@ In code, call `litert.WithLibDir(dir)` to override `LITERT_LIB`:
 
 ```go
 eng, err := litert.Open(ctx, "model.tflite",
-	litert.WithLibDir("/opt/litert/2.4.1"),
+	litert.WithLibDir("/opt/litert/2.5.0"),
 	litert.WithAccelerator(litert.AccelCPU),
 )
 ```
@@ -229,7 +229,7 @@ eng, err := litert.Open(ctx, "model.tflite",
 
 ## 4. Supported Desktop & Edge Platforms
 
-`pkg/libfetch` resolves prebuilt LiteRT (`2.4.1+`) shared libraries automatically for these desktop and edge targets:
+`pkg/libfetch` resolves prebuilt LiteRT (`2.5.0+`) shared libraries automatically for these desktop and edge targets:
 
 | `GOOS/GOARCH` | Bucket Platform | Shared Library | Notes |
 |---|---|---|---|
@@ -238,6 +238,8 @@ eng, err := litert.Open(ctx, "model.tflite",
 | `darwin/arm64` | `macos_arm64` | `libLiteRt.dylib` | Apple Silicon macOS |
 | `windows/amd64` | `windows_x86_64` | `libLiteRt.dll` | Also fetches `dxcompiler.dll` and `dxil.dll` for WebGPU/D3D12 |
 | `windows/arm64` | `windows_arm64` | `libLiteRt.dll` | Windows on ARM64 |
+
+By default, `libfetch.Fetch` stages core and GPU libraries only; vendor NPU plugins are opt-in via repeatable `WithVendor(...)` options (see [Accelerators & Performance](accelerators-and-performance.md)).
 
 ---
 

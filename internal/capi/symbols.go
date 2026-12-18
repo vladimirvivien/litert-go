@@ -2,7 +2,7 @@ package capi
 
 import "github.com/jupiterrider/ffi"
 
-// Symbols holds lazily resolved LiteRT 2.4.1 C API entry points.
+// Symbols holds lazily resolved LiteRT 2.5.0+ C API entry points.
 type Symbols struct {
 	// Runtime
 	GetRuntimeAbiVersion *LazyFun
@@ -123,7 +123,7 @@ func NewLibrarySymbols(lib ffi.Lib) *Symbols {
 	return NewSymbols(lib.Prep)
 }
 
-// NewSymbols binds every LiteRT 2.4.1 C API function against prep.
+// NewSymbols binds every LiteRT 2.5.0+ C API function against prep.
 func NewSymbols(prep PrepFunc) *Symbols {
 	fn := func(name string, ret *ffi.Type, args ...*ffi.Type) *LazyFun {
 		return NewLazyFun(prep, name, ret, args...)

@@ -18,7 +18,7 @@ var (
 )
 
 // Init loads the LiteRT shared library from dir (or LITERT_LIB when dir is
-// empty) and resolves the LiteRT 2.4.1 C API symbol table. Calling Init more
+// empty) and resolves the LiteRT 2.5.0+ C API symbol table. Calling Init more
 // than once in the same process is idempotent.
 func Init(dir string) error {
 	_, err := ensureInit(dir)

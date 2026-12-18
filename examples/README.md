@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Sixteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.4.1+`.
+Sixteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.5.0+`.
 
 ## Running examples
 
@@ -61,7 +61,7 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
-| [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `LatestVersion`, `WithDir`, `WithPlatform`, `WithSHA256`, `WithLogf` | [main.go](./libfetch/main.go) |
+| [libfetch](./libfetch/README.md) | `libfetch.Fetch`, `LatestVersion`, `WithGPUSupport`, `WithVendor`, `WithDir`, `WithPlatform`, `WithSHA256`, `WithLogf` | [main.go](./libfetch/main.go) |
 | [modelfetch](./modelfetch/README.md) | `modelfetch.Fetch`, `WithDir`, `WithFilename`, `WithSHA256`, `WithAuthToken`, `WithProgress` | [main.go](./modelfetch/main.go) |
 
 ## Included test fixtures

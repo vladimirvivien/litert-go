@@ -555,10 +555,10 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 		switch r.URL.Path {
 		case "/storage/v1/b/litert/o":
 			items := []bucketObject{
-				{Name: "binaries/2.4.1/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(wantSum[:])},
+				{Name: "binaries/2.5.0/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(wantSum[:])},
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
-		case "/binaries/2.4.1/linux_x86_64/libLiteRt.so":
+		case "/binaries/2.5.0/linux_x86_64/libLiteRt.so":
 			_, _ = w.Write([]byte("corrupted-payload"))
 		default:
 			http.NotFound(w, r)
@@ -567,7 +567,7 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 	defer srv.Close()
 
 	dstDir := t.TempDir()
-	_, err := Fetch(context.Background(), "2.4.1",
+	_, err := Fetch(context.Background(), "2.5.0",
 		WithPlatform("linux_x86_64"),
 		WithDir(dstDir),
 		WithHTTPClient(srv.Client()),
@@ -590,11 +590,11 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 		switch r.URL.Path {
 		case "/storage/v1/b/litert/o":
 			items := []bucketObject{
-				{Name: `binaries/2.4.1/linux_x86_64/..\libLiteRtEvil.so`, MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
-				{Name: "binaries/2.4.1/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
+				{Name: `binaries/2.5.0/linux_x86_64/..\libLiteRtEvil.so`, MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
+				{Name: "binaries/2.5.0/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(goodSum[:])},
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
-		case "/binaries/2.4.1/linux_x86_64/libLiteRt.so":
+		case "/binaries/2.5.0/linux_x86_64/libLiteRt.so":
 			_, _ = w.Write(goodBytes)
 		default:
 			http.NotFound(w, r)
@@ -603,7 +603,7 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 	defer srv2.Close()
 
 	safeDir := t.TempDir()
-	if _, fetchErr := Fetch(context.Background(), "2.4.1",
+	if _, fetchErr := Fetch(context.Background(), "2.5.0",
 		WithPlatform("linux_x86_64"),
 		WithDir(safeDir),
 		WithLogf(nil),
@@ -621,7 +621,7 @@ func TestFetchMD5MismatchAndCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = Fetch(ctx, "2.4.1",
+	_, err = Fetch(ctx, "2.5.0",
 		WithPlatform("linux_x86_64"),
 		WithDir(dstDir),
 		WithHTTPClient(srv.Client()),
@@ -643,10 +643,10 @@ func TestFetchConcurrentSafety(t *testing.T) {
 		switch r.URL.Path {
 		case "/storage/v1/b/litert/o":
 			items := []bucketObject{
-				{Name: "binaries/2.4.1/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(libSum[:])},
+				{Name: "binaries/2.5.0/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(libSum[:])},
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
-		case "/binaries/2.4.1/linux_x86_64/libLiteRt.so":
+		case "/binaries/2.5.0/linux_x86_64/libLiteRt.so":
 			_, _ = w.Write(libBytes)
 		}
 	}))
@@ -657,7 +657,7 @@ func TestFetchConcurrentSafety(t *testing.T) {
 	errs := make(chan error, 6)
 	for range 6 {
 		wg.Go(func() {
-			_, err := Fetch(context.Background(), "2.4.1",
+			_, err := Fetch(context.Background(), "2.5.0",
 				WithPlatform("linux_x86_64"),
 				WithDir(dstDir),
 				WithHTTPClient(srv.Client()),

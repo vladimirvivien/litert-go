@@ -47,11 +47,16 @@ Configure `litert.WithCPUOptions(litert.CPUOptions{...})`:
 | Field | Type | Effect |
 |---|---|---|
 | `KernelMode` | `CPUKernelMode` | `KernelDelegate` (`"delegate"`), `KernelBuiltin` (`"builtin"`), or `KernelReference` (`"reference"`). |
+| `EnableYNNPACK` | `*bool` | Enables the YNNPACK CPU backend where supported. |
 | `NumThreads` | `int` | Worker thread count for XNNPACK execution. |
 | `Flags` | `*uint32` | Raw XNNPACK delegate option bitmask. |
 | `HintSingleDelegate` | `*bool` | Hints that the entire graph targets a single delegate. |
 | `WeightCachePath` | `string` | File path for XNNPACK packed weight caching. |
 | `WeightCacheFileDesc` | `*int` | Open file descriptor for XNNPACK packed weight caching (mutually exclusive with `WeightCachePath`). |
+| `YNNPACKStaticShape` | `*bool` | Enables YNNPACK static-shape optimizations. |
+| `YNNPACKFastMath` | `*bool` | Permits faster approximate math kernels in YNNPACK. |
+| `YNNPACKConsistentArithmetic` | `*bool` | Enables consistent arithmetic rounding behavior in YNNPACK. |
+| `YNNPACKNoExcessPrecision` | `*bool` | Avoids excess intermediate floating-point precision in YNNPACK. |
 
 ---
 
@@ -62,7 +67,7 @@ Configure `litert.WithGPUOptions(litert.GPUOptions{...})` using pointer helpers 
 | Field | Type | Effect |
 |---|---|---|
 | `Backend` | `*GPUBackend` | `GPUBackendAutomatic`, `GPUBackendOpenCL`, `GPUBackendWebGPU`, or `GPUBackendOpenGL`. |
-| `Precision` | `*GPUPrecision` | `GPUPrecisionDefault`, `GPUPrecisionFP16`, or `GPUPrecisionFP32`. |
+| `Precision` | `*GPUPrecision` | `GPUPrecisionDefault`, `GPUPrecisionFP16`, `GPUPrecisionFP32`, or `GPUPrecisionFP16WithFP32Accum`. |
 | `Priority` | `*GPUPriority` | `GPUPriorityDefault`, `GPUPriorityLow`, `GPUPriorityNormal`, or `GPUPriorityHigh`. |
 | `WaitType` | `*GPUWaitType` | `GPUWaitDefault`, `GPUWaitPassive`, `GPUWaitActive`, or `GPUWaitDoNotWait`. |
 | `BufferStorageType` | `*GPUBufferStorageType` | `GPUStorageDefault`, `GPUStorageBuffer`, or `GPUStorageTexture2D`. |
@@ -71,11 +76,19 @@ Configure `litert.WithGPUOptions(litert.GPUOptions{...})` using pointer helpers 
 | `SerializeProgramCache` | `*bool` | Persists compiled GPU shader programs to disk across runs. |
 | `CacheCompiledProgramsOnly` | `*bool` | Serializes compiled shaders without packed weights. |
 | `ExternalTensorsMode` | `*bool` | Enables zero-copy external tensor sharing for matched tensor names (`ExternalTensorPatterns`). |
+| `BufferStorageTensorPatterns` | `[]string` | Tensor name patterns forced to use buffer storage. |
 | `PreferredDeviceSubstr` | `string` | Substring matching preferred GPU adapter name. |
 | `UseMetalArgumentBuffers` | `*bool` | Enables Metal argument buffers on Apple Silicon. |
+| `EnableMetalResidencySet` | `*bool` | Enables Metal residency sets on Apple Silicon (also usable via `WithRunOptions`). |
 | `NumThreadsToUpload` / `NumThreadsToCompile` | `*int` | Thread counts for GPU weight upload and shader compilation. |
 | `ConvertWeightsOnGPU` / `WaitForWeightsConversion` | `*bool` | Controls GPU-side weight layout conversion. |
 | `ProgramCacheFD` / `WeightCacheFD` | `*int` | File descriptors for pre-opened GPU program and weight caches. |
+| `UseIRModel` | `*bool` | Uses the IR model lowering path inside the GPU delegate. |
+| `EnableFastTuning` | `*bool` | Enables faster GPU kernel tuning during initialization. |
+| `EnableOpProfiling` / `EnableOpProfilingDetailedReport` | `*bool` | Enables per-operator GPU profiling and detailed profiling reports. |
+| `DebugDelegatePartition` | `*bool` | Enables delegate partition debugging diagnostics. |
+| `DebugFirstDelegateNodeIndex` / `DebugLastDelegateNodeIndex` | `*int` | Inclusive node index range (`0 <= first <= last`) restricting GPU delegation for debugging. |
+| `PartitionOnly` | `*bool` | Performs GPU partitioning only without full kernel compilation (dry-run). |
 
 ---
 
@@ -87,14 +100,49 @@ Configure general compilation behavior with `litert.WithRuntimeOptions(litert.Ru
 * `ErrorReporterMode` (`*ErrorReporterMode`) — `ErrorReporterNone`, `ErrorReporterStderr`, or `ErrorReporterBuffer` (read buffered errors via `CompiledModel.Errors()`).
 * `CompressQuantizationZeroPoints` (`*bool`) — optimizes per-channel zero-point storage.
 * `DisableDelegateClustering` (`*bool`) — disables delegate graph clustering for debugging.
+* `SelectedSignatures` (`[]string`) — restricts compilation to the specified non-empty, unique signature keys (`selected_signature_keys`).
 
-Pass `litert.WithCacheDir(dir)` to enable the `Environment` compiler cache (`EnvCompilerCacheDir`).
+Environment directory helpers for caching and vendor NPU plugin discovery:
+
+* `litert.WithCacheDir(dir)` — sets `EnvCompilerCacheDir` for compiled runtime caches.
+* `litert.WithDispatchLibraryDir(dir)` — sets `EnvDispatchLibraryDir` for vendor NPU dispatch library discovery.
+* `litert.WithCompilerPluginLibraryDir(dir)` — sets `EnvCompilerPluginLibraryDir` for vendor NPU compiler plugin discovery.
+
+---
+
+## Compiler Options (`CompilerOptions`)
+
+Configure compiler-plugin partitioning and shape specialization with `litert.WithCompilerOptions(litert.CompilerOptions{...})` (or `opts.AddCompilerOptions(...)` on the low-level API):
+
+```go
+eng, err := litert.Open(ctx, "model.tflite",
+	litert.WithCompilerOptions(litert.CompilerOptions{
+		PartitionStrategy:        new(litert.PartitionStrategyAcyclic),
+		MaxPartitions:            new(4),
+		RejectPartialCompilation: new(true),
+	}),
+)
+```
+
+| Field | Type | Effect |
+|---|---|---|
+| `PartitionStrategy` | `*PartitionStrategy` | `PartitionStrategyDefault`, `PartitionStrategyWeaklyConnected`, or `PartitionStrategyAcyclic`. |
+| `MaxPartitions` | `*int` | Maximum number of delegated partitions (`>= 0`). |
+| `RejectPartialCompilation` | `*bool` | Fails compilation if any graph node falls back outside the compiler plugin. |
+| `PositionalInputShapes` | `[]PositionalInputShape` | Overrides positional input shapes per signature (`Signature`, `Dims`, allowing `-1` for dynamic dimensions). |
+| `TensorInputShapes` | `[]NamedInputShape` | Overrides named tensor input shapes (`Signature`, `Name`, `Dims`, allowing `-1`). |
+| `SignatureInputShapes` | `[]NamedInputShape` | Overrides named signature input shapes (`Signature`, `Name`, `Dims`, allowing `-1`). |
+| `ShapeSpecializations` | `[]ShapeSpecialization` | Instantiates `SourceSignature` as `NewSignature` with `InputName` fixed to positive `Dims`. |
+
+String tokens reject quotes, apostrophes, backslashes, newlines, carriage returns, and NUL bytes (and `@` in signature keys).
 
 ---
 
 ## Verified Runtime & Model Provisioning (`pkg/libfetch` & `pkg/modelfetch`)
 
-`pkg/libfetch` downloads LiteRT shared libraries (`libLiteRt`, accelerator libraries, and on `windows/amd64`, DirectX Shader Compiler `dxcompiler.dll` + `dxil.dll`) atomically with streaming MD5/SHA-256 verification. Callers specify the target explicitly: `libfetch.LatestVersion` (`"latest"`), a pinned Google Cloud Storage release (such as `"2.4.1"`), or a full HTTP(S) URL to an archive (`.zip`, `.tar.gz`, `.tgz`) or shared library (`.so`, `.dylib`, `.dll`):
+`pkg/libfetch` downloads LiteRT shared libraries (`libLiteRt`, accelerator libraries, and on `windows/amd64`, DirectX Shader Compiler `dxcompiler.dll` + `dxil.dll`) atomically with streaming MD5/SHA-256 verification. Callers specify the target explicitly: `libfetch.LatestVersion` (`"latest"`), a pinned Google Cloud Storage release (such as `"2.5.0"`), or a full HTTP(S) URL to an archive (`.zip`, `.tar.gz`, `.tgz`) or shared library (`.so`, `.dylib`, `.dll`).
+
+By default, GCS release downloads stage the **core runtime and GPU accelerators** only (skipping optional vendor NPU plugins). Pass `libfetch.WithGPUSupport(false)` to stage only the core runtime (~7–10 MB, also skipping Windows DXC DLLs), or pass repeatable `libfetch.WithVendor(v)` options to opt into vendor NPU plugins (`VendorAppleCoreAI`, `VendorIntelOpenVINO`, `VendorQualcomm`, `VendorNvidia`, `VendorMediaTek`, `VendorGoogleTensor`, `VendorAll`). `WithVendor` fails fast if the requested vendor has no binaries for the target platform and cannot be combined with custom HTTP(S) URLs.
 
 ```go
 libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion,
@@ -103,14 +151,22 @@ libDir, err := libfetch.Fetch(ctx, libfetch.LatestVersion,
 		log.Printf(format, args...)
 	}),
 )
+
+// Core runtime only (CPU-only, no GPU or DXC downloads).
+cpuOnlyDir, err := libfetch.Fetch(ctx, "2.5.0", libfetch.WithGPUSupport(false))
+
+// Core + GPU + opt-in vendor NPU plugin.
+npuDir, err := libfetch.Fetch(ctx, "2.5.0", libfetch.WithVendor(libfetch.VendorIntelOpenVINO))
 ```
 
 | Helper / Option (`pkg/libfetch`) | Effect |
 |---|---|
-| `libfetch.Fetch(ctx, versionOrURL, opts...)` | Downloads and verifies libraries for an explicit GCS release (`"latest"`, `"2.4.1"`) or custom HTTP(S) URL; falls back deterministically to the local cache when GCS is unreachable and the requested target is already staged. |
+| `libfetch.Fetch(ctx, versionOrURL, opts...)` | Downloads and verifies libraries for an explicit GCS release (`"latest"`, `"2.5.0"`) or custom HTTP(S) URL; falls back deterministically to the local cache when GCS is unreachable and the requested target and tiers are already staged. |
 | `libfetch.LatestVersion` | `"latest"` (Google's rolling GCS release prefix). |
 | `libfetch.DefaultDirFor(ver, plat)` / `DefaultDirForURL(url, plat)` | Resolves default user cache paths (`<UserCacheDir>/litert-go/lib/<ver>/<plat>` or `.../url/<hash>/<plat>`). |
 | `libfetch.Platform()` / `PlatformFor(goos, goarch)` | Maps OS/arch pairs to LiteRT bucket names (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`, `android_arm64`). |
+| `libfetch.WithGPUSupport(enabled)` | Toggles GPU accelerator downloads (default `true`; `false` stages core runtime only and skips Windows DXC DLLs). |
+| `libfetch.WithVendor(v)` / `ParseVendor(name)` | Repeatable opt-in vendor NPU plugin selector (`VendorAppleCoreAI`, `VendorIntelOpenVINO`, `VendorQualcomm`, `VendorNvidia`, `VendorMediaTek`, `VendorGoogleTensor`, `VendorAll`). |
 | `libfetch.WithDir`, `WithPlatform`, `WithSHA256` | Override output path, target bucket platform, or expected SHA-256 digest (for custom HTTP(S) URLs). |
 | `libfetch.WithHTTPClient`, `WithLogf`, `WithIncludeDXC` | Inject custom `*http.Client`, progress logger, or toggle Windows DXC DLL downloads. |
 
@@ -176,12 +232,12 @@ Run [`examples/benchmark`](https://github.com/vladimirvivien/litert-go/tree/main
 go run ./examples/benchmark -model path/to/mobilenet_v2.tflite -warmup 5 -iters 100 -threads 4 [-gpu]
 ```
 
-Run the Go microbenchmark suite and optional leak profiler against a staged LiteRT `2.4.1` runtime to measure `Runner.Run`, `Runner.RunWithOptions`, `RunnerPool`, `ViewRead`/`ViewWrite`, and compare `Managed` vs `HostBuffer` (`HostZeroCopy`) buffers:
+Run the Go microbenchmark suite and optional leak profiler against a staged LiteRT `2.5.0` runtime to measure `Runner.Run`, `Runner.RunWithOptions`, `RunnerPool`, `ViewRead`/`ViewWrite`, and compare `Managed` vs `HostBuffer` (`HostZeroCopy`) buffers:
 
 ```bash
-go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -tags litertprofile -race ./...
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/... ./pkg/pipeline/...
+go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0
+LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -tags litertprofile -race ./...
+LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -run='^$' -bench=. -benchmem ./pkg/litert/... ./pkg/pipeline/...
 ```
 
 When sizing a concurrent `eng.NewRunnerPool(size)` for CPU execution, set `WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: k}))` such that `size * k <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.

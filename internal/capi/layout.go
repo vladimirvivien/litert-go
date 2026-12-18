@@ -7,7 +7,7 @@ import (
 	"unsafe"
 )
 
-// ABI constants matching LiteRT 2.4.1 headers across Linux, macOS, and Windows.
+// ABI constants matching LiteRT 2.5.0+ headers across Linux, macOS, and Windows.
 const (
 	// MaxRank is LITERT_TENSOR_MAX_RANK.
 	MaxRank = 8

@@ -9,7 +9,7 @@ hide:
 
 <div class="lrt-hero-badges">
   <span class="lrt-pill lrt-pill--cyan">Go 1.27+</span>
-  <span class="lrt-pill lrt-pill--emerald">LiteRT 2.4.1+</span>
+  <span class="lrt-pill lrt-pill--emerald">LiteRT 2.5.0+</span>
   <span class="lrt-pill lrt-pill--amber">Linux · macOS · Windows · ARM64</span>
   <span class="lrt-pill lrt-pill--violet">CPU · GPU · NPU</span>
 </div>
@@ -194,7 +194,7 @@ Write idiomatic Go for local on-device inference. Stage the LiteRT runtime with 
 
 ## Why litert-go?
 
-Build portable CLI tools, edge services, IoT appliances, and desktop media applications with local ML inference powered by LiteRT `2.4.1+`.
+Build portable CLI tools, edge services, IoT appliances, and desktop media applications with local ML inference powered by LiteRT `2.5.0+`.
 
 <div class="grid cards" markdown>
 
@@ -309,4 +309,4 @@ Choose the path that matches where you want to start.
 
 ---
 
-> Minimum runtime: **LiteRT 2.4.1+** ([LiteRT docs](https://ai.google.dev/edge/litert) · [GitHub](https://github.com/google-ai-edge/LiteRT)) · Licensed under **Apache-2.0** · Looking to run generative `.litertlm` LLMs in Go? See [litertlm-go](https://github.com/vladimirvivien/litertlm-go).
+> Minimum runtime: **LiteRT 2.5.0+** ([LiteRT docs](https://ai.google.dev/edge/litert) · [GitHub](https://github.com/google-ai-edge/LiteRT)) · Licensed under **Apache-2.0** · Looking to run generative `.litertlm` LLMs in Go? See [litertlm-go](https://github.com/vladimirvivien/litertlm-go).

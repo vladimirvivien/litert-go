@@ -307,7 +307,7 @@ func TestRealModelsAudioYAMNet(t *testing.T) {
 	}
 	mono := audio.PreparePCM(pcm, 16000)
 
-	// YAMNet embeds STFT/COMPLEX64/RFFT2D ops unsupported on LiteRT 2.4.1 partial WebGPU delegation.
+	// YAMNet embeds STFT/COMPLEX64/RFFT2D ops unsupported on LiteRT 2.5.0+ partial WebGPU delegation.
 	eng, openErr := litert.Open(ctx, modelPath,
 		litert.WithAccelerator(litert.AccelCPU),
 		litert.WithCPUOptions(litert.CPUOptions{NumThreads: 4}),

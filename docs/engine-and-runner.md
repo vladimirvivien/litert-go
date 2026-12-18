@@ -40,10 +40,13 @@ When using `litert.OpenBytes(ctx, modelBytes, opts...)`, LiteRT pins `modelBytes
 | `WithAccelerator(accel)` | Accelerator bitmask (`AccelCPU`, `AccelGPU`, `AccelNPU`, or `AccelGPU | AccelCPU`). Defaults to `AccelCPU`. |
 | `WithCPUOptions(cfg)` | Configures XNNPACK / CPU delegate options (`CPUOptions`). |
 | `WithGPUOptions(cfg)` | Configures GPU delegate options (`GPUOptions`). |
-| `WithRuntimeOptions(cfg)` | Enables profiling, buffered error reporting, and clustering controls (`RuntimeOptions`). |
+| `WithRuntimeOptions(cfg)` | Enables profiling, buffered error reporting, clustering controls, and `SelectedSignatures` (`RuntimeOptions`). |
+| `WithCompilerOptions(cfg)` | Configures compiler-plugin partitioning and shape specialization (`CompilerOptions`). |
 | `WithEnvOptions(opts...)` | Appends raw `EnvOption` pairs onto the `Environment`. |
 | `WithLogSeverity(sev)` | Sets minimum native log level (`LogVerbose`, `LogInfo`, `LogWarning`, `LogError`, `LogFatal`, `LogNone`). |
 | `WithCacheDir(dir)` | Sets `EnvCompilerCacheDir` for compiled runtime caches. |
+| `WithDispatchLibraryDir(dir)` | Sets `EnvDispatchLibraryDir` for vendor NPU dispatch library discovery. |
+| `WithCompilerPluginLibraryDir(dir)` | Sets `EnvCompilerPluginLibraryDir` for vendor NPU compiler plugin discovery. |
 | `WithExternalTensorBinding(sig, tensor, data)` | Binds caller-owned host bytes directly to a tensor across compilation (`Engine` and `RunnerPool`). |
 
 On Unix platforms, `litert.OpenFD(ctx, fd, offset, size, opts...)` loads a model slice directly from an open file descriptor without keeping the Go descriptor open after construction (`ErrUnsupported` on Windows).
@@ -276,7 +279,7 @@ outputs, err := pool.Run(ctx, litert.Inputs{"x": shapedInput})
 ```
 
 * Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution. For dynamic-shape pools, pass per-call `litert.WithInputShape` / `litert.WithInputShapes` options to `pool.Do(ctx, fn, opts...)` or `pool.Run(ctx, inputs, opts...)`.
-* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithCompilerOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
 * Calling `eng.Close()` cleanly drains and closes all active `RunnerPool` instances derived from `eng`.
 
 ---

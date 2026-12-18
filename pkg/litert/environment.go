@@ -11,7 +11,7 @@ import (
 )
 
 // EnvOptionTag identifies a LiteRtEnvironment configuration key from
-// litert/c/litert_environment_options.h (2.4.1).
+// litert/c/litert_environment_options.h (2.5.0).
 type EnvOptionTag int32
 
 const (

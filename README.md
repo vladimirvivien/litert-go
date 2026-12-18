@@ -19,9 +19,9 @@ go get github.com/vladimirvivien/litert-go@latest
 
 ## Runtime Baseline
 
-`litert-go` targets official **LiteRT `2.4.1+`** prebuilt shared libraries (`libLiteRt`) loaded dynamically at runtime via `jupiterrider/ffi` and `purego`. Supported desktop and edge platforms include `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`.
+`litert-go` targets official **LiteRT `2.5.0+`** prebuilt shared libraries (`libLiteRt`) loaded dynamically at runtime via `jupiterrider/ffi` and `purego`. Supported desktop and edge platforms include `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64`.
 
-Runtime shared libraries are staged explicitly with `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.4.1"` or a custom HTTP(S) URL), prefetched via `examples/libfetch`, or located via `LITERT_LIB` or `litert.WithLibDir(...)`. `.tflite` models are loaded from local disk or memory—or downloaded and cached beforehand via `modelfetch.Fetch(ctx, ref)` from Hugging Face (`owner/repo/model.tflite`) or any HTTP(S) URL.
+Runtime shared libraries are staged explicitly with `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.5.0"` or a custom HTTP(S) URL), prefetched via `examples/libfetch`, or located via `LITERT_LIB` or `litert.WithLibDir(...)`. GCS fetches stage the core runtime and GPU accelerators by default; pass `libfetch.WithGPUSupport(false)` for CPU-only staging or repeatable `libfetch.WithVendor(...)` options for opt-in vendor NPU plugins. `.tflite` models are loaded from local disk or memory—or downloaded and cached beforehand via `modelfetch.Fetch(ctx, ref)` from Hugging Face (`owner/repo/model.tflite`) or any HTTP(S) URL.
 
 ## Quickstart
 
@@ -130,7 +130,7 @@ Built-in `.tflite` metadata and trailing ZIP archives can be inspected directly 
 | :--- | :--- |
 | `internal/capi` | Lazy FFI symbol binding, ABI layout codecs, memory pinning helpers |
 | `pkg/loader` | Cross-platform shared library discovery (`LITERT_LIB`) and Windows DLL path configuration |
-| `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT prebuilt runtimes (GCS releases or custom HTTP(S) URLs) and DXC |
+| `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT prebuilt runtimes (modular core + GPU default staging, opt-in vendor NPU plugins via `WithGPUSupport`/`WithVendor`, custom HTTP(S) URLs, and DXC) |
 | `pkg/modelfetch` | Cached, resumable `.tflite` model downloader for Hugging Face (`owner/repo/model.tflite`) and HTTP(S) URLs |
 | `pkg/litert` | `Engine`, `Runner`, `RunnerPool`, `HostBuffer[T]`, `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Outputs`, metadata |
 | `pkg/pipeline` | Declarative, metadata-driven `Pipeline[In, Out]` with functional options over `Engine`, `Runner`, and `RunnerPool` |
@@ -176,13 +176,13 @@ Run formatting, static analysis, unit tests with `-race`, and `golangci-lint` lo
 make all
 ```
 
-Download LiteRT `2.4.1` shared libraries into a local directory and execute the live runtime integration tests and zero-allocation runner benchmarks:
+Download LiteRT `2.5.0` shared libraries into a local directory and execute the live runtime integration tests and zero-allocation runner benchmarks:
 
 ```sh
-go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -race ./...
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -tags litertprofile -race ./...
-LITERT_LIB="$PWD/.cache/litert-2.4.1" go test -run='^$' -bench=. -benchmem ./pkg/litert/... ./pkg/pipeline/...
+go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0
+LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -race ./...
+LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -tags litertprofile -race ./...
+LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -run='^$' -bench=. -benchmem ./pkg/litert/... ./pkg/pipeline/...
 ```
 
 ## Documentation

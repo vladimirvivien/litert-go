@@ -1,5 +1,5 @@
 // Package capi provides low-level FFI symbol resolution, argument pinning,
-// C struct layout codecs, and memory utilities for the LiteRT 2.4.1 C API.
+// C struct layout codecs, and memory utilities for the LiteRT 2.5.0+ C API.
 package capi
 
 import (

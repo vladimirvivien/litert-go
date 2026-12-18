@@ -39,7 +39,7 @@ Runner -> TensorBuffer -> CompiledModel -> Options -> Model -> Environment
 
 ## Manual Setup & Custom Opaque Options
 
-Initialize the shared library, build an `Environment`, open a `Model`, attach delegate options (including custom `AddOpaqueOption` TOML payloads), and compile:
+Initialize the shared library, build an `Environment`, open a `Model`, attach delegate options (including `AddCompilerOptions` or custom `AddOpaqueOption` TOML payloads), and compile:
 
 ```go
 if err := litert.Init(libDir); err != nil {
@@ -138,7 +138,7 @@ if err := buf.ViewWrite(func(dst []float32) error {
 }
 ```
 
-Use `buf.Lock(mode)` / `buf.Unlock()` directly when interoperating with raw byte pointers. Note that `-tags litertprofile` enables `litert.HandleProfile()` to detect any leaked native handles before process exit.
+Use `buf.Lock(mode)` / `buf.Unlock()` directly when interoperating with raw byte pointers. Vendor/custom buffer requirements in the reserved range use `BufferUserCustom` / `BufferOpenVINO` (`100`), `BufferNvidiaCUDA` (`101`), and `BufferAppleCoreAI` (`102`) through `BufferUserCustomEnd` (`199`), testable via `BufferType.IsUserCustom()`. Note that `-tags litertprofile` enables `litert.HandleProfile()` to detect any leaked native handles before process exit.
 
 ---
 
