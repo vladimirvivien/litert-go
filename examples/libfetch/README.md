@@ -6,9 +6,10 @@ Downloads checksum-verified LiteRT prebuilt shared libraries from Google Cloud S
 
 The command wraps `pkg/libfetch` for standalone setup scripts and CI caching:
 
-- `libfetch.Fetch(ctx, versionOrURL, ...)` with an explicit release version (`libfetch.LatestVersion`, `"2.4.1"`) or custom HTTP(S) archive/library URL
+- `libfetch.Fetch(ctx, versionOrURL, ...)` with an explicit release version (`libfetch.LatestVersion`, `"2.5.0"`) or custom HTTP(S) archive/library URL
+- Default core runtime + GPU accelerator staging (`libfetch.WithGPUSupport`), with optional opt-in vendor NPU plugins (`libfetch.WithVendor`)
 - `libfetch.WithDir`, `libfetch.WithPlatform`, `libfetch.WithSHA256`, and `libfetch.WithLogf`
-- Deterministic offline cache fallback when GCS is unreachable and the requested target is already cached
+- Deterministic offline cache fallback when GCS is unreachable and the requested tiers and vendors are already cached
 - Stdout path emission so callers can capture the staged directory in shell variables
 
 ## Prerequisites
@@ -21,20 +22,25 @@ Pass flags to choose a GCS release version or custom HTTP(S) URL, output directo
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-version` | `latest` | LiteRT GCS release version (`latest`, `2.4.1`, etc.). |
+| `-version` | `latest` | LiteRT GCS release version (`latest`, `2.5.0`, etc.). |
 | `-url` | `""` | Custom HTTP(S) archive (`.zip`, `.tar.gz`, `.tgz`) or shared library URL (overrides `-version`). |
 | `-sha256` | `""` | Optional expected 64-character hex SHA-256 digest for `-url` downloads. |
 | `-dir` | `""` | Destination directory; defaults to the OS user cache directory (`litert-go/lib/<version>/<platform>`). |
 | `-platform` | `""` | Target bucket platform override (for example `linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`). |
+| `-gpu` | `true` | Include GPU accelerator libraries (and DirectX Shader Compiler DLLs on `windows_x86_64`). Set `-gpu=false` for core runtime only. |
+| `-vendor` | `""` | Optional NPU vendor plugin bundle; repeatable or comma-separated (`apple_coreai`, `intel_openvino`, `qualcomm`, `nvidia`, `mediatek`, `google_tensor`, `all`). Cannot be combined with `-url`. |
 | `-q` | `false` | Suppress progress logs on `stderr` so only the destination path prints on `stdout`. |
 
 ## Run
 
-Stage the latest LiteRT release into the default cache directory, pin a specific version (such as `2.4.1`), or pull from a custom archive URL:
+By default, GCS release downloads stage the core runtime and GPU accelerators while skipping optional vendor NPU plugins. Stage the latest release, pin a version such as `2.5.0`, limit to core CPU only, opt into vendor NPU plugins, or pull from a custom archive URL:
 
 ```sh
 go run ./examples/libfetch -version latest
-go run ./examples/libfetch -dir .cache/litert-2.4.1 -version 2.4.1
+go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0
+go run ./examples/libfetch -dir .cache/litert-2.5.0-cpu -version 2.5.0 -gpu=false
+go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0 -vendor intel_openvino
+go run ./examples/libfetch -dir .cache/litert-2.5.0 -version 2.5.0 -vendor nvidia,qualcomm
 go run ./examples/libfetch -url https://example.com/litert-linux-x64.tar.gz -sha256 <hex>
 ```
 

@@ -1,10 +1,16 @@
 // Package libfetch downloads and stages LiteRT prebuilt shared libraries
-// (libLiteRt, hardware accelerators, and on Windows x64, the DirectX Shader
-// Compiler DLLs) using streaming I/O and cryptographic verification.
+// (libLiteRt, GPU accelerators, optional vendor NPU plugins, and on Windows
+// x64, DirectX Shader Compiler DLLs) using streaming I/O and cryptographic
+// verification.
 //
 // Callers pass an explicit target to Fetch: a Google Storage LiteRT release
-// version (such as LatestVersion or "2.4.1") or a full HTTP(S) URL pointing to
+// version (such as LatestVersion or "2.5.0") or a full HTTP(S) URL pointing to
 // a shared library (.so, .dylib, .dll) or archive (.zip, .tar.gz, .tgz).
+//
+// By default, GCS release downloads stage the core runtime and GPU
+// accelerators (WithGPUSupport(true)) and exclude optional vendor NPU plugins.
+// Pass WithGPUSupport(false) for a core-only download, or repeatable
+// WithVendor calls to add vendor NPU compiler plugins and dispatch libraries.
 package libfetch
 
 import (
@@ -106,6 +112,48 @@ const (
 	maxArchiveFileBytes   = 512 << 20 // 512 MiB per extracted shared library
 )
 
+// Vendor identifies an optional LiteRT NPU vendor plugin bundle hosted inside
+// a GCS release prefix.
+type Vendor string
+
+const (
+	VendorAppleCoreAI   Vendor = "apple_coreai"
+	VendorIntelOpenVINO Vendor = "intel_openvino"
+	VendorQualcomm      Vendor = "qualcomm"
+	VendorNvidia        Vendor = "nvidia"
+	VendorMediaTek      Vendor = "mediatek"
+	VendorGoogleTensor  Vendor = "google_tensor"
+	VendorAll           Vendor = "all"
+)
+
+// ParseVendor parses a vendor name or common alias into a canonical Vendor value.
+func ParseVendor(s string) (Vendor, error) {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	if norm == "" {
+		return "", fmt.Errorf("libfetch: vendor name cannot be empty")
+	}
+	norm = strings.ReplaceAll(norm, "-", "")
+	norm = strings.ReplaceAll(norm, "_", "")
+	switch norm {
+	case "applecoreai":
+		return VendorAppleCoreAI, nil
+	case "intelopenvino", "intel", "openvino":
+		return VendorIntelOpenVINO, nil
+	case "qualcomm", "qnn":
+		return VendorQualcomm, nil
+	case "nvidia", "tensorrt", "tensorrtrtx":
+		return VendorNvidia, nil
+	case "mediatek", "mtk":
+		return VendorMediaTek, nil
+	case "googletensor":
+		return VendorGoogleTensor, nil
+	case "all":
+		return VendorAll, nil
+	default:
+		return "", fmt.Errorf("libfetch: unknown vendor %q (expected apple_coreai, intel_openvino, qualcomm, nvidia, mediatek, google_tensor, or all)", s)
+	}
+}
+
 type config struct {
 	dir            string
 	platform       string
@@ -114,7 +162,9 @@ type config struct {
 	storageAPIBase string
 	dxcURL         string
 	dxcSHA256      string
+	gpuSupport     bool
 	includeDXC     bool
+	vendors        []Vendor
 	client         *http.Client
 	logf           func(format string, args ...any)
 }
@@ -142,14 +192,29 @@ func WithLogf(fn func(format string, args ...any)) Option {
 	return func(c *config) { c.logf = fn }
 }
 
+// WithGPUSupport toggles downloading GPU accelerator shared libraries
+// (WebGPU, Metal, CL/GL) and Windows x64 DirectX Shader Compiler DLLs
+// (enabled by default).
+func WithGPUSupport(enabled bool) Option {
+	return func(c *config) { c.gpuSupport = enabled }
+}
+
 // WithIncludeDXC toggles downloading DirectX Shader Compiler DLLs on
-// windows_x86_64 (enabled by default).
+// windows_x86_64 when GPU support is enabled (enabled by default).
 func WithIncludeDXC(include bool) Option {
 	return func(c *config) { c.includeDXC = include }
 }
 
+// WithVendor opts into downloading a vendor NPU compiler plugin and dispatch
+// library bundle from a GCS release prefix. Repeat WithVendor to stage
+// multiple vendors, or pass VendorAll to stage every vendor plugin published
+// for the target platform.
+func WithVendor(v Vendor) Option {
+	return func(c *config) { c.vendors = append(c.vendors, v) }
+}
+
 // DefaultDirFor returns the default cache directory for an explicit version
-// (e.g. LatestVersion or "2.4.1") and platform (defaults to Platform() when empty).
+// (e.g. LatestVersion or "2.5.0") and platform (defaults to Platform() when empty).
 func DefaultDirFor(version, platform string) (string, error) {
 	version = strings.TrimSpace(version)
 	if version == "" {
@@ -253,13 +318,18 @@ func sharedHTTPClient() *http.Client {
 // c.dir (or the default user cache directory) and returns the staged directory.
 //
 // versionOrURL is required and must be either:
-//   - a LiteRT release version hosted on Google Cloud Storage (e.g. LatestVersion or "2.4.1"), or
+//   - a LiteRT release version hosted on Google Cloud Storage (e.g. LatestVersion or "2.5.0"), or
 //   - a full http:// or https:// URL pointing to a shared library (.so, .dylib, .dll)
 //     or archive (.zip, .tar.gz, .tgz).
 //
+// For GCS releases, Fetch downloads the core runtime and GPU accelerators by
+// default. Pass WithGPUSupport(false) to fetch the core runtime only, or repeat
+// WithVendor to include optional vendor NPU plugins.
+//
 // When Google Cloud Storage is unreachable and the exact requested target
-// directory already contains valid cached libraries, Fetch returns that cached
-// directory; otherwise it fails immediately.
+// directory already contains valid cached libraries matching the requested
+// tiers and vendors, Fetch returns that cached directory; otherwise it fails
+// immediately.
 func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -270,7 +340,7 @@ func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, er
 
 	target := strings.TrimSpace(versionOrURL)
 	if target == "" {
-		return "", fmt.Errorf("libfetch: version or URL is required (e.g. %q, \"2.4.1\", or \"https://...\")", LatestVersion)
+		return "", fmt.Errorf("libfetch: version or URL is required (e.g. %q, \"2.5.0\", or \"https://...\")", LatestVersion)
 	}
 
 	c := config{
@@ -278,6 +348,7 @@ func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, er
 		storageAPIBase: defaultStorageAPIBase,
 		dxcURL:         defaultDXCURL,
 		dxcSHA256:      defaultDXCSHA256,
+		gpuSupport:     true,
 		includeDXC:     true,
 		logf:           func(string, ...any) {},
 	}
@@ -297,10 +368,14 @@ func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, er
 			return "", err
 		}
 	}
+	explicitVendors, allVendors, err := normalizeVendors(c.vendors)
+	if err != nil {
+		return "", err
+	}
 	if c.platform == "" {
-		p, err := Platform()
-		if err != nil {
-			return "", err
+		p, platErr := Platform()
+		if platErr != nil {
+			return "", platErr
 		}
 		c.platform = p
 	}
@@ -308,10 +383,37 @@ func Fetch(ctx context.Context, versionOrURL string, opts ...Option) (string, er
 	if isHTTPURL(target) {
 		return fetchFromURL(ctx, target, &c)
 	}
-	return fetchFromGCS(ctx, target, &c)
+	return fetchFromGCS(ctx, target, &c, explicitVendors, allVendors)
 }
 
-func fetchFromGCS(ctx context.Context, version string, c *config) (string, error) {
+func normalizeVendors(in []Vendor) (explicit []Vendor, all bool, err error) {
+	if len(in) == 0 {
+		return nil, false, nil
+	}
+	seen := make(map[Vendor]struct{}, len(in))
+	for _, raw := range in {
+		v, parseErr := ParseVendor(string(raw))
+		if parseErr != nil {
+			return nil, false, parseErr
+		}
+		if v == VendorAll {
+			all = true
+			continue
+		}
+		if _, exists := seen[v]; exists {
+			continue
+		}
+		seen[v] = struct{}{}
+		explicit = append(explicit, v)
+	}
+	return explicit, all, nil
+}
+
+func shouldIncludeDXC(c *config) bool {
+	return c.gpuSupport && c.includeDXC && c.platform == "windows_x86_64"
+}
+
+func fetchFromGCS(ctx context.Context, version string, c *config, explicitVendors []Vendor, allVendors bool) (string, error) {
 	if err := validateVersionSegment(version); err != nil {
 		return "", err
 	}
@@ -340,31 +442,70 @@ func fetchFromGCS(ctx context.Context, version string, c *config) (string, error
 	prefix := fmt.Sprintf("binaries/%s/%s/", version, c.platform)
 	items, listErr := listRelease(ctx, c, prefix)
 	if listErr != nil {
-		if ctx.Err() == nil && isUnreachableError(listErr) && cachedReleaseReady(c) {
+		if ctx.Err() == nil && isUnreachableError(listErr) && cachedReleaseReady(c, explicitVendors, allVendors) {
 			c.logf("gcs unreachable; using cached libraries in %s", c.dir)
 			return c.dir, nil
 		}
 		return "", listErr
 	}
 
-	libs := 0
+	wantVendor := make(map[Vendor]bool, len(explicitVendors))
+	for _, v := range explicitVendors {
+		wantVendor[v] = true
+	}
+	matchedVendors := make(map[Vendor]bool, len(explicitVendors))
+	matchedAnyVendor := false
+
+	type selectedObject struct {
+		name string
+		obj  bucketObject
+	}
+	var selected []selectedObject
 	for _, f := range items {
 		rel := strings.TrimPrefix(f.Name, prefix)
-		if rel == "" || strings.ContainsAny(rel, `/\`) || rel == "." || rel == ".." || filepath.Base(rel) != rel || !isSharedLib(rel) {
+		if rel == "" || strings.ContainsAny(rel, `/\`) || rel == "." || rel == ".." || filepath.Base(rel) != rel {
 			continue
 		}
-		libs++
-		if err := fetchObject(ctx, c, rel, f); err != nil {
-			return "", err
+		kind, vendor := classifyArtifact(rel)
+		switch kind {
+		case artifactCore:
+			selected = append(selected, selectedObject{name: rel, obj: f})
+		case artifactGPU:
+			if c.gpuSupport {
+				selected = append(selected, selectedObject{name: rel, obj: f})
+			}
+		case artifactVendor:
+			if allVendors || (vendor != "" && wantVendor[vendor]) {
+				selected = append(selected, selectedObject{name: rel, obj: f})
+				matchedAnyVendor = true
+				if vendor != "" {
+					matchedVendors[vendor] = true
+				}
+			}
 		}
 	}
-	if libs == 0 {
+
+	for _, v := range explicitVendors {
+		if !matchedVendors[v] {
+			return "", fmt.Errorf("libfetch: vendor %q has no prebuilt libraries under %s", v, prefix)
+		}
+	}
+	if allVendors && !matchedAnyVendor {
+		return "", fmt.Errorf("libfetch: no vendor NPU libraries under %s", prefix)
+	}
+	if len(selected) == 0 {
 		return "", fmt.Errorf("libfetch: no LiteRT shared libraries under %s", prefix)
 	}
 
-	if c.includeDXC && c.platform == "windows_x86_64" {
-		if err := fetchDXC(ctx, c); err != nil {
-			return "", err
+	for _, s := range selected {
+		if fetchErr := fetchObject(ctx, c, s.name, s.obj); fetchErr != nil {
+			return "", fetchErr
+		}
+	}
+
+	if shouldIncludeDXC(c) {
+		if dxcErr := fetchDXC(ctx, c); dxcErr != nil {
+			return "", dxcErr
 		}
 	}
 	return c.dir, nil
@@ -402,6 +543,9 @@ func classifyURLArtifact(rawURL string) (urlArtifactKind, string, error) {
 }
 
 func fetchFromURL(ctx context.Context, rawURL string, c *config) (string, error) {
+	if len(c.vendors) > 0 {
+		return "", fmt.Errorf("libfetch: WithVendor is only supported for GCS releases, not custom URL %q", rawURL)
+	}
 	kind, baseName, err := classifyURLArtifact(rawURL)
 	if err != nil {
 		return "", err
@@ -427,7 +571,7 @@ func fetchFromURL(ctx context.Context, rawURL string, c *config) (string, error)
 
 	if urlCacheValid(c.dir, rawURL, c.sha256Sum) {
 		c.logf("%s: up to date", baseName)
-		if c.includeDXC && c.platform == "windows_x86_64" && !dxcFilesPresent(c.dir) {
+		if shouldIncludeDXC(c) && !dxcFilesPresent(c.dir) {
 			if dxcErr := fetchDXC(ctx, c); dxcErr != nil {
 				return "", dxcErr
 			}
@@ -513,9 +657,9 @@ func fetchFromURL(ctx context.Context, rawURL string, c *config) (string, error)
 		return "", fmt.Errorf("libfetch: url manifest: %w", err)
 	}
 
-	if c.includeDXC && c.platform == "windows_x86_64" && !dxcFilesPresent(c.dir) {
-		if err := fetchDXC(ctx, c); err != nil {
-			return "", err
+	if shouldIncludeDXC(c) && !dxcFilesPresent(c.dir) {
+		if dxcErr := fetchDXC(ctx, c); dxcErr != nil {
+			return "", dxcErr
 		}
 	}
 	return c.dir, nil
@@ -682,6 +826,70 @@ func validateSHA256Hex(s string) error {
 	return nil
 }
 
+type artifactKind int
+
+const (
+	artifactOther artifactKind = iota
+	artifactCore
+	artifactGPU
+	artifactVendor
+)
+
+var vendorLibPrefixes = []string{
+	"liblitertcompilerplugin_",
+	"litertcompilerplugin_",
+	"liblitertdispatch_",
+	"litertdispatch_",
+}
+
+func classifyArtifact(name string) (artifactKind, Vendor) {
+	if !isSharedLib(name) {
+		return artifactOther, ""
+	}
+	lower := strings.ToLower(name)
+	for _, pfx := range vendorLibPrefixes {
+		if !strings.HasPrefix(lower, pfx) {
+			continue
+		}
+		rest := stripSharedLibExt(strings.TrimPrefix(lower, pfx))
+		token := strings.ReplaceAll(strings.ReplaceAll(rest, "_", ""), "-", "")
+		switch token {
+		case "applecoreai":
+			return artifactVendor, VendorAppleCoreAI
+		case "intelopenvino":
+			return artifactVendor, VendorIntelOpenVINO
+		case "qualcomm":
+			return artifactVendor, VendorQualcomm
+		case "nvidia":
+			return artifactVendor, VendorNvidia
+		case "mediatek":
+			return artifactVendor, VendorMediaTek
+		case "googletensor":
+			return artifactVendor, VendorGoogleTensor
+		default:
+			return artifactVendor, ""
+		}
+	}
+	if strings.Contains(lower, "accelerator") {
+		return artifactGPU, ""
+	}
+	return artifactCore, ""
+}
+
+func stripSharedLibExt(lowerName string) string {
+	if before, _, ok := strings.Cut(lowerName, ".so."); ok {
+		return before
+	}
+	for _, ext := range []string{".so", ".dylib", ".dll"} {
+		if before, ok := strings.CutSuffix(lowerName, ext); ok {
+			return before
+		}
+	}
+	return lowerName
+}
+
+// isSharedLib matches LiteRT shared libraries across platforms, including .so
+// files published under Windows prefixes (such as NVIDIA TensorRT-RTX plugins).
 func isSharedLib(name string) bool {
 	if !strings.HasPrefix(name, "libLiteRt") && !strings.HasPrefix(name, "LiteRt") {
 		return false
@@ -701,14 +909,55 @@ func mainLibFilename(platform string) string {
 	}
 }
 
-func cachedReleaseReady(c *config) bool {
+func cachedReleaseReady(c *config, explicitVendors []Vendor, allVendors bool) bool {
 	mainPath := filepath.Join(c.dir, mainLibFilename(c.platform))
 	fi, err := os.Stat(mainPath)
 	if err != nil || fi.IsDir() || fi.Size() <= 0 {
 		return false
 	}
-	if c.includeDXC && c.platform == "windows_x86_64" {
-		return dxcCacheValid(c.dir, c.dxcSHA256, []string{"dxcompiler.dll", "dxil.dll"})
+	if shouldIncludeDXC(c) && !dxcCacheValid(c.dir, c.dxcSHA256, []string{"dxcompiler.dll", "dxil.dll"}) {
+		return false
+	}
+	if !c.gpuSupport && !allVendors && len(explicitVendors) == 0 {
+		return true
+	}
+
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return false
+	}
+	hasGPU := false
+	hasAnyVendor := false
+	haveVendors := make(map[Vendor]bool, len(explicitVendors))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || info.Size() <= 0 {
+			continue
+		}
+		kind, vendor := classifyArtifact(entry.Name())
+		switch kind {
+		case artifactGPU:
+			hasGPU = true
+		case artifactVendor:
+			hasAnyVendor = true
+			if vendor != "" {
+				haveVendors[vendor] = true
+			}
+		}
+	}
+	if c.gpuSupport && !hasGPU {
+		return false
+	}
+	if allVendors && !hasAnyVendor {
+		return false
+	}
+	for _, v := range explicitVendors {
+		if !haveVendors[v] {
+			return false
+		}
 	}
 	return true
 }

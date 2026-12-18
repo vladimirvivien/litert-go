@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,14 +64,117 @@ func TestFetchValidationErrors(t *testing.T) {
 	if _, err := Fetch(context.Background(), "../bad"); err == nil {
 		t.Fatal("expected error for traversal version")
 	}
-	if _, err := Fetch(context.Background(), "2.4.1", WithSHA256(strings.Repeat("a", 64))); err == nil {
+	if _, err := Fetch(context.Background(), "2.5.0", WithSHA256(strings.Repeat("a", 64))); err == nil {
 		t.Fatal("expected error when passing WithSHA256 for GCS version")
+	}
+	if _, err := Fetch(context.Background(), "2.5.0", WithVendor(Vendor("bogus"))); err == nil {
+		t.Fatal("expected error for unknown vendor")
+	}
+	if _, err := Fetch(context.Background(), "2.5.0", WithVendor("")); err == nil {
+		t.Fatal("expected error for empty vendor")
+	}
+	if _, err := Fetch(context.Background(), "https://example.com/libLiteRt.so", WithVendor(VendorNvidia)); err == nil {
+		t.Fatal("expected error when passing WithVendor for custom URL")
 	}
 	if _, err := Fetch(context.Background(), "https://example.com/libLiteRt.so", WithSHA256("not-hex")); err == nil {
 		t.Fatal("expected error for invalid SHA-256 hex")
 	}
 	if _, err := Fetch(context.Background(), "https://example.com/readme.txt"); err == nil {
 		t.Fatal("expected error for unsupported custom URL artifact")
+	}
+}
+
+func TestParseVendor(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    Vendor
+		wantErr bool
+	}{
+		{"apple_coreai", VendorAppleCoreAI, false},
+		{"AppleCoreAI", VendorAppleCoreAI, false},
+		{"apple-coreai", VendorAppleCoreAI, false},
+		{"intel_openvino", VendorIntelOpenVINO, false},
+		{"IntelOpenvino", VendorIntelOpenVINO, false},
+		{"intel", VendorIntelOpenVINO, false},
+		{"openvino", VendorIntelOpenVINO, false},
+		{"qualcomm", VendorQualcomm, false},
+		{"qnn", VendorQualcomm, false},
+		{"nvidia", VendorNvidia, false},
+		{"tensorrt", VendorNvidia, false},
+		{"tensorrt-rtx", VendorNvidia, false},
+		{"mediatek", VendorMediaTek, false},
+		{"mtk", VendorMediaTek, false},
+		{"google_tensor", VendorGoogleTensor, false},
+		{"google-tensor", VendorGoogleTensor, false},
+		{"GoogleTensor", VendorGoogleTensor, false},
+		{"all", VendorAll, false},
+		{" ALL ", VendorAll, false},
+		{"", "", true},
+		{"   ", "", true},
+		{"unknown", "", true},
+	}
+	for _, tc := range tests {
+		got, err := ParseVendor(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ParseVendor(%q) expected error, got %q", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ParseVendor(%q) unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseVendor(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestClassifyArtifact(t *testing.T) {
+	tests := []struct {
+		name       string
+		wantKind   artifactKind
+		wantVendor Vendor
+	}{
+		// Core runtime
+		{"libLiteRt.so", artifactCore, ""},
+		{"libLiteRt.so.1", artifactCore, ""},
+		{"libLiteRt.dylib", artifactCore, ""},
+		{"libLiteRt.dll", artifactCore, ""},
+		// GPU accelerators
+		{"libLiteRtWebGpuAccelerator.so", artifactGPU, ""},
+		{"libLiteRtWebGpuAccelerator.dll", artifactGPU, ""},
+		{"libLiteRtMetalAccelerator.dylib", artifactGPU, ""},
+		{"libLiteRtClGlAccelerator.so", artifactGPU, ""},
+		// Vendor NPU plugins across LiteRT 2.5.0 GCS prefixes
+		{"libLiteRtDispatch_AppleCoreAI.dylib", artifactVendor, VendorAppleCoreAI},
+		{"libLiteRtCompilerPlugin_IntelOpenvino.so", artifactVendor, VendorIntelOpenVINO},
+		{"libLiteRtDispatch_IntelOpenvino.so", artifactVendor, VendorIntelOpenVINO},
+		{"LiteRtCompilerPlugin_IntelOpenvino.dll", artifactVendor, VendorIntelOpenVINO},
+		{"LiteRtDispatch_IntelOpenvino.dll", artifactVendor, VendorIntelOpenVINO},
+		{"libLiteRtCompilerPlugin_Qualcomm.so", artifactVendor, VendorQualcomm},
+		{"libLiteRtDispatch_Qualcomm.so", artifactVendor, VendorQualcomm},
+		{"LiteRtCompilerPlugin_Qualcomm.dll", artifactVendor, VendorQualcomm},
+		{"LiteRtDispatch_Qualcomm.dll", artifactVendor, VendorQualcomm},
+		{"libLiteRtCompilerPlugin_Nvidia.so", artifactVendor, VendorNvidia},
+		{"libLiteRtDispatch_Nvidia.so", artifactVendor, VendorNvidia},
+		{"libLiteRtCompilerPlugin_MediaTek.so", artifactVendor, VendorMediaTek},
+		{"libLiteRtDispatch_MediaTek.so", artifactVendor, VendorMediaTek},
+		{"libLiteRtCompilerPlugin_google_tensor.so", artifactVendor, VendorGoogleTensor},
+		{"libLiteRtDispatch_GoogleTensor.so", artifactVendor, VendorGoogleTensor},
+		{"libLiteRtDispatch_FutureVendor.so", artifactVendor, ""},
+		// Non-library entries
+		{"benchmark_model.exe", artifactOther, ""},
+		{"run_model", artifactOther, ""},
+		{"litert_nvidia_windows.zip", artifactOther, ""},
+		{"other.dll", artifactOther, ""},
+	}
+	for _, tc := range tests {
+		gotKind, gotVendor := classifyArtifact(tc.name)
+		if gotKind != tc.wantKind || gotVendor != tc.wantVendor {
+			t.Errorf("classifyArtifact(%q) = (%v, %q), want (%v, %q)", tc.name, gotKind, gotVendor, tc.wantKind, tc.wantVendor)
+		}
 	}
 }
 
@@ -239,17 +344,22 @@ func TestFetchStreamingAndCacheHit(t *testing.T) {
 
 func TestFetchGCSOfflineFallbackAndFailFast(t *testing.T) {
 	libBytes := []byte("cached-litert-so")
+	gpuBytes := []byte("cached-webgpu-so")
 	libSum := md5.Sum(libBytes)
+	gpuSum := md5.Sum(gpuBytes)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/storage/v1/b/litert/o":
 			items := []bucketObject{
 				{Name: "binaries/latest/linux_x86_64/libLiteRt.so", MD5Hash: base64.StdEncoding.EncodeToString(libSum[:])},
+				{Name: "binaries/latest/linux_x86_64/libLiteRtWebGpuAccelerator.so", MD5Hash: base64.StdEncoding.EncodeToString(gpuSum[:])},
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case "/binaries/latest/linux_x86_64/libLiteRt.so":
 			_, _ = w.Write(libBytes)
+		case "/binaries/latest/linux_x86_64/libLiteRtWebGpuAccelerator.so":
+			_, _ = w.Write(gpuBytes)
 		default:
 			http.NotFound(w, r)
 		}
@@ -565,5 +675,378 @@ func TestFetchConcurrentSafety(t *testing.T) {
 		if err != nil {
 			t.Fatalf("concurrent Fetch error: %v", err)
 		}
+	}
+}
+
+func makeFakeGCSServer(t *testing.T, version string, fixtures map[string][]string, dxcZip []byte) (*httptest.Server, *sync.Mutex, map[string]int) {
+	t.Helper()
+	var mu sync.Mutex
+	hits := make(map[string]int)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/storage/v1/b/litert/o" {
+			prefix := r.URL.Query().Get("prefix")
+			plat := strings.TrimSuffix(strings.TrimPrefix(prefix, "binaries/"+version+"/"), "/")
+			files := fixtures[plat]
+			items := make([]bucketObject, 0, len(files))
+			for _, name := range files {
+				sum := md5.Sum([]byte(plat + "/" + name))
+				items = append(items, bucketObject{
+					Name:    prefix + name,
+					MD5Hash: base64.StdEncoding.EncodeToString(sum[:]),
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+			return
+		}
+		if r.URL.Path == "/dxc.zip" {
+			mu.Lock()
+			hits["dxc.zip"]++
+			mu.Unlock()
+			_, _ = w.Write(dxcZip)
+			return
+		}
+		rel := strings.TrimPrefix(r.URL.Path, "/binaries/"+version+"/")
+		if rel != r.URL.Path {
+			mu.Lock()
+			hits[rel]++
+			mu.Unlock()
+			_, _ = w.Write([]byte(rel))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &mu, hits
+}
+
+func listRegularFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestFetchModularTiersLinuxAndWindows(t *testing.T) {
+	const ver = "2.5.0"
+	fixtures := map[string][]string{
+		"linux_x86_64": {
+			"libLiteRt.so",
+			"libLiteRtWebGpuAccelerator.so",
+			"libLiteRtCompilerPlugin_IntelOpenvino.so",
+			"libLiteRtDispatch_IntelOpenvino.so",
+			"libLiteRtCompilerPlugin_Nvidia.so",
+			"libLiteRtDispatch_Nvidia.so",
+			"libLiteRtCompilerPlugin_Qualcomm.so",
+			"libLiteRtCompilerPlugin_MediaTek.so",
+			"libLiteRtCompilerPlugin_google_tensor.so",
+			"libLiteRtDispatch_FutureVendor.so",
+			"benchmark_model",
+		},
+		"windows_x86_64": {
+			"libLiteRt.dll",
+			"libLiteRtWebGpuAccelerator.dll",
+			"LiteRtCompilerPlugin_IntelOpenvino.dll",
+			"LiteRtDispatch_IntelOpenvino.dll",
+			"libLiteRtCompilerPlugin_Nvidia.so",
+			"libLiteRtDispatch_Nvidia.so",
+			"benchmark_model.exe",
+		},
+		"windows_arm64": {
+			"libLiteRt.dll",
+			"libLiteRtWebGpuAccelerator.dll",
+			"LiteRtCompilerPlugin_Qualcomm.dll",
+			"LiteRtDispatch_Qualcomm.dll",
+			"libLiteRtCompilerPlugin_Nvidia.so",
+			"libLiteRtDispatch_Nvidia.so",
+		},
+		"macos_arm64": {
+			"libLiteRt.dylib",
+			"libLiteRtMetalAccelerator.dylib",
+			"libLiteRtDispatch_AppleCoreAI.dylib",
+		},
+	}
+	dxcZip, dxcSHA := buildTestDXCZip(t, []byte("dxc-compiler"), []byte("dxc-il"))
+	srv, mu, hits := makeFakeGCSServer(t, ver, fixtures, dxcZip)
+
+	baseOpts := func(plat, dir string) []Option {
+		return []Option{
+			WithPlatform(plat),
+			WithDir(dir),
+			WithHTTPClient(srv.Client()),
+			func(c *config) {
+				c.bucketBaseURL = srv.URL
+				c.storageAPIBase = srv.URL
+				c.dxcURL = srv.URL + "/dxc.zip"
+				c.dxcSHA256 = dxcSHA
+			},
+		}
+	}
+
+	t.Run("linux default fetches core and gpu only", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := Fetch(context.Background(), ver, baseOpts("linux_x86_64", dir)...); err != nil {
+			t.Fatal(err)
+		}
+		got := listRegularFiles(t, dir)
+		want := []string{"libLiteRt.so", "libLiteRtWebGpuAccelerator.so"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got files %v, want %v", got, want)
+		}
+		if runtime.GOOS != "windows" {
+			for _, name := range want {
+				fi, statErr := os.Stat(filepath.Join(dir, name))
+				if statErr != nil {
+					t.Fatal(statErr)
+				}
+				if fi.Mode().Perm()&0o111 == 0 {
+					t.Errorf("%s mode = %o, want executable", name, fi.Mode().Perm())
+				}
+			}
+		}
+		mu.Lock()
+		for k := range hits {
+			if strings.Contains(k, "Nvidia") || strings.Contains(k, "Openvino") || strings.Contains(k, "Qualcomm") {
+				t.Errorf("unexpected vendor download %q", k)
+			}
+		}
+		mu.Unlock()
+	})
+
+	t.Run("windows default fetches core gpu and dxc without nvidia", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := Fetch(context.Background(), ver, baseOpts("windows_x86_64", dir)...); err != nil {
+			t.Fatal(err)
+		}
+		got := listRegularFiles(t, dir)
+		want := []string{dxcManifestName, "dxcompiler.dll", "dxil.dll", "libLiteRt.dll", "libLiteRtWebGpuAccelerator.dll"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got files %v, want %v", got, want)
+		}
+	})
+
+	t.Run("windows gpu true with include dxc false skips dxc", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := append(baseOpts("windows_x86_64", dir), WithGPUSupport(true), WithIncludeDXC(false))
+		if _, err := Fetch(context.Background(), ver, opts...); err != nil {
+			t.Fatal(err)
+		}
+		got := listRegularFiles(t, dir)
+		want := []string{"libLiteRt.dll", "libLiteRtWebGpuAccelerator.dll"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got files %v, want %v", got, want)
+		}
+	})
+
+	t.Run("gpu false fetches core only across platforms", func(t *testing.T) {
+		cases := []struct {
+			plat string
+			want string
+		}{
+			{"linux_x86_64", "libLiteRt.so"},
+			{"windows_x86_64", "libLiteRt.dll"},
+			{"macos_arm64", "libLiteRt.dylib"},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			opts := append(baseOpts(tc.plat, dir), WithGPUSupport(false))
+			if _, err := Fetch(context.Background(), ver, opts...); err != nil {
+				t.Fatalf("%s: %v", tc.plat, err)
+			}
+			got := listRegularFiles(t, dir)
+			if !slices.Equal(got, []string{tc.want}) {
+				t.Fatalf("%s: got %v, want [%s]", tc.plat, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("windows nvidia includes .so vendor plugins", func(t *testing.T) {
+		for _, plat := range []string{"windows_x86_64", "windows_arm64"} {
+			dir := t.TempDir()
+			opts := append(baseOpts(plat, dir), WithIncludeDXC(false), WithVendor(VendorNvidia))
+			if _, err := Fetch(context.Background(), ver, opts...); err != nil {
+				t.Fatalf("%s: %v", plat, err)
+			}
+			got := listRegularFiles(t, dir)
+			want := []string{
+				"libLiteRt.dll",
+				"libLiteRtCompilerPlugin_Nvidia.so",
+				"libLiteRtDispatch_Nvidia.so",
+				"libLiteRtWebGpuAccelerator.dll",
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: got %v, want %v", plat, got, want)
+			}
+		}
+	})
+
+	t.Run("linux repeatable vendors and additive cache reuse", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := Fetch(context.Background(), ver, baseOpts("linux_x86_64", dir)...); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		coreBefore := hits["linux_x86_64/libLiteRt.so"]
+		gpuBefore := hits["linux_x86_64/libLiteRtWebGpuAccelerator.so"]
+		mu.Unlock()
+
+		opts := append(baseOpts("linux_x86_64", dir),
+			WithVendor(VendorIntelOpenVINO),
+			WithVendor(VendorGoogleTensor),
+			WithVendor(Vendor("openvino")), // duplicate alias should deduplicate cleanly
+		)
+		if _, err := Fetch(context.Background(), ver, opts...); err != nil {
+			t.Fatal(err)
+		}
+		got := listRegularFiles(t, dir)
+		want := []string{
+			"libLiteRt.so",
+			"libLiteRtCompilerPlugin_IntelOpenvino.so",
+			"libLiteRtCompilerPlugin_google_tensor.so",
+			"libLiteRtDispatch_IntelOpenvino.so",
+			"libLiteRtWebGpuAccelerator.so",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+
+		mu.Lock()
+		if hits["linux_x86_64/libLiteRt.so"] != coreBefore || hits["linux_x86_64/libLiteRtWebGpuAccelerator.so"] != gpuBefore {
+			t.Fatalf("core/gpu unexpectedly re-downloaded on additive vendor fetch")
+		}
+		mu.Unlock()
+	})
+
+	t.Run("vendor all includes unknown future vendor", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := append(baseOpts("linux_x86_64", dir), WithVendor(VendorAll))
+		if _, err := Fetch(context.Background(), ver, opts...); err != nil {
+			t.Fatal(err)
+		}
+		got := listRegularFiles(t, dir)
+		if !slices.Contains(got, "libLiteRtDispatch_FutureVendor.so") || !slices.Contains(got, "libLiteRtCompilerPlugin_Nvidia.so") {
+			t.Fatalf("VendorAll missing expected plugins: %v", got)
+		}
+		if slices.Contains(got, "benchmark_model") {
+			t.Fatalf("VendorAll should not download non-library executable: %v", got)
+		}
+	})
+
+	t.Run("unavailable vendor fails fast before downloading anything", func(t *testing.T) {
+		for _, plat := range []string{"linux_x86_64", "windows_x86_64"} {
+			dir := t.TempDir()
+			opts := append(baseOpts(plat, dir), WithVendor(VendorAppleCoreAI))
+			if _, err := Fetch(context.Background(), ver, opts...); err == nil {
+				t.Fatalf("%s: expected error for unavailable vendor apple_coreai", plat)
+			}
+			if got := listRegularFiles(t, dir); len(got) != 0 {
+				t.Fatalf("%s: expected empty dir on unavailable vendor failure, got %v", plat, got)
+			}
+		}
+	})
+}
+
+func TestFetchOfflineCacheReadinessTiers(t *testing.T) {
+	const ver = "2.5.0"
+	fixtures := map[string][]string{
+		"linux_x86_64": {
+			"libLiteRt.so",
+			"libLiteRtWebGpuAccelerator.so",
+			"libLiteRtCompilerPlugin_Nvidia.so",
+			"libLiteRtDispatch_Nvidia.so",
+			"libLiteRtCompilerPlugin_IntelOpenvino.so",
+		},
+		"windows_x86_64": {
+			"libLiteRt.dll",
+			"libLiteRtWebGpuAccelerator.dll",
+		},
+	}
+	dxcZip, dxcSHA := buildTestDXCZip(t, []byte("dxc-compiler"), []byte("dxc-il"))
+	srv, _, _ := makeFakeGCSServer(t, ver, fixtures, dxcZip)
+	srvURL := srv.URL
+	client := srv.Client()
+
+	opts := func(plat, dir string, extra ...Option) []Option {
+		o := []Option{
+			WithPlatform(plat),
+			WithDir(dir),
+			WithHTTPClient(client),
+			func(c *config) {
+				c.bucketBaseURL = srvURL
+				c.storageAPIBase = srvURL
+				c.dxcURL = srvURL + "/dxc.zip"
+				c.dxcSHA256 = dxcSHA
+			},
+		}
+		return append(o, extra...)
+	}
+
+	coreGPUDir := t.TempDir()
+	coreOnlyDir := t.TempDir()
+	vendorDir := t.TempDir()
+	winDir := t.TempDir()
+
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreGPUDir)...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreOnlyDir, WithGPUSupport(false))...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", vendorDir, WithVendor(VendorNvidia))...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("windows_x86_64", winDir)...); err != nil {
+		t.Fatal(err)
+	}
+
+	// Go offline.
+	srv.Close()
+
+	// Core + GPU cache checks.
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreGPUDir)...); err != nil {
+		t.Fatalf("offline core+gpu cache hit failed: %v", err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreGPUDir, WithGPUSupport(false))...); err != nil {
+		t.Fatalf("offline core-only request against core+gpu cache failed: %v", err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreGPUDir, WithVendor(VendorNvidia))...); err == nil {
+		t.Fatal("expected offline error when requested vendor nvidia is missing from cache")
+	}
+
+	// Core-only cache checks.
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreOnlyDir, WithGPUSupport(false))...); err != nil {
+		t.Fatalf("offline core-only cache hit failed: %v", err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", coreOnlyDir)...); err == nil {
+		t.Fatal("expected offline error when default GPU accelerator is missing from core-only cache")
+	}
+
+	// Vendor cache checks.
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", vendorDir, WithVendor(VendorNvidia))...); err != nil {
+		t.Fatalf("offline matching vendor cache hit failed: %v", err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("linux_x86_64", vendorDir, WithVendor(VendorIntelOpenVINO))...); err == nil {
+		t.Fatal("expected offline error when different vendor intel_openvino is missing from cache")
+	}
+
+	// Windows DXC offline check: corrupting dxil.dll fails with GPU+DXC enabled,
+	// succeeds when GPU support is disabled.
+	if err := os.WriteFile(filepath.Join(winDir, "dxil.dll"), []byte("corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fetch(context.Background(), ver, opts("windows_x86_64", winDir)...); err == nil {
+		t.Fatal("expected offline error when DXC checksum fails with GPU support enabled")
+	}
+	if _, err := Fetch(context.Background(), ver, opts("windows_x86_64", winDir, WithGPUSupport(false))...); err != nil {
+		t.Fatalf("offline windows core-only request should succeed despite corrupt DXC: %v", err)
 	}
 }
