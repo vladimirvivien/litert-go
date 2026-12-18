@@ -219,3 +219,33 @@ func TestHostBufferAlignmentValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidArgument for unaligned host buffer, got %v", err)
 	}
 }
+
+func TestWithDefaultRuntimeLibraryDir(t *testing.T) {
+	orig := []EnvOption{EnvIntOption(EnvMinLoggerSeverity, int64(LogWarning))}
+
+	if got := withDefaultRuntimeLibraryDir(orig, ""); len(got) != 1 || got[0] != orig[0] {
+		t.Fatalf("empty runtimeDir modified opts: got %+v", got)
+	}
+
+	gotNil := withDefaultRuntimeLibraryDir(nil, "/opt/litert/2.5.0")
+	if len(gotNil) != 1 || gotNil[0].Tag != EnvRuntimeLibraryDir || gotNil[0].StrVal != "/opt/litert/2.5.0" {
+		t.Fatalf("nil opts with runtimeDir: got %+v", gotNil)
+	}
+
+	gotPrepended := withDefaultRuntimeLibraryDir(orig, "/opt/litert/2.5.0")
+	if len(gotPrepended) != 2 || gotPrepended[0].Tag != EnvRuntimeLibraryDir || gotPrepended[0].StrVal != "/opt/litert/2.5.0" || gotPrepended[1] != orig[0] {
+		t.Fatalf("prepend runtimeDir: got %+v", gotPrepended)
+	}
+	if len(orig) != 1 || orig[0].Tag != EnvMinLoggerSeverity {
+		t.Fatalf("caller slice mutated: %+v", orig)
+	}
+
+	explicit := []EnvOption{
+		EnvIntOption(EnvMinLoggerSeverity, int64(LogError)),
+		EnvStringOption(EnvRuntimeLibraryDir, "/custom/dir"),
+	}
+	gotExplicit := withDefaultRuntimeLibraryDir(explicit, "/opt/litert/2.5.0")
+	if len(gotExplicit) != 2 || gotExplicit[1].Tag != EnvRuntimeLibraryDir || gotExplicit[1].StrVal != "/custom/dir" {
+		t.Fatalf("explicit EnvRuntimeLibraryDir was overridden: got %+v", gotExplicit)
+	}
+}

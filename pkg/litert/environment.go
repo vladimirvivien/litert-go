@@ -70,6 +70,9 @@ type Environment struct {
 }
 
 // NewEnvironment creates a LiteRtEnvironment with the supplied options.
+// When LoadedDir() is non-empty and opts does not specify EnvRuntimeLibraryDir,
+// LoadedDir() is automatically supplied so LiteRT can locate co-located
+// accelerator libraries without requiring LD_LIBRARY_PATH or DYLD_LIBRARY_PATH.
 func NewEnvironment(opts ...EnvOption) (*Environment, error) {
 	syms, err := ensureInit("")
 	if err != nil {
@@ -78,11 +81,31 @@ func NewEnvironment(opts ...EnvOption) (*Environment, error) {
 	return newEnvironmentWithSymbols(syms, opts...)
 }
 
+func hasEnvOption(opts []EnvOption, tag EnvOptionTag) bool {
+	for _, o := range opts {
+		if o.Tag == tag {
+			return true
+		}
+	}
+	return false
+}
+
+func withDefaultRuntimeLibraryDir(opts []EnvOption, runtimeDir string) []EnvOption {
+	if runtimeDir == "" || hasEnvOption(opts, EnvRuntimeLibraryDir) {
+		return opts
+	}
+	out := make([]EnvOption, 0, len(opts)+1)
+	out = append(out, EnvStringOption(EnvRuntimeLibraryDir, runtimeDir))
+	out = append(out, opts...)
+	return out
+}
+
 func newEnvironmentWithSymbols(syms *capi.Symbols, opts ...EnvOption) (*Environment, error) {
 	if syms == nil {
 		return nil, &Error{Op: "NewEnvironment", Sentinel: ErrClosed}
 	}
 
+	opts = withDefaultRuntimeLibraryDir(opts, LoadedDir())
 	env := &Environment{syms: syms}
 	var callPin runtime.Pinner
 	defer callPin.Unpin()
