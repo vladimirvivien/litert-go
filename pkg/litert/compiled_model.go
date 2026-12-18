@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -31,22 +32,61 @@ type CompiledModel struct {
 	closed           atomic.Bool
 }
 
+// npuCompileMu serializes LiteRtCreateCompiledModel calls targeting AccelNPU;
+// LiteRT 2.5.0 does not guarantee concurrent NPU model compilation safety.
+// Global lock acquisition order across compilation is:
+// npuCompileMu -> Model.compileMu -> Options.mu.
+var npuCompileMu sync.Mutex
+
+func acquireCompileLocks(model *Model, opts *Options) func() {
+	needNPU := opts != nil && Accelerator(opts.accel.Load())&AccelNPU != 0
+	for {
+		if needNPU {
+			npuCompileMu.Lock()
+		}
+		model.compileMu.Lock()
+		if opts != nil {
+			opts.mu.Lock()
+			if !needNPU && Accelerator(opts.accel.Load())&AccelNPU != 0 {
+				opts.mu.Unlock()
+				model.compileMu.Unlock()
+				needNPU = true
+				continue
+			}
+		}
+		return func() {
+			if opts != nil {
+				opts.mu.Unlock()
+			}
+			model.compileMu.Unlock()
+			if needNPU {
+				npuCompileMu.Unlock()
+			}
+		}
+	}
+}
+
 // Compile compiles model for env using opts (or nil for default CPU options).
 func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, error) {
 	if !env.valid() || !model.valid() {
 		return nil, ErrClosed
 	}
+
+	unlock := acquireCompileLocks(model, opts)
+	if !env.valid() || !model.valid() {
+		unlock()
+		return nil, ErrClosed
+	}
 	var optHandle uintptr
 	if opts != nil {
 		if !opts.valid() {
+			unlock()
 			return nil, ErrClosed
 		}
 		optHandle = opts.handle
 	}
 
 	var pin runtime.Pinner
-	defer pin.Unpin()
-
 	e := env.handle
 	m := model.handle
 	var handle uintptr
@@ -57,17 +97,23 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 		capi.Ptr(&pin, &optHandle),
 		capi.Out(&pin, &handle),
 	)
+	pin.Unpin()
 	if err := statusErr("LiteRtCreateCompiledModel", st, callErr); err != nil {
+		unlock()
 		return nil, err
 	}
-	cm := &CompiledModel{
-		syms:   env.syms,
-		handle: handle,
-		env:    env,
-		model:  model,
-	}
+	var externalPins []*pinnedHostRef
 	if opts != nil {
-		cm.externalPins = opts.retainExternalPins()
+		externalPins = opts.retainExternalPinsLocked()
+	}
+	unlock()
+
+	cm := &CompiledModel{
+		syms:         env.syms,
+		handle:       handle,
+		env:          env,
+		model:        model,
+		externalPins: externalPins,
 	}
 	trackHandle(cm)
 

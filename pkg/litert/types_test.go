@@ -97,3 +97,30 @@ func TestAllocAlignedBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestBufferTypeUserCustomAndVendorConstants(t *testing.T) {
+	if BufferOpenVINO != BufferUserCustom {
+		t.Fatalf("BufferOpenVINO = %d, want %d", BufferOpenVINO, BufferUserCustom)
+	}
+	tests := []struct {
+		bt         BufferType
+		wantStr    string
+		wantCustom bool
+	}{
+		{BufferType(99), "BufferType(99)", false},
+		{BufferUserCustom, "user_custom", true},
+		{BufferOpenVINO, "user_custom", true},
+		{BufferNvidiaCUDA, "nvidia_cuda", true},
+		{BufferAppleCoreAI, "apple_coreai", true},
+		{BufferUserCustomEnd, "BufferType(199)", true},
+		{BufferType(200), "BufferType(200)", false},
+	}
+	for _, tc := range tests {
+		if got := tc.bt.String(); got != tc.wantStr {
+			t.Errorf("BufferType(%d).String() = %q, want %q", tc.bt, got, tc.wantStr)
+		}
+		if got := tc.bt.IsUserCustom(); got != tc.wantCustom {
+			t.Errorf("BufferType(%d).IsUserCustom() = %v, want %v", tc.bt, got, tc.wantCustom)
+		}
+	}
+}

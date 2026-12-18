@@ -82,7 +82,18 @@ const (
 	BufferVulkanImage       BufferType = 44
 	BufferVulkanImageFP16   BufferType = 45
 	BufferVulkanPacked      BufferType = 46
+	BufferUserCustom        BufferType = 100
+	BufferOpenVINO          BufferType = 100
+	BufferNvidiaCUDA        BufferType = 101
+	BufferAppleCoreAI       BufferType = 102
+	BufferUserCustomEnd     BufferType = 199
 )
+
+// IsUserCustom reports whether b falls within the vendor/user custom buffer
+// type range [BufferUserCustom, BufferUserCustomEnd].
+func (b BufferType) IsUserCustom() bool {
+	return b >= BufferUserCustom && b <= BufferUserCustomEnd
+}
 
 // String returns a concise name for the buffer storage kind.
 func (b BufferType) String() string {
@@ -155,6 +166,12 @@ func (b BufferType) String() string {
 		return "vulkan_image_fp16"
 	case BufferVulkanPacked:
 		return "vulkan_packed"
+	case BufferUserCustom:
+		return "user_custom"
+	case BufferNvidiaCUDA:
+		return "nvidia_cuda"
+	case BufferAppleCoreAI:
+		return "apple_coreai"
 	default:
 		return fmt.Sprintf("BufferType(%d)", int32(b))
 	}

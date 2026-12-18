@@ -35,6 +35,7 @@ type Options struct {
 	pin          runtime.Pinner
 	retained     [][]byte
 	externalPins []*pinnedHostRef
+	accel        atomic.Int32
 	closed       atomic.Bool
 }
 
@@ -75,6 +76,12 @@ func (o *Options) valid() bool {
 
 // SetHardwareAccelerators updates the target hardware accelerators bitmask.
 func (o *Options) SetHardwareAccelerators(accel Accelerator) error {
+	if o == nil {
+		return ErrClosed
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
 	if !o.valid() {
 		return ErrClosed
 	}
@@ -88,7 +95,11 @@ func (o *Options) SetHardwareAccelerators(accel Accelerator) error {
 		capi.Ptr(&pin, &h),
 		capi.Ptr(&pin, &a),
 	)
-	return statusErr("LiteRtSetOptionsHardwareAccelerators", st, callErr)
+	if err := statusErr("LiteRtSetOptionsHardwareAccelerators", st, callErr); err != nil {
+		return err
+	}
+	o.accel.Store(a)
+	return nil
 }
 
 // HardwareAccelerators returns the configured hardware accelerators bitmask.
@@ -221,13 +232,8 @@ func (o *Options) AddExternalTensorBinding(signatureName, tensorName string, dat
 	return nil
 }
 
-func (o *Options) retainExternalPins() []*pinnedHostRef {
-	if o == nil {
-		return nil
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.closed.Load() || len(o.externalPins) == 0 {
+func (o *Options) retainExternalPinsLocked() []*pinnedHostRef {
+	if o == nil || o.closed.Load() || len(o.externalPins) == 0 {
 		return nil
 	}
 	out := make([]*pinnedHostRef, len(o.externalPins))
@@ -279,24 +285,29 @@ func (o *Options) Close() error {
 type CPUKernelMode string
 
 const (
-	KernelXNNPACK   CPUKernelMode = "xnnpack"
+	KernelDelegate  CPUKernelMode = "delegate"
 	KernelBuiltin   CPUKernelMode = "builtin"
 	KernelReference CPUKernelMode = "reference"
 )
 
 // CPUOptions configures the XNNPACK/CPU accelerator opaque payload ("xnnpack").
 type CPUOptions struct {
-	KernelMode          CPUKernelMode
-	NumThreads          int
-	Flags               *uint32
-	HintSingleDelegate  *bool
-	WeightCachePath     string
-	WeightCacheFileDesc *int
+	KernelMode                  CPUKernelMode
+	EnableYNNPACK               *bool
+	NumThreads                  int
+	Flags                       *uint32
+	HintSingleDelegate          *bool
+	WeightCachePath             string
+	WeightCacheFileDesc         *int
+	YNNPACKStaticShape          *bool
+	YNNPACKFastMath             *bool
+	YNNPACKConsistentArithmetic *bool
+	YNNPACKNoExcessPrecision    *bool
 }
 
 // Validate verifies CPUOptions constraints.
 func (c CPUOptions) Validate() error {
-	if c.KernelMode != "" && c.KernelMode != KernelXNNPACK && c.KernelMode != KernelBuiltin && c.KernelMode != KernelReference {
+	if c.KernelMode != "" && c.KernelMode != KernelDelegate && c.KernelMode != KernelBuiltin && c.KernelMode != KernelReference {
 		return &Error{Op: "CPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid kernel mode %q", c.KernelMode)}
 	}
 	if c.NumThreads < 0 {
@@ -304,6 +315,9 @@ func (c CPUOptions) Validate() error {
 	}
 	if c.WeightCachePath != "" && c.WeightCacheFileDesc != nil {
 		return &Error{Op: "CPUOptions", Sentinel: ErrInvalidArgument, Msg: "cannot set both WeightCachePath and WeightCacheFileDesc"}
+	}
+	if err := validateTOMLString("CPUOptions", "weight_cache_file_path", c.WeightCachePath); err != nil {
+		return err
 	}
 	if c.WeightCacheFileDesc != nil && *c.WeightCacheFileDesc < 0 {
 		return &Error{Op: "CPUOptions", Sentinel: ErrInvalidArgument, Msg: "weight_cache_file_descriptor cannot be negative"}
@@ -317,24 +331,23 @@ func (c CPUOptions) ToTOML() (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	if c.KernelMode != "" {
-		fmt.Fprintf(&b, "kernel_mode = %s\n", tomlQuote(string(c.KernelMode)))
-	}
+	writeTOMLString(&b, "kernel_mode", string(c.KernelMode))
+	writeTOMLBool(&b, "enable_ynnpack", c.EnableYNNPACK)
 	if c.NumThreads > 0 {
 		fmt.Fprintf(&b, "num_threads = %d\n", c.NumThreads)
 	}
 	if c.Flags != nil {
 		fmt.Fprintf(&b, "flags = %d\n", *c.Flags)
 	}
-	if c.HintSingleDelegate != nil {
-		fmt.Fprintf(&b, "hint_fully_delegated_to_single_delegate = %t\n", *c.HintSingleDelegate)
-	}
-	if c.WeightCachePath != "" {
-		fmt.Fprintf(&b, "weight_cache_file_path = %s\n", tomlQuote(c.WeightCachePath))
-	}
+	writeTOMLBool(&b, "hint_fully_delegated_to_single_delegate", c.HintSingleDelegate)
+	writeTOMLString(&b, "weight_cache_file_path", c.WeightCachePath)
 	if c.WeightCacheFileDesc != nil {
 		fmt.Fprintf(&b, "weight_cache_file_descriptor = %d\n", *c.WeightCacheFileDesc)
 	}
+	writeTOMLBool(&b, "ynnpack_static_shape", c.YNNPACKStaticShape)
+	writeTOMLBool(&b, "ynnpack_fast_math", c.YNNPACKFastMath)
+	writeTOMLBool(&b, "ynnpack_consistent_arithmetic", c.YNNPACKConsistentArithmetic)
+	writeTOMLBool(&b, "ynnpack_no_excess_precision", c.YNNPACKNoExcessPrecision)
 	return b.String(), nil
 }
 
@@ -367,9 +380,10 @@ const (
 type GPUPrecision int
 
 const (
-	GPUPrecisionDefault GPUPrecision = 0
-	GPUPrecisionFP16    GPUPrecision = 1
-	GPUPrecisionFP32    GPUPrecision = 2
+	GPUPrecisionDefault           GPUPrecision = 0
+	GPUPrecisionFP16              GPUPrecision = 1
+	GPUPrecisionFP32              GPUPrecision = 2
+	GPUPrecisionFP16WithFP32Accum GPUPrecision = 3
 )
 
 // GPUPriority selects GPU queue priority.
@@ -403,37 +417,47 @@ const (
 
 // GPUOptions configures the GPU accelerator opaque payload ("gpu_options").
 type GPUOptions struct {
-	Backend                      *GPUBackend
-	Precision                    *GPUPrecision
-	Priority                     *GPUPriority
-	WaitType                     *GPUWaitType
-	BufferStorageType            *GPUBufferStorageType
-	ConstantTensorsSharing       *bool
-	InfiniteFloatCapping         *bool
-	BenchmarkMode                *bool
-	AllowSrcQuantizedFcConvOps   *bool
-	HintWaitingForCompletion     *bool
-	KernelBatchSize              *int
-	PreferTextureWeights         *bool
-	SerializationDir             string
-	ModelCacheKey                string
-	SerializeProgramCache        *bool
-	CacheCompiledProgramsOnly    *bool
-	SerializeExternalTensors     *bool
-	ExternalTensorsMode          *bool
-	ExternalTensorPatterns       []string
-	MadviseOriginalSharedTensors *bool
-	DisableShaderOptimization    *bool
-	NumStepsCommandBufferPrep    *int
-	UseMetalArgumentBuffers      *bool
-	PreferredDeviceSubstr        string
-	HintSingleDelegate           *bool
-	NumThreadsToUpload           *int
-	NumThreadsToCompile          *int
-	ConvertWeightsOnGPU          *bool
-	WaitForWeightsConversion     *bool
-	ProgramCacheFD               *int
-	WeightCacheFD                *int
+	Backend                         *GPUBackend
+	Precision                       *GPUPrecision
+	Priority                        *GPUPriority
+	WaitType                        *GPUWaitType
+	BufferStorageType               *GPUBufferStorageType
+	ConstantTensorsSharing          *bool
+	InfiniteFloatCapping            *bool
+	BenchmarkMode                   *bool
+	AllowSrcQuantizedFcConvOps      *bool
+	HintWaitingForCompletion        *bool
+	KernelBatchSize                 *int
+	PreferTextureWeights            *bool
+	SerializationDir                string
+	ModelCacheKey                   string
+	SerializeProgramCache           *bool
+	CacheCompiledProgramsOnly       *bool
+	SerializeExternalTensors        *bool
+	ExternalTensorsMode             *bool
+	ExternalTensorPatterns          []string
+	MadviseOriginalSharedTensors    *bool
+	DisableShaderOptimization       *bool
+	NumStepsCommandBufferPrep       *int
+	UseMetalArgumentBuffers         *bool
+	EnableMetalResidencySet         *bool
+	PreferredDeviceSubstr           string
+	HintSingleDelegate              *bool
+	NumThreadsToUpload              *int
+	NumThreadsToCompile             *int
+	ConvertWeightsOnGPU             *bool
+	WaitForWeightsConversion        *bool
+	ProgramCacheFD                  *int
+	WeightCacheFD                   *int
+	BufferStorageTensorPatterns     []string
+	UseIRModel                      *bool
+	EnableFastTuning                *bool
+	EnableOpProfiling               *bool
+	EnableOpProfilingDetailedReport *bool
+	DebugDelegatePartition          *bool
+	DebugFirstDelegateNodeIndex     *int
+	DebugLastDelegateNodeIndex      *int
+	PartitionOnly                   *bool
 }
 
 // Validate checks GPUOptions constraints.
@@ -441,7 +465,7 @@ func (g GPUOptions) Validate() error {
 	if g.Backend != nil && (*g.Backend < GPUBackendAutomatic || *g.Backend > GPUBackendOpenGL) {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU backend %d", *g.Backend)}
 	}
-	if g.Precision != nil && (*g.Precision < GPUPrecisionDefault || *g.Precision > GPUPrecisionFP32) {
+	if g.Precision != nil && (*g.Precision < GPUPrecisionDefault || *g.Precision > GPUPrecisionFP16WithFP32Accum) {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid GPU precision %d", *g.Precision)}
 	}
 	if g.Priority != nil && (*g.Priority < GPUPriorityDefault || *g.Priority > GPUPriorityHigh) {
@@ -471,7 +495,28 @@ func (g GPUOptions) Validate() error {
 	if g.WeightCacheFD != nil && *g.WeightCacheFD < 0 {
 		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "weight_cache_fd cannot be negative"}
 	}
-	return nil
+	if g.DebugFirstDelegateNodeIndex != nil && *g.DebugFirstDelegateNodeIndex < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "debug_first_delegate_node_index cannot be negative"}
+	}
+	if g.DebugLastDelegateNodeIndex != nil && *g.DebugLastDelegateNodeIndex < 0 {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "debug_last_delegate_node_index cannot be negative"}
+	}
+	if g.DebugFirstDelegateNodeIndex != nil && g.DebugLastDelegateNodeIndex != nil && *g.DebugFirstDelegateNodeIndex > *g.DebugLastDelegateNodeIndex {
+		return &Error{Op: "GPUOptions", Sentinel: ErrInvalidArgument, Msg: "debug_first_delegate_node_index cannot exceed debug_last_delegate_node_index"}
+	}
+	if err := validateTOMLString("GPUOptions", "serialization_dir", g.SerializationDir); err != nil {
+		return err
+	}
+	if err := validateTOMLString("GPUOptions", "model_cache_key", g.ModelCacheKey); err != nil {
+		return err
+	}
+	if err := validateTOMLString("GPUOptions", "preferred_device_substr", g.PreferredDeviceSubstr); err != nil {
+		return err
+	}
+	if err := validateTOMLStringSlice("GPUOptions", "external_tensor_patterns", g.ExternalTensorPatterns); err != nil {
+		return err
+	}
+	return validateTOMLStringSlice("GPUOptions", "buffer_storage_tensor_patterns", g.BufferStorageTensorPatterns)
 }
 
 // ToTOML serializes GPUOptions using LiteRT's "gpu_options" TOML schema.
@@ -494,21 +539,13 @@ func (g GPUOptions) ToTOML() (string, error) {
 	writeTOMLBool(&b, "serialize_program_cache", g.SerializeProgramCache)
 	writeTOMLBool(&b, "serialize_external_tensors", g.SerializeExternalTensors)
 	writeTOMLBool(&b, "external_tensors_mode", g.ExternalTensorsMode)
-	if len(g.ExternalTensorPatterns) > 0 {
-		b.WriteString("external_tensor_patterns = [")
-		for i, pat := range g.ExternalTensorPatterns {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(tomlQuote(pat))
-		}
-		b.WriteString("]\n")
-	}
+	writeTOMLStringArray(&b, "external_tensor_patterns", g.ExternalTensorPatterns)
 	writeTOMLEnum(&b, "backend", g.Backend)
 	writeTOMLEnum(&b, "priority", g.Priority)
 	writeTOMLBool(&b, "madvise_original_shared_tensors", g.MadviseOriginalSharedTensors)
 	writeTOMLInt(&b, "num_steps_of_command_buffer_preparations", g.NumStepsCommandBufferPrep)
 	writeTOMLBool(&b, "use_metal_argument_buffers", g.UseMetalArgumentBuffers)
+	writeTOMLBool(&b, "enable_metal_residency_set", g.EnableMetalResidencySet)
 	writeTOMLEnum(&b, "wait_type", g.WaitType)
 	writeTOMLString(&b, "preferred_device_substr", g.PreferredDeviceSubstr)
 	writeTOMLBool(&b, "hint_fully_delegated_to_single_delegate", g.HintSingleDelegate)
@@ -520,6 +557,15 @@ func (g GPUOptions) ToTOML() (string, error) {
 	writeTOMLInt(&b, "program_cache_fd", g.ProgramCacheFD)
 	writeTOMLInt(&b, "weight_cache_fd", g.WeightCacheFD)
 	writeTOMLBool(&b, "cache_only_compiled_programs", g.CacheCompiledProgramsOnly)
+	writeTOMLStringArray(&b, "buffer_storage_tensor_patterns", g.BufferStorageTensorPatterns)
+	writeTOMLBool(&b, "use_ir_model", g.UseIRModel)
+	writeTOMLBool(&b, "enable_fast_tuning", g.EnableFastTuning)
+	writeTOMLBool(&b, "enable_op_profiling", g.EnableOpProfiling)
+	writeTOMLBool(&b, "enable_op_profiling_detailed_report", g.EnableOpProfilingDetailedReport)
+	writeTOMLBool(&b, "debug_delegate_partition", g.DebugDelegatePartition)
+	writeTOMLInt(&b, "debug_first_delegate_node_index", g.DebugFirstDelegateNodeIndex)
+	writeTOMLInt(&b, "debug_last_delegate_node_index", g.DebugLastDelegateNodeIndex)
+	writeTOMLBool(&b, "partition_only", g.PartitionOnly)
 	return b.String(), nil
 }
 
@@ -553,12 +599,28 @@ type RuntimeOptions struct {
 	ErrorReporterMode              *ErrorReporterMode
 	CompressQuantizationZeroPoints *bool
 	DisableDelegateClustering      *bool
+	SelectedSignatures             []string
 }
 
 // Validate checks RuntimeOptions constraints.
 func (r RuntimeOptions) Validate() error {
 	if r.ErrorReporterMode != nil && (*r.ErrorReporterMode < ErrorReporterNone || *r.ErrorReporterMode > ErrorReporterBuffer) {
 		return &Error{Op: "RuntimeOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("invalid error reporter mode %d", *r.ErrorReporterMode)}
+	}
+	if len(r.SelectedSignatures) > 0 {
+		seen := make(map[string]struct{}, len(r.SelectedSignatures))
+		for _, key := range r.SelectedSignatures {
+			if key == "" {
+				return &Error{Op: "RuntimeOptions", Sentinel: ErrInvalidArgument, Msg: "selected_signature_keys entry cannot be empty"}
+			}
+			if err := validateTOMLString("RuntimeOptions", "selected_signature_keys", key); err != nil {
+				return err
+			}
+			if _, dup := seen[key]; dup {
+				return &Error{Op: "RuntimeOptions", Sentinel: ErrInvalidArgument, Msg: fmt.Sprintf("duplicate selected_signature_keys entry %q", key)}
+			}
+			seen[key] = struct{}{}
+		}
 	}
 	return nil
 }
@@ -573,6 +635,7 @@ func (r RuntimeOptions) ToTOML() (string, error) {
 	writeTOMLEnum(&b, "error_reporter_mode", r.ErrorReporterMode)
 	writeTOMLBool(&b, "compress_quantization_zero_points", r.CompressQuantizationZeroPoints)
 	writeTOMLBool(&b, "disable_delegate_clustering", r.DisableDelegateClustering)
+	writeTOMLStringArray(&b, "selected_signature_keys", r.SelectedSignatures)
 	return b.String(), nil
 }
 
@@ -615,34 +678,45 @@ func writeTOMLString(b *strings.Builder, key, v string) {
 	}
 }
 
-func tomlQuote(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('"')
-	for _, r := range s {
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			if r < 0x20 || r == 0x7f {
-				fmt.Fprintf(&b, `\u%04X`, r)
-			} else {
-				b.WriteRune(r)
-			}
+// validateTOMLString enforces LiteRT's flat option wire format constraints:
+// backslashes are passed through literally for Windows paths, while quotes,
+// newlines, carriage returns, and NUL bytes are rejected because the runtime
+// TOML decoder does not unescape sequences.
+func validateTOMLString(op, key, v string) error {
+	if strings.ContainsAny(v, "\"\n\r\x00") {
+		return &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("%s contains unsupported character (quote, newline, carriage return, or NUL)", key),
 		}
 	}
-	b.WriteByte('"')
-	return b.String()
+	return nil
+}
+
+func validateTOMLStringSlice(op, key string, vals []string) error {
+	for _, v := range vals {
+		if err := validateTOMLString(op, key, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeTOMLStringArray(b *strings.Builder, key string, vals []string) {
+	if len(vals) == 0 {
+		return
+	}
+	b.WriteString(key)
+	b.WriteString(" = [")
+	for i, v := range vals {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(tomlQuote(v))
+	}
+	b.WriteString("]\n")
+}
+
+func tomlQuote(s string) string {
+	return `"` + s + `"`
 }

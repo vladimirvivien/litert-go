@@ -443,3 +443,207 @@ func TestLiveOpenFD(t *testing.T) {
 		t.Fatalf("OpenFD AssociatedFile: want ErrUnsupported, got %v", aErr)
 	}
 }
+
+func TestLiveConcurrentRunnerPoolCreation(t *testing.T) {
+	requireLiveRuntime(t)
+
+	var profBefore int
+	if prof := litert.HandleProfile(); prof != nil {
+		profBefore = prof.Count()
+	}
+
+	ctx := context.Background()
+	eng, err := litert.Open(ctx, testdataPath(t, "simple_l2_norm.tflite"),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = eng.Close()
+		if prof := litert.HandleProfile(); prof != nil {
+			if after := prof.Count(); after != profBefore {
+				t.Fatalf("HandleProfile leaked handles after concurrent pool creation: before=%d after=%d", profBefore, after)
+			}
+		}
+	}()
+
+	inName := eng.DefaultSignature().InputNames()[0]
+	expected := float32(1.0 / math.Sqrt(768))
+
+	var wg sync.WaitGroup
+	for g := range 6 {
+		wg.Go(func() {
+			pool, pErr := eng.NewRunnerPool(2,
+				litert.WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: 1})),
+			)
+			if pErr != nil {
+				t.Errorf("goroutine %d NewRunnerPool: %v", g, pErr)
+				return
+			}
+			in := make([]float32, 768)
+			for i := range in {
+				in[i] = float32(g + 1)
+			}
+			out, rErr := pool.Run(ctx, litert.Inputs{inName: in})
+			if rErr != nil {
+				_ = pool.Close()
+				t.Errorf("goroutine %d pool.Run: %v", g, rErr)
+				return
+			}
+			sl, sErr := out.FirstSlice[float32]()
+			if sErr != nil || math.Abs(float64(sl[0]-expected)) > 1e-4 {
+				_ = pool.Close()
+				t.Errorf("goroutine %d output=%v err=%v want~%v", g, sl, sErr, expected)
+				return
+			}
+			if cErr := pool.Close(); cErr != nil {
+				t.Errorf("goroutine %d pool.Close: %v", g, cErr)
+			}
+		})
+	}
+	wg.Wait()
+	runtime.GC()
+}
+
+func TestLiveCPUOptionsEffective(t *testing.T) {
+	requireLiveRuntime(t)
+
+	ctx := context.Background()
+	modelPath := testdataPath(t, "simple_l2_norm.tflite")
+
+	engDel, err := litert.Open(ctx, modelPath,
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithCPUOptions(litert.CPUOptions{
+			KernelMode: litert.KernelDelegate,
+			NumThreads: 2,
+		}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatalf("Open(KernelDelegate): %v", err)
+	}
+	defer func() { _ = engDel.Close() }()
+
+	engBuiltin, err := litert.Open(ctx, modelPath,
+		litert.WithAccelerator(litert.AccelCPU),
+		litert.WithCPUOptions(litert.CPUOptions{
+			KernelMode: litert.KernelBuiltin,
+			NumThreads: 1,
+		}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatalf("Open(KernelBuiltin): %v", err)
+	}
+	defer func() { _ = engBuiltin.Close() }()
+
+	dmDel, err := engDel.CompiledModel().DelegationMetrics()
+	if err != nil {
+		t.Fatalf("DelegationMetrics(KernelDelegate): %v", err)
+	}
+	dmBuiltin, err := engBuiltin.CompiledModel().DelegationMetrics()
+	if err != nil {
+		t.Fatalf("DelegationMetrics(KernelBuiltin): %v", err)
+	}
+
+	hasCPUAccel := func(dm litert.DelegationMetrics) bool {
+		for _, a := range dm.Accelerators {
+			if a.HardwareType == litert.AccelCPU {
+				return true
+			}
+		}
+		return false
+	}
+	t.Logf("KernelDelegate metrics=%+v; KernelBuiltin metrics=%+v", dmDel, dmBuiltin)
+	if !hasCPUAccel(dmDel) {
+		t.Fatalf("expected CPU accelerator registered under KernelDelegate, got %+v", dmDel)
+	}
+	if len(dmBuiltin.Accelerators) != 0 {
+		t.Fatalf("expected no accelerators under KernelBuiltin, got %+v", dmBuiltin)
+	}
+
+	inName := engDel.DefaultSignature().InputNames()[0]
+	in := make([]float32, 768)
+	for i := range in {
+		in[i] = 2.0
+	}
+	outDel, err := engDel.Run(ctx, litert.Inputs{inName: in})
+	if err != nil {
+		t.Fatalf("Run(KernelDelegate): %v", err)
+	}
+	outBuiltin, err := engBuiltin.Run(ctx, litert.Inputs{inName: in})
+	if err != nil {
+		t.Fatalf("Run(KernelBuiltin): %v", err)
+	}
+	sDel, err := outDel.FirstSlice[float32]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sBuiltin, err := outBuiltin.FirstSlice[float32]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range min(len(sDel), len(sBuiltin)) {
+		if math.Abs(float64(sDel[i]-sBuiltin[i])) > 1e-4 {
+			t.Fatalf("mismatch at %d: delegate=%v builtin=%v", i, sDel[i], sBuiltin[i])
+		}
+	}
+}
+
+func TestLiveSelectedSignaturesAndCompilerOptions(t *testing.T) {
+	requireLiveRuntime(t)
+
+	ctx := context.Background()
+	revPath := testdataPath(t, "reverse_signature_model.tflite")
+
+	probe, err := litert.Open(ctx, revPath, litert.WithLogSeverity(litert.LogWarning))
+	if err != nil {
+		t.Fatalf("probe Open(%s): %v", revPath, err)
+	}
+	sigs := probe.Signatures()
+	if len(sigs) == 0 {
+		_ = probe.Close()
+		t.Fatal("expected at least one signature on reverse_signature_model.tflite")
+	}
+	sigKey := sigs[0].Key()
+	_ = probe.Close()
+
+	engSel, err := litert.Open(ctx, revPath,
+		litert.WithRuntimeOptions(litert.RuntimeOptions{
+			SelectedSignatures: []string{sigKey},
+		}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatalf("Open with SelectedSignatures(%q): %v", sigKey, err)
+	}
+	_ = engSel.Close()
+
+	engComp, err := litert.Open(ctx, testdataPath(t, "simple_l2_norm.tflite"),
+		litert.WithCompilerOptions(litert.CompilerOptions{
+			PartitionStrategy:        new(litert.PartitionStrategyAcyclic),
+			RejectPartialCompilation: new(true),
+		}),
+		litert.WithLogSeverity(litert.LogWarning),
+	)
+	if err != nil {
+		t.Fatalf("Open with CompilerOptions: %v", err)
+	}
+	defer func() { _ = engComp.Close() }()
+
+	inName := engComp.DefaultSignature().InputNames()[0]
+	in := make([]float32, 768)
+	for i := range in {
+		in[i] = 2.0
+	}
+	out, err := engComp.Run(ctx, litert.Inputs{inName: in})
+	if err != nil {
+		t.Fatalf("Run with CompilerOptions: %v", err)
+	}
+	res, err := out.FirstSlice[float32]()
+	expected := float32(1.0 / math.Sqrt(768))
+	if err != nil || math.Abs(float64(res[0]-expected)) > 1e-4 {
+		t.Fatalf("output=%v err=%v want~%v", res, err, expected)
+	}
+}

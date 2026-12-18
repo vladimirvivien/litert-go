@@ -46,7 +46,7 @@ Configure `litert.WithCPUOptions(litert.CPUOptions{...})`:
 
 | Field | Type | Effect |
 |---|---|---|
-| `KernelMode` | `CPUKernelMode` | `KernelXNNPACK` (`"xnnpack"`), `KernelBuiltin` (`"builtin"`), or `KernelReference` (`"reference"`). |
+| `KernelMode` | `CPUKernelMode` | `KernelDelegate` (`"delegate"`), `KernelBuiltin` (`"builtin"`), or `KernelReference` (`"reference"`). |
 | `NumThreads` | `int` | Worker thread count for XNNPACK execution. |
 | `Flags` | `*uint32` | Raw XNNPACK delegate option bitmask. |
 | `HintSingleDelegate` | `*bool` | Hints that the entire graph targets a single delegate. |

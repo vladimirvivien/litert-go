@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -21,6 +22,7 @@ type Model struct {
 	sourcePath string
 	backing    []byte
 	pin        runtime.Pinner
+	compileMu  sync.Mutex
 	closed     atomic.Bool
 }
 
@@ -104,7 +106,13 @@ func OpenModelFromBuffer(env *Environment, data []byte) (*Model, error) {
 
 // Close destroys the model and releases any pinned backing buffer.
 func (m *Model) Close() error {
-	if m == nil || m.closed.Swap(true) {
+	if m == nil {
+		return nil
+	}
+	m.compileMu.Lock()
+	defer m.compileMu.Unlock()
+
+	if m.closed.Swap(true) {
 		return nil
 	}
 	untrackHandle(m)

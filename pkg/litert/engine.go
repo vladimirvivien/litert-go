@@ -19,25 +19,32 @@ type externalBinding struct {
 }
 
 type openConfig struct {
-	libDir           string
-	accel            Accelerator
-	hasCPU           bool
-	cpuOpts          CPUOptions
-	hasGPU           bool
-	gpuOpts          GPUOptions
-	hasRuntime       bool
-	runtimeOpts      RuntimeOptions
-	envOpts          []EnvOption
-	hasLogSeverity   bool
-	logSeverity      LogSeverity
-	cacheDir         string
-	externalBindings []externalBinding
+	libDir               string
+	accel                Accelerator
+	hasCPU               bool
+	cpuOpts              CPUOptions
+	hasGPU               bool
+	gpuOpts              GPUOptions
+	hasRuntime           bool
+	runtimeOpts          RuntimeOptions
+	hasCompiler          bool
+	compilerOpts         CompilerOptions
+	envOpts              []EnvOption
+	hasLogSeverity       bool
+	logSeverity          LogSeverity
+	cacheDir             string
+	dispatchLibDir       string
+	compilerPluginLibDir string
+	externalBindings     []externalBinding
 }
 
 func (c openConfig) clone() openConfig {
 	c.envOpts = slices.Clone(c.envOpts)
 	c.externalBindings = slices.Clone(c.externalBindings)
 	c.gpuOpts.ExternalTensorPatterns = slices.Clone(c.gpuOpts.ExternalTensorPatterns)
+	c.gpuOpts.BufferStorageTensorPatterns = slices.Clone(c.gpuOpts.BufferStorageTensorPatterns)
+	c.runtimeOpts.SelectedSignatures = slices.Clone(c.runtimeOpts.SelectedSignatures)
+	c.compilerOpts = c.compilerOpts.clone()
 	return c
 }
 
@@ -96,6 +103,14 @@ func WithRuntimeOptions(cfg RuntimeOptions) CompileOption {
 	})
 }
 
+// WithCompilerOptions configures compiler-plugin partitioning and shape options.
+func WithCompilerOptions(cfg CompilerOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasCompiler = true
+		c.compilerOpts = cfg.clone()
+	})
+}
+
 // WithEnvOptions appends raw Environment configuration options.
 func WithEnvOptions(opts ...EnvOption) OpenOption {
 	return openOptionFunc(func(c *openConfig) { c.envOpts = append(c.envOpts, opts...) })
@@ -112,6 +127,18 @@ func WithLogSeverity(sev LogSeverity) OpenOption {
 // WithCacheDir configures the LiteRT compiler cache directory.
 func WithCacheDir(dir string) OpenOption {
 	return openOptionFunc(func(c *openConfig) { c.cacheDir = dir })
+}
+
+// WithDispatchLibraryDir sets EnvDispatchLibraryDir for vendor NPU dispatch
+// library discovery.
+func WithDispatchLibraryDir(dir string) OpenOption {
+	return openOptionFunc(func(c *openConfig) { c.dispatchLibDir = dir })
+}
+
+// WithCompilerPluginLibraryDir sets EnvCompilerPluginLibraryDir for vendor NPU
+// compiler plugin discovery.
+func WithCompilerPluginLibraryDir(dir string) OpenOption {
+	return openOptionFunc(func(c *openConfig) { c.compilerPluginLibDir = dir })
 }
 
 // WithExternalTensorBinding binds caller-owned host memory data to tensorName
@@ -234,6 +261,12 @@ func buildEnvOptions(cfg *openConfig) []EnvOption {
 	if cfg.cacheDir != "" {
 		all = append(all, EnvStringOption(EnvCompilerCacheDir, cfg.cacheDir))
 	}
+	if cfg.dispatchLibDir != "" {
+		all = append(all, EnvStringOption(EnvDispatchLibraryDir, cfg.dispatchLibDir))
+	}
+	if cfg.compilerPluginLibDir != "" {
+		all = append(all, EnvStringOption(EnvCompilerPluginLibraryDir, cfg.compilerPluginLibDir))
+	}
 	return all
 }
 
@@ -256,6 +289,12 @@ func buildCompileOptions(syms *capi.Symbols, cfg *openConfig) (*Options, error) 
 	}
 	if cfg.hasRuntime {
 		if addErr := o.AddRuntimeOptions(cfg.runtimeOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasCompiler {
+		if addErr := o.AddCompilerOptions(cfg.compilerOpts); addErr != nil {
 			_ = o.Close()
 			return nil, addErr
 		}
