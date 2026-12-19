@@ -23,6 +23,12 @@ go get github.com/vladimirvivien/litert-go@latest
 
 Runtime shared libraries are staged explicitly with `libfetch.Fetch(ctx, libfetch.LatestVersion)` (or a pinned release like `"2.5.0"` or a custom HTTP(S) URL), prefetched via `examples/libfetch`, or located via `LITERT_LIB` or `litert.WithLibDir(...)`. GCS fetches stage the core runtime and GPU accelerators by default; pass `libfetch.WithGPUSupport(false)` for CPU-only staging or repeatable `libfetch.WithVendor(...)` options for opt-in vendor NPU plugins. `.tflite` models are loaded from local disk or memory—or downloaded and cached beforehand via `modelfetch.Fetch(ctx, ref)` from Hugging Face (`owner/repo/model.tflite`) or any HTTP(S) URL.
 
+### Toolchain & Runtime Compatibility Policy
+
+- **Go toolchain**: `go.mod` specifies a minor-only `go X.Y` directive (`go 1.27`) so builds and CI resolve the latest Go patch release automatically without churn. The module tracks the latest two supported Go minor releases as newer minors ship.
+- **LiteRT runtime**: Targets LiteRT `2.5.0+` (`2.x`). CI runs integration checks against pinned `2.5.0` prebuilts on every push and pull request, plus a scheduled weekly drift check against Google's rolling `latest` prebuilt release.
+- **Dependencies & security hygiene**: Root `go.mod` allows only `github.com/ebitengine/purego` and `github.com/jupiterrider/ffi` as direct dependencies, enforced in CI alongside `govulncheck` vulnerability scanning and scheduled fuzzing across ABI codecs, string tensors, option serialization, metadata/ZIP/WAV parsers, and vision preprocessing.
+
 ## Quickstart
 
 `libfetch.Fetch` stages the LiteRT shared runtime and `modelfetch.Fetch` downloads and caches `.tflite` models from Hugging Face or HTTP(S) URLs. `litert.Open` loads local `.tflite` files and compiles them into an `Engine`. Bind high-level pipelines with `pkg/pipeline` for everyday vision, audio, and embedding tasks, or drive `Engine.Run`, reusable `Runner` buffers, `RunnerPool`, and low-level runtime handles directly when you need explicit tensor control.

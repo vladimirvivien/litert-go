@@ -19,6 +19,12 @@ go get github.com/vladimirvivien/litert-go@latest
 
 Build portable binaries with standard `go build` (`CGO_ENABLED=0`); `litert-go` loads Google's prebuilt LiteRT shared library dynamically in-process at runtime.
 
+### Toolchain & Runtime Compatibility Policy
+
+* **Go toolchain**: `go.mod` pins a minor-only directive (`go 1.27`) so CI and downstream builds automatically pick up the latest Go patch release for security fixes, tracking the latest two supported Go minor releases as newer minors ship.
+* **LiteRT runtime**: Targets LiteRT `2.5.0+` (`2.x`). CI verifies pinned `2.5.0` prebuilts on every change and checks compatibility weekly against LiteRT `latest`.
+* **Dependencies & security**: Root `go.mod` restricts direct dependencies strictly to `github.com/ebitengine/purego` and `github.com/jupiterrider/ffi`, verified in CI alongside `govulncheck` scanning and scheduled fuzz runs.
+
 ---
 
 ## 2. Method 1: Programmatic Runtime & Model Staging (`libfetch` & `modelfetch`)
