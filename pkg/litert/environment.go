@@ -287,6 +287,92 @@ func (e *Environment) HasGPUEnvironment() (bool, error) {
 	return out != 0, nil
 }
 
+// Accelerators reports the hardware accelerators registered in e along with
+// their supported hardware bitmasks. Name and Version are populated when the
+// loaded runtime exports those metadata symbols.
+func (e *Environment) Accelerators() ([]AcceleratorInfo, error) {
+	if !e.valid() {
+		return nil, ErrClosed
+	}
+	var pin runtime.Pinner
+	defer pin.Unpin()
+
+	h := e.handle
+	var count uint64
+	st, callErr := e.syms.GetNumAccelerators.CallStatus(
+		&pin,
+		capi.Ptr(&pin, &h),
+		capi.Out(&pin, &count),
+	)
+	if err := statusErr("LiteRtGetNumAccelerators", st, callErr); err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, nil
+	}
+
+	out := make([]AcceleratorInfo, 0, int(count))
+	for i := range count {
+		idx := i
+		var accHandle uintptr
+		st, callErr = e.syms.GetAccelerator.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &h),
+			capi.Ptr(&pin, &idx),
+			capi.Out(&pin, &accHandle),
+		)
+		if err := statusErr("LiteRtGetAccelerator", st, callErr); err != nil {
+			return nil, err
+		}
+
+		var hw int32
+		st, callErr = e.syms.GetAcceleratorHardwareSupport.CallStatus(
+			&pin,
+			capi.Ptr(&pin, &accHandle),
+			capi.Out(&pin, &hw),
+		)
+		if err := statusErr("LiteRtGetAcceleratorHardwareSupport", st, callErr); err != nil {
+			return nil, err
+		}
+
+		info := AcceleratorInfo{
+			Index:           int(i),
+			HardwareSupport: Accelerator(hw),
+		}
+
+		if e.syms.GetAcceleratorName != nil {
+			var namePtr unsafe.Pointer
+			nSt, nErr := e.syms.GetAcceleratorName.CallStatus(
+				&pin,
+				capi.Ptr(&pin, &accHandle),
+				capi.Out(&pin, &namePtr),
+			)
+			if nErr == nil && nSt == 0 && namePtr != nil {
+				info.Name = capi.GoString(namePtr)
+			}
+		}
+
+		if e.syms.GetAcceleratorVersion != nil {
+			var rawVer [capi.APIVersionSize]byte
+			pin.Pin(&rawVer[0])
+			verPtr := unsafe.Pointer(&rawVer[0])
+			vSt, vErr := e.syms.GetAcceleratorVersion.CallStatus(
+				&pin,
+				capi.Ptr(&pin, &accHandle),
+				capi.Ptr(&pin, &verPtr),
+			)
+			if vErr == nil && vSt == 0 {
+				if maj, minV, pat, dErr := capi.DecodeAPIVersion(rawVer[:]); dErr == nil {
+					info.Version = fmt.Sprintf("%d.%d.%d", maj, minV, pat)
+				}
+			}
+		}
+
+		out = append(out, info)
+	}
+	return out, nil
+}
+
 // Close destroys the native environment and releases retained option buffers.
 // Close is safe to call multiple times.
 func (e *Environment) Close() error {

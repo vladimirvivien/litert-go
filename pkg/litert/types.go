@@ -483,6 +483,30 @@ type AcceleratorDelegation struct {
 	PartitionCount     int
 }
 
+// AcceleratorInfo describes a hardware accelerator registered with a LiteRT
+// Environment. Name and Version are populated when the loaded runtime exports
+// accelerator metadata symbols; HardwareSupport is always populated.
+type AcceleratorInfo struct {
+	Index           int
+	Name            string
+	HardwareSupport Accelerator
+	Version         string
+}
+
+// String formats a concise human-readable description of a.
+func (a AcceleratorInfo) String() string {
+	switch {
+	case a.Name != "" && a.Version != "":
+		return fmt.Sprintf("%s (%s, v%s)", a.Name, a.HardwareSupport, a.Version)
+	case a.Name != "":
+		return fmt.Sprintf("%s (%s)", a.Name, a.HardwareSupport)
+	case a.Version != "":
+		return fmt.Sprintf("accelerator[%d] (%s, v%s)", a.Index, a.HardwareSupport, a.Version)
+	default:
+		return fmt.Sprintf("accelerator[%d] (%s)", a.Index, a.HardwareSupport)
+	}
+}
+
 // DelegationMetrics describes operation delegation across a compiled model.
 type DelegationMetrics struct {
 	TotalNodeCount int

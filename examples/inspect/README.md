@@ -7,6 +7,7 @@ Prints LiteRT runtime ABI version, model signatures, tensor shapes, element type
 The program exposes model and runtime introspection APIs on `Engine` and `pkg/litert`:
 
 - `litert.RuntimeABIVersion()` to verify the loaded native library ABI
+- `eng.Accelerators()` (wrapping `Environment.Accelerators()`) to list registered accelerators and their supported hardware bitmasks
 - `eng.Signatures()` (falling back to `eng.DefaultSignature()`) and `TensorSpec` inspection
 - Quantization reporting for `QuantPerTensor`, `QuantPerChannel`, and `QuantBlockWise`
 - `eng.ParsedMetadata()` for `"TFLITE_METADATA"` FlatBuffer fields (name, version, author, license, `ContentProperties` image/bbox/audio metadata, normalization `mean`/`std`, `ScoreThresholding`, associated files)
@@ -41,6 +42,7 @@ Running against `testdata/simple_l2_norm.tflite` prints its runtime ABI and sign
 ```text
 INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
 LiteRT ABI: 1.7.0
+Accelerators: GPU WebGPU (GPU, v1.0.0), CpuAccelerator (CPU, v1.0.0)
 Model: testdata/simple_l2_norm.tflite
 
 Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalization: f32[1, 768]):
@@ -50,4 +52,4 @@ Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalizatio
 
 ## Notes
 
-`TFLITE_METADATA` and `Associated Files` sections print only when the `.tflite` model embeds a `"TFLITE_METADATA"` FlatBuffer or an appended ZIP archive (common in public MediaPipe and Coral/TFHub vision/audio models).
+`TFLITE_METADATA` and `Associated Files` sections print only when the `.tflite` model embeds a `"TFLITE_METADATA"` FlatBuffer or an appended ZIP archive (common in public MediaPipe and Coral/TFHub vision/audio models). On Windows, LiteRT `2.5.0`'s `libLiteRt.dll` omits `LiteRtGetAcceleratorName` and `LiteRtGetAcceleratorVersion`, so entries print as `accelerator[0] (GPU), accelerator[1] (CPU)`.

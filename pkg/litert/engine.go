@@ -556,6 +556,14 @@ func (e *Engine) Environment() *Environment {
 	return e.env
 }
 
+// Accelerators reports the hardware accelerators registered in e's Environment.
+func (e *Engine) Accelerators() ([]AcceleratorInfo, error) {
+	if !e.valid() {
+		return nil, ErrClosed
+	}
+	return e.env.Accelerators()
+}
+
 // Run executes inference once against named inputs (including shaped
 // tensor.Tensor[T] values and dynamic shape overrides via WithInputShapes) and
 // returns decoded outputs with resolved post-inference shapes.

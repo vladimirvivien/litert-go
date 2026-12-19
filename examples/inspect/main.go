@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/vladimirvivien/litert-go/pkg/libfetch"
 	"github.com/vladimirvivien/litert-go/pkg/litert"
@@ -61,6 +62,13 @@ func run() error {
 
 	if abi, abiErr := litert.RuntimeABIVersion(); abiErr == nil {
 		fmt.Printf("LiteRT ABI: %s\n", abi)
+	}
+	if accels, accErr := eng.Accelerators(); accErr == nil && len(accels) > 0 {
+		parts := make([]string, len(accels))
+		for i, a := range accels {
+			parts[i] = a.String()
+		}
+		fmt.Printf("Accelerators: %s\n", strings.Join(parts, ", "))
 	}
 	fmt.Printf("Model: %s\n", *modelPath)
 
