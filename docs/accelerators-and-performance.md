@@ -138,6 +138,115 @@ String tokens reject quotes, apostrophes, backslashes, newlines, carriage return
 
 ---
 
+## Vendor NPU Options
+
+`litert-go` provides typed option structs for every vendor NPU options schema backed by LiteRT `2.5.0+` prebuilt releases. Pass them via `litert.With<Vendor>Options(...)` on `Open`, `OpenBytes`, `OpenFD`, or `WithPoolCompileOptions`, or attach them directly to `*litert.Options` via `opts.Add<Vendor>Options(...)`:
+
+| Struct & Helper | Opaque Identifier | Target Platforms | Highlights |
+|---|---|---|---|
+| `AppleCoreAIOptions` / `WithAppleCoreAIOptions` | `"apple_coreai"` | `darwin/arm64` (macOS 27+) | `ComputeUnit` (`Auto`, `CPU`, `GPU`, `NeuralEngine`), `ModelCacheDir`, `KeepModelCache`, `UseRuntimeOwnedBuffers`, `UseBorrowedIO` |
+| `IntelOpenVINOOptions` / `WithIntelOpenVINOOptions` | `"intel_openvino"` | `linux/amd64`, `windows/amd64` | `PerformanceMode` (`Latency`, `Throughput`, `CumulativeThroughput`), `EnableWeightSharing`, `DumpOVIRDir`, `ConfigsMap`, per-graph `GraphOverrides` (`IntelOpenVINOWildcardGraphIndex` = `-1` for wildcard `GraphBackend` only) |
+| `QualcommOptions` / `WithQualcommOptions` | `"qualcomm"` | `linux/arm64`, `windows/arm64`, `linux/amd64` (AOT), `android/arm64` | `Backend`, `LogLevel`, `Profiling`, `GraphPriority`, HTP/DSP performance modes, PD sessions, `EnableWeightSharing`, `EnableJustInTime`, `DumpTensorIDs`, `TensorDumpDir`, `CustomOpPackage`, `LPAIPrepareConfig` and LPAI tuning, `QNNLibDir`, `DSPSkelDir` |
+| `MediaTekOptions` / `WithMediaTekOptions` | `"mediatek"` | `android/arm64`, `linux/amd64` (AOT) | `NeuronSDKVersion`, `GemmaCompilerOptimizations`, option bundles, `PerformanceMode`, `L1CacheOptimizations`, `OptimizationHint` bitmask, `DLADir`, `AOTCompilationOptions`, per-invocation `BoostHint` (`[0, 100]`) |
+| `GoogleTensorOptions` / `WithGoogleTensorOptions` | `"google_tensor"` | `android/arm64`, `linux/amd64` (AOT) | `FloatTruncationType`, `Int64ToInt32Truncation`, `Enable4BitCompilation`, `EnableLargeModelSupport`, `ShardingIntensity`, `EnableDynamicRangeQuantization`, `PerformanceMode`, Base64-encoded `OpFiltersProto` / `ExtraOptions`, `InputCoherency` / `OutputCoherency` |
+
+```go
+eng, err := litert.Open(ctx, "model.tflite",
+	litert.WithAccelerator(litert.AccelNPU|litert.AccelCPU),
+	litert.WithDispatchLibraryDir(npuLibDir),
+	litert.WithCompilerPluginLibraryDir(npuLibDir),
+	litert.WithQualcommOptions(litert.QualcommOptions{
+		Backend:            new(litert.QualcommBackendHTP),
+		HTPPerformanceMode: new(litert.QualcommHTPPerformanceBurst),
+		QNNLibDir:          qnnLibDir,
+	}),
+)
+```
+
+### Apple CoreAI Setup
+
+On macOS 27+ with Apple silicon, stage the opt-in CoreAI plugin and pass `AppleCoreAIOptions`:
+
+```go
+npuDir, err := libfetch.Fetch(ctx, "2.5.0",
+	libfetch.WithVendor(libfetch.VendorAppleCoreAI),
+)
+if err != nil {
+	return err
+}
+
+eng, err := litert.Open(ctx, "model.tflite",
+	litert.WithLibDir(npuDir),
+	litert.WithAccelerator(litert.AccelNPU|litert.AccelCPU),
+	litert.WithDispatchLibraryDir(npuDir),
+	litert.WithCompilerPluginLibraryDir(npuDir),
+	litert.WithAppleCoreAIOptions(litert.AppleCoreAIOptions{
+		ComputeUnit:            new(litert.AppleCoreAIComputeUnitNeuralEngine),
+		KeepModelCache:         new(true),
+		UseRuntimeOwnedBuffers: new(true),
+		UseBorrowedIO:          new(true),
+	}),
+)
+```
+
+Apple CoreAI advertises `IOSurface`-backed tensor buffers identified by `litert.BufferAppleCoreAI` (`102`).
+
+### NVIDIA TensorRT-RTX Setup
+
+LiteRT `2.5.0` does not define a separate NVIDIA opaque options header. Configure NVIDIA TensorRT-RTX execution on `linux/amd64`, `windows/amd64`, and `windows/arm64` by staging the opt-in plugin and passing `AccelNPU` along with library and cache directory options:
+
+```go
+npuDir, err := libfetch.Fetch(ctx, "2.5.0",
+	libfetch.WithVendor(libfetch.VendorNvidia),
+)
+if err != nil {
+	return err
+}
+
+eng, err := litert.Open(ctx, "model.tflite",
+	litert.WithLibDir(npuDir),
+	litert.WithAccelerator(litert.AccelNPU|litert.AccelCPU),
+	litert.WithDispatchLibraryDir(npuDir),
+	litert.WithCompilerPluginLibraryDir(npuDir),
+	litert.WithCacheDir(cacheDir),
+)
+```
+
+`pkg/libfetch` stages only LiteRT's own vendor plugin binaries (published with `.so` suffixes even on Windows prefixes). Ensure compatible NVIDIA drivers, CUDA 12/13 runtime libraries, and TensorRT-RTX runtime libraries are installed separately and visible on `PATH` (Windows) or `LD_LIBRARY_PATH` (Linux). Tensor buffers backed by CUDA use `litert.BufferNvidiaCUDA` (`101`).
+
+### Per-Invocation QoS (`WithRunOptions`)
+
+Some vendor and GPU options take effect per inference without recompiling the model. Attach them to a reusable `*litert.Options` handle and pass it via `litert.WithRunOptions(runOpts)` on `Engine.Run` or directly to `Runner.RunWithOptions` / `Runner.RunAsyncWithOptions`:
+
+```go
+runOpts, err := litert.NewOptions(litert.AccelNPU)
+if err != nil {
+	return err
+}
+defer func() { _ = runOpts.Close() }()
+
+// Per-invocation MediaTek boost hint [0, 100] and preference override.
+if err := runOpts.AddMediaTekOptions(litert.MediaTekOptions{
+	BoostHint:       new(int32(50)),
+	PerformanceMode: new(litert.MediaTekPerformanceSustainedSpeed),
+}); err != nil {
+	return err
+}
+
+// Per-invocation Metal residency set toggle on Apple silicon GPU.
+if err := runOpts.AddGPUOptions(litert.GPUOptions{
+	EnableMetalResidencySet: new(true),
+}); err != nil {
+	return err
+}
+
+out, err := eng.Run(ctx, inputs, litert.WithRunOptions(runOpts))
+```
+
+Note that MediaTek models compiled with `MediaTekPerformanceTurboBoost` or `MediaTekPerformanceFastSingleAnswer` clamp `BoostHint` to `100` in NeuronAdapter unless `PerformanceMode` is also overridden (for example to `MediaTekPerformanceSustainedSpeed` or `MediaTekPerformanceLowPower`).
+
+---
+
 ## Verified Runtime & Model Provisioning (`pkg/libfetch` & `pkg/modelfetch`)
 
 `pkg/libfetch` downloads LiteRT shared libraries (`libLiteRt`, accelerator libraries, and on `windows/amd64`, DirectX Shader Compiler `dxcompiler.dll` + `dxil.dll`) atomically with streaming MD5/SHA-256 verification. Callers specify the target explicitly: `libfetch.LatestVersion` (`"latest"`), a pinned Google Cloud Storage release (such as `"2.5.0"`), or a full HTTP(S) URL to an archive (`.zip`, `.tar.gz`, `.tgz`) or shared library (`.so`, `.dylib`, `.dll`).

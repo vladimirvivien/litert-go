@@ -42,6 +42,11 @@ When using `litert.OpenBytes(ctx, modelBytes, opts...)`, LiteRT pins `modelBytes
 | `WithGPUOptions(cfg)` | Configures GPU delegate options (`GPUOptions`). |
 | `WithRuntimeOptions(cfg)` | Enables profiling, buffered error reporting, clustering controls, and `SelectedSignatures` (`RuntimeOptions`). |
 | `WithCompilerOptions(cfg)` | Configures compiler-plugin partitioning and shape specialization (`CompilerOptions`). |
+| `WithAppleCoreAIOptions(cfg)` | Configures Apple CoreAI vendor plugin options (`AppleCoreAIOptions`). |
+| `WithIntelOpenVINOOptions(cfg)` | Configures Intel OpenVINO vendor plugin options (`IntelOpenVINOOptions`). |
+| `WithQualcommOptions(cfg)` | Configures Qualcomm vendor plugin options (`QualcommOptions`). |
+| `WithMediaTekOptions(cfg)` | Configures MediaTek vendor plugin options (`MediaTekOptions`). |
+| `WithGoogleTensorOptions(cfg)` | Configures Google Tensor vendor plugin options (`GoogleTensorOptions`). |
 | `WithEnvOptions(opts...)` | Appends raw `EnvOption` pairs onto the `Environment`. |
 | `WithLogSeverity(sev)` | Sets minimum native log level (`LogVerbose`, `LogInfo`, `LogWarning`, `LogError`, `LogFatal`, `LogNone`). |
 | `WithCacheDir(dir)` | Sets `EnvCompilerCacheDir` for compiled runtime caches. |
@@ -279,7 +284,7 @@ outputs, err := pool.Run(ctx, litert.Inputs{"x": shapedInput})
 ```
 
 * Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution. For dynamic-shape pools, pass per-call `litert.WithInputShape` / `litert.WithInputShapes` options to `pool.Do(ctx, fn, opts...)` or `pool.Run(ctx, inputs, opts...)`.
-* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithCompilerOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithCompilerOptions`, `WithAppleCoreAIOptions`, `WithIntelOpenVINOOptions`, `WithQualcommOptions`, `WithMediaTekOptions`, `WithGoogleTensorOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
 * Calling `eng.Close()` cleanly drains and closes all active `RunnerPool` instances derived from `eng`.
 
 ---

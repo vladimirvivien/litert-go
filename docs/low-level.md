@@ -39,7 +39,7 @@ Runner -> TensorBuffer -> CompiledModel -> Options -> Model -> Environment
 
 ## Manual Setup & Custom Opaque Options
 
-Initialize the shared library, build an `Environment`, open a `Model`, attach delegate options (including `AddCompilerOptions` or custom `AddOpaqueOption` TOML payloads), and compile:
+Initialize the shared library, build an `Environment`, open a `Model`, attach delegate options (including `AddCompilerOptions`, vendor helpers `AddAppleCoreAIOptions` / `AddIntelOpenVINOOptions` / `AddQualcommOptions` / `AddMediaTekOptions` / `AddGoogleTensorOptions`, or custom `AddOpaqueOption` TOML payloads), and compile:
 
 ```go
 if err := litert.Init(libDir); err != nil {
