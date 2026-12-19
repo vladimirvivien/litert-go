@@ -97,5 +97,6 @@ nav:
       - Vision, Audio & Tensor: vision-audio-tensor.md
       - Accelerators & Performance: accelerators-and-performance.md
       - Low-Level API: low-level.md
+      - Production Cookbook: production-cookbook.md
   - Examples: examples.md
   - Troubleshooting: troubleshooting.md

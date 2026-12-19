@@ -277,5 +277,6 @@ Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalizatio
 * **Direct Engine, Runner, pools & zero-copy buffers** → [Engine & Runner Guide](engine-and-runner.md)
 * **Image, video, audio, and tensor helpers** → [Vision, Audio & Tensor Guide](vision-audio-tensor.md)
 * **Hardware delegation and caches** → [Accelerators & Performance Guide](accelerators-and-performance.md)
+* **Production deployment, pools & benchmarks** → [Production Cookbook](production-cookbook.md)
 * **Runnable sample programs** → [Examples Gallery](examples.md)
 * **Common setup fixes** → [Troubleshooting](troubleshooting.md)

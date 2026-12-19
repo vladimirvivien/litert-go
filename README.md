@@ -173,6 +173,7 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 | [`examples/zerocopy`](./examples/zerocopy/README.md) | Allocates 64-byte aligned host memory via `AllocHostBuffer` and binds directly to `litert.NewRunner` |
 | [`examples/low-level`](./examples/low-level/README.md) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
 | [`examples/benchmark`](./examples/benchmark/README.md) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
+| [`examples/serve-http`](./examples/serve-http/README.md) | Concurrent stdlib `net/http` inference server with `RunnerPool`, timeouts, warmup, `/healthz`, and graceful shutdown |
 
 ## Verification & Benchmarks
 
@@ -200,7 +201,8 @@ LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -run='^$' -bench=. -benchmem ./pkg
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
 * [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 16 CLI programs and committed `.tflite` test fixtures
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 17 CLI programs and committed `.tflite` test fixtures
+* [Production Cookbook](https://vladimirvivien.github.io/litert-go/production-cookbook/) — Concurrent serving, pool sizing, offline container packaging, cache warming, leak checks, and benchmarking
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 
 ## License

@@ -301,7 +301,7 @@ Choose the path that matches where you want to start.
 
     ---
 
-    Browse 16 ready-to-run CLI programs spanning high-level pipelines, image similarity, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
+    Browse 17 ready-to-run CLI programs spanning high-level pipelines, concurrent HTTP serving, image similarity, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 

@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Sixteen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.5.0+`.
+Seventeen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, concurrent HTTP serving, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.5.0+`.
 
 ## Running examples
 
@@ -56,6 +56,7 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 | [zerocopy](./zerocopy/README.md) | `AllocHostBuffer[float32]`, `HostBuffer.Buffer`, `litert.NewRunner`, `Runner.Run` | [main.go](./zerocopy/main.go) |
 | [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `buf.ViewRead`/`buf.ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
 | [benchmark](./benchmark/README.md) | `Engine.NewRunner`, warmup and p50/mean/p95 latency, `FullyAccelerated`, `DelegationMetrics` | [main.go](./benchmark/main.go) |
+| [serve-http](./serve-http/README.md) | Concurrent `net/http` server, `Engine.NewRunnerPool`, `pool.Do`, slot warmup, `context.WithTimeout`, `HandleProfile`, graceful shutdown | [main.go](./serve-http/main.go) |
 
 ## Runtime & Model Fetchers
 
