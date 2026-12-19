@@ -44,6 +44,23 @@ jobs:
             exit 1
           fi
 
+      - name: dependency & toolchain hygiene check
+        run: |
+          go_directive=$(grep -E '^go ' go.mod | tr -d '\r')
+          if [[ ! "$go_directive" =~ ^go\ [0-9]+\.[0-9]+$ ]]; then
+            echo "::error::go.mod must use a minor-only 'go X.Y' directive, got: $go_directive"
+            exit 1
+          fi
+          direct_deps=$(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all | awk 'NF{gsub(/\r/, ""); print}' | sort)
+          expected_deps=$(printf '%s\n' \
+            'github.com/ebitengine/purego' \
+            'github.com/jupiterrider/ffi')
+          if [[ "$direct_deps" != "$expected_deps" ]]; then
+            echo "::error::Unexpected direct dependencies in go.mod:"
+            echo "$direct_deps"
+            exit 1
+          fi
+
       - name: go fix & fmt check
         run: |
           go fix ./...
@@ -161,3 +178,40 @@ jobs:
 
       - name: Smoke test inspect CLI against latest
         run: go run ./examples/inspect -lib .cache/litert-latest -model testdata/simple_l2_norm.tflite
+
+  security:
+    name: vulnerability scan (govulncheck)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  fuzz:
+    name: fuzz targets
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Fuzz ABI codecs, string tensors, options TOML, parsers, audio, and vision
+        run: |
+          go test -fuzz='^FuzzCAPILayoutAndCodecs$' -fuzztime=10s ./internal/capi
+          go test -fuzz='^FuzzStringTensorCodec$' -fuzztime=10s ./pkg/litert
+          go test -fuzz='^FuzzOptionsTOML$' -fuzztime=10s ./pkg/litert
+          go test -fuzz='^FuzzParseModelMetadata$' -fuzztime=10s ./tests/battery
+          go test -fuzz='^FuzzParseDetectorMetadata$' -fuzztime=10s ./tests/battery
+          go test -fuzz='^FuzzReadAssociatedFilesBytes$' -fuzztime=10s ./tests/battery
+          go test -fuzz='^FuzzDecodeWAVBytes$' -fuzztime=10s ./tests/battery
+          go test -fuzz='^FuzzVisionPreprocessAndPostprocess$' -fuzztime=10s ./tests/battery
+          go test -fuzz='^FuzzVisionRawVideoAdapters$' -fuzztime=10s ./tests/battery
