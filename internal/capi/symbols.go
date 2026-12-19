@@ -4,15 +4,22 @@ import "github.com/jupiterrider/ffi"
 
 // Symbols holds lazily resolved LiteRT 2.5.0+ C API entry points.
 type Symbols struct {
+	bindingMode BindingMode
+
 	// Runtime
 	GetRuntimeAbiVersion *LazyFun
 
-	// Environment
-	CreateEnvironment            *LazyFun
-	AddEnvironmentOptions        *LazyFun
-	EnvironmentSupportsFP16      *LazyFun
-	EnvironmentHasGpuEnvironment *LazyFun
-	DestroyEnvironment           *LazyFun
+	// Environment & Accelerators
+	CreateEnvironment             *LazyFun
+	AddEnvironmentOptions         *LazyFun
+	EnvironmentSupportsFP16       *LazyFun
+	EnvironmentHasGpuEnvironment  *LazyFun
+	DestroyEnvironment            *LazyFun
+	GetNumAccelerators            *LazyFun
+	GetAccelerator                *LazyFun
+	GetAcceleratorHardwareSupport *LazyFun
+	GetAcceleratorName            *LazyFun
+	GetAcceleratorVersion         *LazyFun
 
 	// Options & Opaque options
 	CreateOptions                  *LazyFun
@@ -118,9 +125,31 @@ type Symbols struct {
 	IsEventSignaled                              *LazyFun
 }
 
-// NewLibrarySymbols binds a Symbols table against a loaded ffi.Lib.
+// BindingMode reports whether s resolves symbols through kLiteRtRuntimeBuiltin
+// or direct shared-library exports.
+func (s *Symbols) BindingMode() BindingMode {
+	if s == nil {
+		return BindingModeDirect
+	}
+	return s.bindingMode
+}
+
+// NewLibrarySymbols binds a Symbols table against a loaded ffi.Lib, preferring
+// kLiteRtRuntimeBuiltin when its ABI version is recognized and falling back to
+// direct symbol lookup for unslotted, absent, or unrecognized layouts.
 func NewLibrarySymbols(lib ffi.Lib) *Symbols {
-	return NewSymbols(lib.Prep)
+	prep, mode := newLibraryDispatchPrep(lib)
+	syms := NewSymbols(prep)
+	syms.bindingMode = mode
+	return syms
+}
+
+// NewDirectLibrarySymbols binds a Symbols table strictly against direct
+// shared-library exports, bypassing kLiteRtRuntimeBuiltin probing.
+func NewDirectLibrarySymbols(lib ffi.Lib) *Symbols {
+	syms := NewSymbols(lib.Prep)
+	syms.bindingMode = BindingModeDirect
+	return syms
 }
 
 // NewSymbols binds every LiteRT 2.5.0+ C API function against prep.
@@ -138,11 +167,16 @@ func NewSymbols(prep PrepFunc) *Symbols {
 	return &Symbols{
 		GetRuntimeAbiVersion: fn("LiteRtGetRuntimeAbiVersion", s32, ptr),
 
-		CreateEnvironment:            fn("LiteRtCreateEnvironment", s32, s32, ptr, ptr),
-		AddEnvironmentOptions:        fn("LiteRtAddEnvironmentOptions", s32, ptr, s32, ptr, u8),
-		EnvironmentSupportsFP16:      fn("LiteRtEnvironmentSupportsFP16", s32, ptr, ptr),
-		EnvironmentHasGpuEnvironment: fn("LiteRtEnvironmentHasGpuEnvironment", void, ptr, ptr),
-		DestroyEnvironment:           fn("LiteRtDestroyEnvironment", void, ptr),
+		CreateEnvironment:             fn("LiteRtCreateEnvironment", s32, s32, ptr, ptr),
+		AddEnvironmentOptions:         fn("LiteRtAddEnvironmentOptions", s32, ptr, s32, ptr, u8),
+		EnvironmentSupportsFP16:       fn("LiteRtEnvironmentSupportsFP16", s32, ptr, ptr),
+		EnvironmentHasGpuEnvironment:  fn("LiteRtEnvironmentHasGpuEnvironment", void, ptr, ptr),
+		DestroyEnvironment:            fn("LiteRtDestroyEnvironment", void, ptr),
+		GetNumAccelerators:            fn("LiteRtGetNumAccelerators", s32, ptr, ptr),
+		GetAccelerator:                fn("LiteRtGetAccelerator", s32, ptr, u64, ptr),
+		GetAcceleratorHardwareSupport: fn("LiteRtGetAcceleratorHardwareSupport", s32, ptr, ptr),
+		GetAcceleratorName:            fn("LiteRtGetAcceleratorName", s32, ptr, ptr),
+		GetAcceleratorVersion:         fn("LiteRtGetAcceleratorVersion", s32, ptr, ptr),
 
 		CreateOptions:                  fn("LiteRtCreateOptions", s32, ptr),
 		DestroyOptions:                 fn("LiteRtDestroyOptions", void, ptr),

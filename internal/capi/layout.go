@@ -23,6 +23,8 @@ const (
 	QuantizationPerChannelSize = 32
 	// QuantizationBlockWiseSize is sizeof(LiteRtQuantizationBlockWise) in bytes.
 	QuantizationBlockWiseSize = 24
+	// APIVersionSize is sizeof(LiteRtApiVersion) in bytes.
+	APIVersionSize = 12
 )
 
 // LiteRtAnyType discriminators from litert_any.h.
@@ -215,4 +217,16 @@ type RawBlockWiseQuantization struct {
 	ZeroPoints uintptr
 	BlockSize  int32
 	_          int32
+}
+
+// DecodeAPIVersion decodes LiteRtApiVersion (three little-endian int32 fields:
+// major, minor, patch).
+func DecodeAPIVersion(raw []byte) (major, minor, patch int32, err error) {
+	if len(raw) < APIVersionSize {
+		return 0, 0, 0, fmt.Errorf("capi: API version buffer too short (%d < %d)", len(raw), APIVersionSize)
+	}
+	major = int32(binary.LittleEndian.Uint32(raw[0:4]))
+	minor = int32(binary.LittleEndian.Uint32(raw[4:8]))
+	patch = int32(binary.LittleEndian.Uint32(raw[8:12]))
+	return major, minor, patch, nil
 }
