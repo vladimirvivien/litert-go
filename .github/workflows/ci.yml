@@ -112,7 +112,7 @@ jobs:
       - name: Run live LiteRT runtime integration tests
         env:
           LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.5.0
-        run: go test -tags litertprofile -race -p 1 -v ./pkg/litert/... ./pkg/pipeline/...
+        run: go test -tags litertprofile -race -p 1 -v ./pkg/litert/... ./pkg/pipeline/... ./examples/serve-http/...
 
   e2e:
     name: end-to-end (${{ matrix.os }})
@@ -174,7 +174,7 @@ jobs:
       - name: Run live LiteRT integration suite against latest
         env:
           LITERT_LIB: ${{ github.workspace }}/.cache/litert-latest
-        run: go test -tags litertprofile -race -p 1 -v ./pkg/litert/... ./pkg/pipeline/...
+        run: go test -tags litertprofile -race -p 1 -v ./pkg/litert/... ./pkg/pipeline/... ./examples/serve-http/...
 
       - name: Smoke test inspect CLI against latest
         run: go run ./examples/inspect -lib .cache/litert-latest -model testdata/simple_l2_norm.tflite
