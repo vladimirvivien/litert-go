@@ -8,6 +8,9 @@ on:
     branches: [main]
   release:
     types: [published]
+  schedule:
+    # Weekly Monday 06:00 UTC upstream compatibility check against LiteRT "latest".
+    - cron: '0 6 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -20,6 +23,7 @@ defaults:
 jobs:
   build:
     name: build / vet / test / lint (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +70,7 @@ jobs:
 
   integration:
     name: runtime integration (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -130,3 +135,29 @@ jobs:
           LITERT_LIB: ${{ github.workspace }}/.cache/litert-2.5.0
           LITERT_BATTERY: "1"
         run: go test -tags litertprofile -race -v -count=1 ./tests/battery/...
+
+  upstream-drift:
+    name: upstream drift (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Download LiteRT latest prebuilts
+        run: go run ./examples/libfetch -dir .cache/litert-latest -version latest
+
+      - name: Run live LiteRT integration suite against latest
+        env:
+          LITERT_LIB: ${{ github.workspace }}/.cache/litert-latest
+        run: go test -tags litertprofile -race -p 1 -v ./pkg/litert/... ./pkg/pipeline/...
+
+      - name: Smoke test inspect CLI against latest
+        run: go run ./examples/inspect -lib .cache/litert-latest -model testdata/simple_l2_norm.tflite
