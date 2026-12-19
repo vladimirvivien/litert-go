@@ -78,7 +78,9 @@ if err != nil {
 defer func() { _ = cm.Close() }()
 ```
 
-Add runtime options later on an open `Environment` with `env.AddOptions(overwrite, opts...)`, or query capability flags with `env.SupportsFP16()` and `env.HasGPUEnvironment()`.
+Add runtime options later on an open `Environment` with `env.AddOptions(overwrite, opts...)`, or query capability flags with `env.SupportsFP16()`, `env.HasGPUEnvironment()`, and `env.Accelerators()` (returning `[]AcceleratorInfo` with hardware support bitmasks plus `Name` and `Version` when exported by the loaded runtime).
+
+Symbol loading automatically probes LiteRT's `kLiteRtRuntimeBuiltin` dispatch table (`LiteRtRuntimeCApiStruct`) when its ABI version is recognized and falls back transparently to direct shared-library exports for unslotted, absent, or unrecognized layouts.
 
 ---
 

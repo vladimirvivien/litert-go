@@ -38,6 +38,18 @@ classify, err := pipeline.New(eng,
 | `AccelNPU` | Hardware NPU dispatch plugin |
 | `AccelNone` | No hardware preference |
 
+Query which accelerators are actually registered in the loaded runtime via `eng.Accelerators()` (or `env.Accelerators()` on the low-level API):
+
+```go
+accels, err := eng.Accelerators()
+if err != nil {
+	return err
+}
+for _, a := range accels {
+	fmt.Println(a.String())
+}
+```
+
 ---
 
 ## CPU Delegate Options (`CPUOptions`)

@@ -74,6 +74,7 @@ for _, in := range sig.Inputs() {
 ```
 
 * `eng.Signatures()` returns every signature defined in the model.
+* `eng.Accelerators()` returns the hardware accelerators registered in the engine's `Environment` (`[]AcceleratorInfo`, with `HardwareSupport` plus optional `Name` and `Version`).
 * `eng.Signature(key)` looks up a named signature (returning `ErrNotFound` if absent).
 * `eng.DefaultSignature()` returns signature `0` or synthesizes one from the main subgraph for classic signatureless `.tflite` models.
 * `sig.InputNames()` / `sig.OutputNames()` return ordered tensor names, `sig.Input(i)` / `sig.Output(i)` look up by index, and `sig.InputSpec(name)` / `sig.OutputSpec(name)` look up by name.
