@@ -666,6 +666,18 @@ func writeTOMLInt(b *strings.Builder, key string, v *int) {
 	}
 }
 
+func writeTOMLInt32(b *strings.Builder, key string, v *int32) {
+	if v != nil {
+		fmt.Fprintf(b, "%s = %d\n", key, *v)
+	}
+}
+
+func writeTOMLUint32(b *strings.Builder, key string, v *uint32) {
+	if v != nil {
+		fmt.Fprintf(b, "%s = %d\n", key, *v)
+	}
+}
+
 func writeTOMLEnum[T ~int](b *strings.Builder, key string, v *T) {
 	if v != nil {
 		fmt.Fprintf(b, "%s = %d\n", key, int(*v))
@@ -676,6 +688,32 @@ func writeTOMLString(b *strings.Builder, key, v string) {
 	if v != "" {
 		fmt.Fprintf(b, "%s = %s\n", key, tomlQuote(v))
 	}
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
+}
+
+// validateTOMLKey enforces LiteRT's OptionsEncoder key constraints.
+func validateTOMLKey(op, field, key string) error {
+	if key == "" {
+		return &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("%s key cannot be empty", field),
+		}
+	}
+	if strings.ContainsAny(key, "=\n\r \t#\x00") {
+		return &Error{
+			Op:       op,
+			Sentinel: ErrInvalidArgument,
+			Msg:      fmt.Sprintf("%s key %q contains unsupported character", field, key),
+		}
+	}
+	return nil
 }
 
 // validateTOMLString enforces LiteRT's flat option wire format constraints:

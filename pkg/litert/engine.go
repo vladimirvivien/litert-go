@@ -29,6 +29,16 @@ type openConfig struct {
 	runtimeOpts          RuntimeOptions
 	hasCompiler          bool
 	compilerOpts         CompilerOptions
+	hasAppleCoreAI       bool
+	appleCoreAIOpts      AppleCoreAIOptions
+	hasIntelOpenVINO     bool
+	intelOpenVINOOpts    IntelOpenVINOOptions
+	hasQualcomm          bool
+	qualcommOpts         QualcommOptions
+	hasMediaTek          bool
+	mediaTekOpts         MediaTekOptions
+	hasGoogleTensor      bool
+	googleTensorOpts     GoogleTensorOptions
 	envOpts              []EnvOption
 	hasLogSeverity       bool
 	logSeverity          LogSeverity
@@ -45,6 +55,11 @@ func (c openConfig) clone() openConfig {
 	c.gpuOpts.BufferStorageTensorPatterns = slices.Clone(c.gpuOpts.BufferStorageTensorPatterns)
 	c.runtimeOpts.SelectedSignatures = slices.Clone(c.runtimeOpts.SelectedSignatures)
 	c.compilerOpts = c.compilerOpts.clone()
+	c.appleCoreAIOpts = c.appleCoreAIOpts.clone()
+	c.intelOpenVINOOpts = c.intelOpenVINOOpts.clone()
+	c.qualcommOpts = c.qualcommOpts.clone()
+	c.mediaTekOpts = c.mediaTekOpts.clone()
+	c.googleTensorOpts = c.googleTensorOpts.clone()
 	return c
 }
 
@@ -108,6 +123,46 @@ func WithCompilerOptions(cfg CompilerOptions) CompileOption {
 	return compileOptionFunc(func(c *openConfig) {
 		c.hasCompiler = true
 		c.compilerOpts = cfg.clone()
+	})
+}
+
+// WithAppleCoreAIOptions configures Apple CoreAI vendor plugin options.
+func WithAppleCoreAIOptions(cfg AppleCoreAIOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasAppleCoreAI = true
+		c.appleCoreAIOpts = cfg.clone()
+	})
+}
+
+// WithIntelOpenVINOOptions configures Intel OpenVINO vendor plugin options.
+func WithIntelOpenVINOOptions(cfg IntelOpenVINOOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasIntelOpenVINO = true
+		c.intelOpenVINOOpts = cfg.clone()
+	})
+}
+
+// WithQualcommOptions configures Qualcomm vendor plugin options.
+func WithQualcommOptions(cfg QualcommOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasQualcomm = true
+		c.qualcommOpts = cfg.clone()
+	})
+}
+
+// WithMediaTekOptions configures MediaTek vendor plugin options.
+func WithMediaTekOptions(cfg MediaTekOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasMediaTek = true
+		c.mediaTekOpts = cfg.clone()
+	})
+}
+
+// WithGoogleTensorOptions configures Google Tensor vendor plugin options.
+func WithGoogleTensorOptions(cfg GoogleTensorOptions) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.hasGoogleTensor = true
+		c.googleTensorOpts = cfg.clone()
 	})
 }
 
@@ -325,6 +380,36 @@ func buildCompileOptions(syms *capi.Symbols, cfg *openConfig) (*Options, error) 
 	}
 	if cfg.hasCompiler {
 		if addErr := o.AddCompilerOptions(cfg.compilerOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasAppleCoreAI {
+		if addErr := o.AddAppleCoreAIOptions(cfg.appleCoreAIOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasIntelOpenVINO {
+		if addErr := o.AddIntelOpenVINOOptions(cfg.intelOpenVINOOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasQualcomm {
+		if addErr := o.AddQualcommOptions(cfg.qualcommOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasMediaTek {
+		if addErr := o.AddMediaTekOptions(cfg.mediaTekOpts); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	if cfg.hasGoogleTensor {
+		if addErr := o.AddGoogleTensorOptions(cfg.googleTensorOpts); addErr != nil {
 			_ = o.Close()
 			return nil, addErr
 		}
