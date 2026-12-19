@@ -191,6 +191,33 @@ func FuzzVisionPreprocessAndPostprocess(f *testing.F) {
 	})
 }
 
+// FuzzVisionRawVideoAdapters fuzzes raw RGB24, RGBA32, and YCbCr420 video
+// frame adapters across overflow/invalid bounds and padded strides.
+func FuzzVisionRawVideoAdapters(f *testing.F) {
+	f.Add(bytes.Repeat([]byte{0x42}, 64), 4, 4, 0, 0)
+	f.Add(bytes.Repeat([]byte{0x7f}, 128), 3, 5, 16, 4)
+	f.Add([]byte{}, 0, 0, 0, 0)
+	f.Add([]byte{1, 2, 3}, -1, 4, -4, -2)
+	f.Add([]byte{1, 2, 3, 4}, math.MaxInt, 2, math.MaxInt, 0)
+
+	f.Fuzz(func(_ *testing.T, data []byte, w, h, stride, cStride int) {
+		if (w <= 0 || h <= 0 || w > 64 || h > 64) && len(data) < 64*64*4 {
+			_, _ = vision.FromRGB(data, w, h, stride)
+			_, _ = vision.FromRGBA(data, w, h, stride)
+			_, _ = vision.FromYCbCr420(data, data, data, w, h, stride, cStride)
+		}
+
+		cw := 1 + int(uint(w)%24)
+		ch := 1 + int(uint(h)%24)
+		cs := -4 + int(uint(stride)%133)
+		ccs := -4 + int(uint(cStride)%133)
+
+		_, _ = vision.FromRGB(data, cw, ch, cs)
+		_, _ = vision.FromRGBA(data, cw, ch, cs)
+		_, _ = vision.FromYCbCr420(data, data, data, cw, ch, cs, ccs)
+	})
+}
+
 func buildSyntheticModelZIPSeed(name string, content []byte) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("TFL3dummyflatbufferpayload")
