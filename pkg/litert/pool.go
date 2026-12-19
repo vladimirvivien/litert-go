@@ -114,16 +114,14 @@ func (e *Engine) NewRunnerPool(size int, opts ...PoolOption) (*RunnerPool, error
 
 	slots := make([]*poolSlot, 0, size)
 	for range size {
-		compileOpts, bErr := buildCompileOptions(e.cm.syms, &slotCfg)
-		if bErr != nil {
-			_ = closePoolSlots(slots)
-			return nil, bErr
-		}
-		cm, cErr := Compile(e.env, e.model, compileOpts)
-		_ = compileOpts.Close()
+		cm, usedFallback, cErr := compileWithFallback(e.cm.syms, e.env, e.model, &slotCfg)
 		if cErr != nil {
 			_ = closePoolSlots(slots)
 			return nil, cErr
+		}
+		if usedFallback {
+			slotCfg.accel &^= AccelGPU
+			slotCfg.hasGPU = false
 		}
 		slot := &poolSlot{
 			cm: cm,

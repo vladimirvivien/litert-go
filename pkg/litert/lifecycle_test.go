@@ -249,3 +249,33 @@ func TestWithDefaultRuntimeLibraryDir(t *testing.T) {
 		t.Fatalf("explicit EnvRuntimeLibraryDir was overridden: got %+v", gotExplicit)
 	}
 }
+
+func TestShouldFallbackToCPU(t *testing.T) {
+	wrap := func(sentinel error) error {
+		return &Error{Op: "LiteRtCreateCompiledModel", Sentinel: sentinel}
+	}
+	cases := []struct {
+		name  string
+		accel Accelerator
+		err   error
+		want  bool
+	}{
+		{"hybrid_runtime_failure", AccelGPU | AccelCPU, wrap(ErrRuntimeFailure), true},
+		{"hybrid_unsupported", AccelGPU | AccelCPU, wrap(ErrUnsupported), true},
+		{"hybrid_compilation", AccelGPU | AccelCPU, wrap(ErrCompilation), true},
+		{"strict_gpu_runtime_failure", AccelGPU, wrap(ErrRuntimeFailure), false},
+		{"cpu_only_runtime_failure", AccelCPU, wrap(ErrRuntimeFailure), false},
+		{"hybrid_invalid_arg", AccelGPU | AccelCPU, wrap(ErrInvalidArgument), false},
+		{"hybrid_cancelled", AccelGPU | AccelCPU, wrap(ErrCancelled), false},
+		{"hybrid_closed", AccelGPU | AccelCPU, wrap(ErrClosed), false},
+		{"hybrid_invalid_flatbuffer", AccelGPU | AccelCPU, wrap(ErrInvalidFlatbuffer), false},
+		{"hybrid_nil", AccelGPU | AccelCPU, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldFallbackToCPU(tc.accel, tc.err); got != tc.want {
+				t.Fatalf("shouldFallbackToCPU(%v, %v) = %v, want %v", tc.accel, tc.err, got, tc.want)
+			}
+		})
+	}
+}

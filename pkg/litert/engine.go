@@ -223,26 +223,23 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 		return nil, err
 	}
 
-	compileOpts, err := buildCompileOptions(syms, &cfg)
-	if err != nil {
-		_ = model.Close()
-		_ = env.Close()
-		return nil, err
-	}
-
-	cm, compileErr := Compile(env, model, compileOpts)
-	_ = compileOpts.Close()
+	cm, usedCPUFallback, compileErr := compileWithFallback(syms, env, model, &cfg)
 	if compileErr != nil {
 		_ = model.Close()
 		_ = env.Close()
 		return nil, compileErr
+	}
+	storedCfg := cfg.clone()
+	if usedCPUFallback {
+		storedCfg.accel &^= AccelGPU
+		storedCfg.hasGPU = false
 	}
 
 	return &Engine{
 		env:        env,
 		model:      model,
 		cm:         cm,
-		compileCfg: cfg.clone(),
+		compileCfg: storedCfg,
 		state: shapeState{
 			cm:             cm,
 			activeShapes:   make(map[int][]tensor.Shape),
@@ -250,6 +247,39 @@ func openEngine(ctx context.Context, loadModel func(*Environment) (*Model, error
 		},
 		pools: make(map[*RunnerPool]struct{}),
 	}, nil
+}
+
+func shouldFallbackToCPU(accel Accelerator, err error) bool {
+	if accel&AccelGPU == 0 || accel&AccelCPU == 0 {
+		return false
+	}
+	return errors.Is(err, ErrRuntimeFailure) || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrCompilation)
+}
+
+func compileWithFallback(syms *capi.Symbols, env *Environment, model *Model, cfg *openConfig) (*CompiledModel, bool, error) {
+	compileOpts, err := buildCompileOptions(syms, cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	cm, compileErr := Compile(env, model, compileOpts)
+	_ = compileOpts.Close()
+	if compileErr == nil || !shouldFallbackToCPU(cfg.accel, compileErr) {
+		return cm, false, compileErr
+	}
+
+	fbCfg := cfg.clone()
+	fbCfg.accel &^= AccelGPU
+	fbCfg.hasGPU = false
+	fbOpts, bErr := buildCompileOptions(syms, &fbCfg)
+	if bErr != nil {
+		return nil, false, compileErr
+	}
+	fbCM, fbErr := Compile(env, model, fbOpts)
+	_ = fbOpts.Close()
+	if fbErr != nil {
+		return nil, false, compileErr
+	}
+	return fbCM, true, nil
 }
 
 func buildEnvOptions(cfg *openConfig) []EnvOption {
