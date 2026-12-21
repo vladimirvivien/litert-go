@@ -91,15 +91,31 @@ type Symbols struct {
 	GetAcceleratorDelegationMetricsDelegatedCount *LazyFun
 	GetAcceleratorDelegationMetricsPartitionCount *LazyFun
 	CompiledModelGetProfiler                      *LazyFun
+	CompiledModelStartMetricsCollection           *LazyFun
+	CompiledModelStopMetricsCollection            *LazyFun
+	CompiledModelSetDispatchAnnotation            *LazyFun
+	CompiledModelGetDispatchAnnotation            *LazyFun
+	CompiledModelRemoveDispatchAnnotation         *LazyFun
 	CompiledModelClearErrors                      *LazyFun
 	CompiledModelGetErrorMessages                 *LazyFun
 
+	// Metrics
+	CreateMetrics  *LazyFun
+	GetNumMetrics  *LazyFun
+	GetMetric      *LazyFun
+	DestroyMetrics *LazyFun
+	AppendMetric   *LazyFun
+
 	// Profiler
-	StartProfiler        *LazyFun
-	StopProfiler         *LazyFun
-	ResetProfiler        *LazyFun
-	GetNumProfilerEvents *LazyFun
-	GetProfileSummary    *LazyFun
+	CreateProfiler                *LazyFun
+	DestroyProfiler               *LazyFun
+	StartProfiler                 *LazyFun
+	StopProfiler                  *LazyFun
+	ResetProfiler                 *LazyFun
+	SetProfilerCurrentEventSource *LazyFun
+	GetNumProfilerEvents          *LazyFun
+	GetProfilerEvents             *LazyFun
+	GetProfileSummary             *LazyFun
 
 	// TensorBufferRequirements, TensorBuffer, Event
 	GetNumTensorBufferRequirementsSupportedTypes *LazyFun
@@ -245,14 +261,29 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		GetAcceleratorDelegationMetricsDelegatedCount: fn("LiteRtGetAcceleratorDelegationMetricsDelegatedNodeCount", s32, ptr, ptr),
 		GetAcceleratorDelegationMetricsPartitionCount: fn("LiteRtGetAcceleratorDelegationMetricsPartitionCount", s32, ptr, ptr),
 		CompiledModelGetProfiler:                      fn("LiteRtCompiledModelGetProfiler", s32, ptr, ptr),
+		CompiledModelStartMetricsCollection:           fn("LiteRtCompiledModelStartMetricsCollection", s32, ptr, s32),
+		CompiledModelStopMetricsCollection:            fn("LiteRtCompiledModelStopMetricsCollection", s32, ptr, ptr),
+		CompiledModelSetDispatchAnnotation:            fn("LiteRtCompiledModelSetDispatchAnnotation", s32, ptr, u64, ptr, ptr),
+		CompiledModelGetDispatchAnnotation:            fn("LiteRtCompiledModelGetDispatchAnnotation", s32, ptr, u64, ptr, ptr),
+		CompiledModelRemoveDispatchAnnotation:         fn("LiteRtCompiledModelRemoveDispatchAnnotation", s32, ptr, u64, ptr),
 		CompiledModelClearErrors:                      fn("LiteRtCompiledModelClearErrors", s32, ptr),
 		CompiledModelGetErrorMessages:                 fn("LiteRtCompiledModelGetErrorMessages", s32, ptr, ptr),
 
-		StartProfiler:        fn("LiteRtStartProfiler", s32, ptr),
-		StopProfiler:         fn("LiteRtStopProfiler", s32, ptr),
-		ResetProfiler:        fn("LiteRtResetProfiler", s32, ptr),
-		GetNumProfilerEvents: fn("LiteRtGetNumProfilerEvents", s32, ptr, ptr),
-		GetProfileSummary:    fn("LiteRtGetProfileSummary", s32, ptr, ptr, ptr),
+		CreateMetrics:  fn("LiteRtCreateMetrics", s32, ptr),
+		GetNumMetrics:  fn("LiteRtGetNumMetrics", s32, ptr, ptr),
+		GetMetric:      fn("LiteRtGetMetric", s32, ptr, s32, ptr),
+		DestroyMetrics: fn("LiteRtDestroyMetrics", void, ptr),
+		AppendMetric:   fn("LiteRtAppendMetric", s32, ptr, ptr),
+
+		CreateProfiler:                fn("LiteRtCreateProfiler", s32, s32, ptr),
+		DestroyProfiler:               fn("LiteRtDestroyProfiler", void, ptr),
+		StartProfiler:                 fn("LiteRtStartProfiler", s32, ptr),
+		StopProfiler:                  fn("LiteRtStopProfiler", s32, ptr),
+		ResetProfiler:                 fn("LiteRtResetProfiler", s32, ptr),
+		SetProfilerCurrentEventSource: fn("LiteRtSetProfilerCurrentEventSource", s32, ptr, s32),
+		GetNumProfilerEvents:          fn("LiteRtGetNumProfilerEvents", s32, ptr, ptr),
+		GetProfilerEvents:             fn("LiteRtGetProfilerEvents", s32, ptr, s32, ptr),
+		GetProfileSummary:             fn("LiteRtGetProfileSummary", s32, ptr, ptr, ptr),
 
 		GetNumTensorBufferRequirementsSupportedTypes: fn("LiteRtGetNumTensorBufferRequirementsSupportedBufferTypes", s32, ptr, ptr),
 		GetTensorBufferRequirementsSupportedType:     fn("LiteRtGetTensorBufferRequirementsSupportedTensorBufferType", s32, ptr, s32, ptr),

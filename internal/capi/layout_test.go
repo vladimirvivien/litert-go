@@ -159,3 +159,72 @@ func TestQuantizationDecoders(t *testing.T) {
 		t.Fatalf("unexpected per-channel copy: dim=%d scales=%v zps=%v", dim, outScales, outZPs)
 	}
 }
+
+func TestMetricAndProfilerEventLayouts(t *testing.T) {
+	if got := unsafe.Sizeof(RawMetric{}); got != MetricSize {
+		t.Fatalf("sizeof(RawMetric) = %d, want %d", got, MetricSize)
+	}
+	var rm RawMetric
+	if unsafe.Offsetof(rm.Name) != 0 || unsafe.Offsetof(rm.Type) != 8 || unsafe.Offsetof(rm.Value) != 16 {
+		t.Fatalf("unexpected RawMetric offsets: name=%d type=%d value=%d",
+			unsafe.Offsetof(rm.Name), unsafe.Offsetof(rm.Type), unsafe.Offsetof(rm.Value))
+	}
+
+	if got := unsafe.Sizeof(RawMemoryUsage{}); got != MemoryUsageSize {
+		t.Fatalf("sizeof(RawMemoryUsage) = %d, want %d", got, MemoryUsageSize)
+	}
+	if got := unsafe.Sizeof(RawProfiledEventData{}); got != ProfiledEventDataSize {
+		t.Fatalf("sizeof(RawProfiledEventData) = %d, want %d", got, ProfiledEventDataSize)
+	}
+	var pe RawProfiledEventData
+	if unsafe.Offsetof(pe.Tag) != 0 ||
+		unsafe.Offsetof(pe.EventType) != 8 ||
+		unsafe.Offsetof(pe.StartTimestampUS) != 16 ||
+		unsafe.Offsetof(pe.ElapsedTimeUS) != 24 ||
+		unsafe.Offsetof(pe.BeginMemUsage) != 32 ||
+		unsafe.Offsetof(pe.EndMemUsage) != 56 ||
+		unsafe.Offsetof(pe.Metadata1) != 80 ||
+		unsafe.Offsetof(pe.Metadata2) != 88 ||
+		unsafe.Offsetof(pe.Source) != 96 {
+		t.Fatalf("unexpected RawProfiledEventData offsets: tag=%d type=%d start=%d elapsed=%d begin=%d end=%d m1=%d m2=%d src=%d",
+			unsafe.Offsetof(pe.Tag), unsafe.Offsetof(pe.EventType), unsafe.Offsetof(pe.StartTimestampUS),
+			unsafe.Offsetof(pe.ElapsedTimeUS), unsafe.Offsetof(pe.BeginMemUsage), unsafe.Offsetof(pe.EndMemUsage),
+			unsafe.Offsetof(pe.Metadata1), unsafe.Offsetof(pe.Metadata2), unsafe.Offsetof(pe.Source))
+	}
+
+	nameBytes := CBytes("metric_key")
+	valBytes := CBytes("metric_val")
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&nameBytes[0])
+	pin.Pin(&valBytes[0])
+
+	namePtr := unsafe.Pointer(&nameBytes[0])
+	valAddr := uint64(uintptr(unsafe.Pointer(&valBytes[0])))
+
+	n, typ, bVal, _, _, _, _ := DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeBool, Value: 1})
+	if n != "metric_key" || typ != AnyTypeBool || !bVal {
+		t.Fatalf("bool decode got name=%q typ=%d val=%v", n, typ, bVal)
+	}
+	negVal := int64(-42)
+	_, typ, _, iVal, _, _, _ := DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeInt, Value: uint64(negVal)})
+	if typ != AnyTypeInt || iVal != -42 {
+		t.Fatalf("int decode got typ=%d val=%d", typ, iVal)
+	}
+	_, typ, _, _, rVal, _, _ := DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeReal, Value: math.Float64bits(3.5)})
+	if typ != AnyTypeReal || rVal != 3.5 {
+		t.Fatalf("real decode got typ=%d val=%v", typ, rVal)
+	}
+	_, typ, _, _, _, sVal, _ := DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeString, Value: valAddr})
+	if typ != AnyTypeString || sVal != "metric_val" {
+		t.Fatalf("string decode got typ=%d val=%q", typ, sVal)
+	}
+	_, typ, _, _, _, _, pVal := DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeVoidPtr, Value: 0x1234})
+	if typ != AnyTypeVoidPtr || pVal != 0x1234 {
+		t.Fatalf("ptr decode got typ=%d val=%#x", typ, pVal)
+	}
+	_, typ, bVal, iVal, rVal, sVal, pVal = DecodeMetricValue(RawMetric{Name: namePtr, Type: AnyTypeNone, Value: 99})
+	if typ != AnyTypeNone || bVal || iVal != 0 || rVal != 0 || sVal != "" || pVal != 0 {
+		t.Fatalf("none decode returned non-zero value")
+	}
+}

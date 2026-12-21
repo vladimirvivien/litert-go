@@ -68,6 +68,15 @@ func TestRuntimeTableSlotsInvariants(t *testing.T) {
 	}
 
 	must := map[string]int{
+		"LiteRtCompiledModelStartMetricsCollection":   60,
+		"LiteRtCompiledModelStopMetricsCollection":    61,
+		"LiteRtCompiledModelSetDispatchAnnotation":    66,
+		"LiteRtCompiledModelGetDispatchAnnotation":    67,
+		"LiteRtCompiledModelRemoveDispatchAnnotation": 68,
+		"LiteRtCreateMetrics":                         137,
+		"LiteRtGetNumMetrics":                         138,
+		"LiteRtGetMetric":                             139,
+		"LiteRtDestroyMetrics":                        140,
 		"LiteRtGetNumAccelerators":                    165,
 		"LiteRtGetAccelerator":                        166,
 		"LiteRtGetAcceleratorHardwareSupport":         167,

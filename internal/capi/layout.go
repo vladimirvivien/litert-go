@@ -25,6 +25,14 @@ const (
 	QuantizationBlockWiseSize = 24
 	// APIVersionSize is sizeof(LiteRtApiVersion) in bytes.
 	APIVersionSize = 12
+	// AnySize is sizeof(LiteRtAny) in bytes on 64-bit targets.
+	AnySize = 16
+	// MetricSize is sizeof(LiteRtMetric) in bytes on 64-bit targets.
+	MetricSize = 24
+	// MemoryUsageSize is sizeof(LiteRtMemoryUsage) in bytes on 64-bit targets.
+	MemoryUsageSize = 24
+	// ProfiledEventDataSize is sizeof(ProfiledEventData) in bytes on 64-bit targets.
+	ProfiledEventDataSize = 104
 )
 
 // LiteRtAnyType discriminators from litert_any.h.
@@ -229,4 +237,65 @@ func DecodeAPIVersion(raw []byte) (major, minor, patch int32, err error) {
 	minor = int32(binary.LittleEndian.Uint32(raw[4:8]))
 	patch = int32(binary.LittleEndian.Uint32(raw[8:12]))
 	return major, minor, patch, nil
+}
+
+// RawMetric matches the 64-bit C ABI layout of LiteRtMetric (24 bytes).
+type RawMetric struct {
+	Name  unsafe.Pointer
+	Type  int32
+	_     int32
+	Value uint64
+}
+
+// RawMemoryUsage matches LiteRtMemoryUsage (24 bytes on 64-bit targets).
+type RawMemoryUsage struct {
+	TotalAllocatedBytes   uint64
+	InUseAllocatedBytes   uint64
+	PrivateFootprintBytes uint64
+}
+
+// RawProfiledEventData matches ProfiledEventData (104 bytes on 64-bit targets).
+type RawProfiledEventData struct {
+	Tag              unsafe.Pointer
+	EventType        int32
+	_                int32
+	StartTimestampUS uint64
+	ElapsedTimeUS    uint64
+	BeginMemUsage    RawMemoryUsage
+	EndMemUsage      RawMemoryUsage
+	Metadata1        uint64
+	Metadata2        uint64
+	Source           int32
+	_                int32
+}
+
+// GoStringFromAddr copies a NUL-terminated C string at addr into a Go string,
+// returning "" when addr is zero.
+func GoStringFromAddr(addr uintptr) string {
+	if addr == 0 {
+		return ""
+	}
+	return GoString(cAddrToPointer(addr))
+}
+
+// DecodeMetricValue copies a RawMetric's name and typed value into Go values
+// while the owning LiteRtMetrics handle is still alive.
+func DecodeMetricValue(raw RawMetric) (name string, anyType int32, boolVal bool, intVal int64, realVal float64, strVal string, ptrVal uintptr) {
+	if raw.Name != nil {
+		name = GoString(raw.Name)
+	}
+	anyType = raw.Type
+	switch raw.Type {
+	case AnyTypeBool:
+		boolVal = (raw.Value & 0xff) != 0
+	case AnyTypeInt:
+		intVal = int64(raw.Value)
+	case AnyTypeReal:
+		realVal = math.Float64frombits(raw.Value)
+	case AnyTypeString:
+		strVal = GoStringFromAddr(uintptr(raw.Value))
+	case AnyTypeVoidPtr:
+		ptrVal = uintptr(raw.Value)
+	}
+	return name, anyType, boolVal, intVal, realVal, strVal, ptrVal
 }
