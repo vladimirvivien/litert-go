@@ -191,6 +191,14 @@ if err == nil && msg != "" {
 
 ---
 
+## Metrics, Per-Event Profiling & Dispatch Annotations
+
+- **Structured metrics:** Call `cm.StartMetricsCollection(detailLevel)` before inference and `metrics, err := cm.StopMetricsCollection()` afterward to collect typed `[]litert.Metric` entries.
+- **Per-event profiling:** Enable `RuntimeOptions{EnableProfiling: new(true)}`, then call `prof.Events()` to inspect structured `[]litert.ProfiledEvent` records (`Tag`, `Type`, `StartTimestampUS`, `ElapsedTimeUS`, `BeginMemUsage`/`EndMemUsage`, `Source`). Use `litert.NewProfiler(size)` with `defer prof.Close()` and `prof.SummaryFor(cm)` for standalone caller-owned profilers.
+- **Dispatch annotations:** Call `SetDispatchAnnotation`, `DispatchAnnotation`, and `RemoveDispatchAnnotation` on `CompiledModel`, `Engine`, or `Runner` to manage per-signature key-value hints for NPU delegates.
+
+---
+
 ## Run the Repository Example
 
 Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `CreateInputBuffers`/`CreateOutputBuffers`, `ViewWrite`/`ViewRead`, and `RunAsync`:

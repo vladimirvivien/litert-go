@@ -330,7 +330,7 @@ for _, acc := range dm.Accelerators {
 
 ### Native Profiler
 
-Enable `RuntimeOptions{EnableProfiling: new(true)}`, retrieve the profiler, and collect per-op summaries:
+Enable `RuntimeOptions{EnableProfiling: new(true)}`, retrieve the profiler, and collect both formatted summaries and structured per-event records (`Tag`, `Type`, `StartTimestampUS`, `ElapsedTimeUS`, `BeginMemUsage`/`EndMemUsage`, `Metadata1`/`Metadata2`, and `Source`):
 
 ```go
 prof, err := eng.CompiledModel().Profiler()
@@ -341,8 +341,42 @@ _ = prof.Start()
 _ = runner.Run(ctx)
 _ = prof.Stop()
 
+events, err := prof.Events()
+for _, ev := range events {
+	fmt.Printf("%s [%s/%s]: %d us\n", ev.Tag, ev.Type, ev.Source, ev.ElapsedTimeUS)
+}
 summary, _ := prof.Summary()
 fmt.Println(summary)
+```
+
+For standalone profiling buffers outside a `CompiledModel`'s built-in profiler, create a caller-owned profiler with `litert.NewProfiler(size)` (call `defer prof.Close()`, use `prof.SetEventSource(...)`, and pass the target model to `prof.SummaryFor(cm)`).
+
+### Hardware Metrics & NPU Dispatch Annotations
+
+Collect hardware-specific delegate metrics around inference runs with `StartMetricsCollection(detailLevel)` and `StopMetricsCollection()`, which copies typed `litert.Metric` entries (`bool`, `int64`, `float64`, `string`, `uintptr`) into Go memory before destroying the temporary native container:
+
+```go
+cm := eng.CompiledModel()
+if err := cm.StartMetricsCollection(0); err != nil {
+	return err
+}
+if err := runner.Run(ctx); err != nil {
+	return err
+}
+metrics, err := cm.StopMetricsCollection()
+for _, m := range metrics {
+	fmt.Println(m.String())
+}
+```
+
+Attach or inspect per-signature NPU/delegate dispatch annotations via `SetDispatchAnnotation`, `DispatchAnnotation`, and `RemoveDispatchAnnotation` on `*litert.CompiledModel`, `*litert.Engine` (accepting optional `SignatureOption`), or `*litert.Runner`:
+
+```go
+_ = eng.SetDispatchAnnotation("accelerator", "npu")
+if val, ok, err := eng.DispatchAnnotation("accelerator"); err == nil && ok {
+	fmt.Println("dispatch accelerator:", val)
+}
+_ = eng.RemoveDispatchAnnotation("accelerator")
 ```
 
 ### Benchmark Tools & Go Microbenchmarks
