@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="litert-go favicon">
+  <defs>
+    <linearGradient id="lrt-fav-bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#008fa6"/>
+      <stop offset="54%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#lrt-fav-bg)"/>
+  <path d="M32 14L47 23V41L32 50L17 41V23L32 14Z" fill="#F8FCFE" fill-opacity="0.95"/>
+  <path d="M32 14L47 23L32 32L17 23L32 14Z" fill="#D9F6FA"/>
+  <path d="M32 32V50L47 41V23L32 32Z" fill="#B7EEDF" fill-opacity="0.65"/>
+  <circle cx="32" cy="32" r="4.2" fill="#007c91"/>
+</svg>

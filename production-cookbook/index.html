@@ -1,0 +1,2050 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Build portable Go programs with fast local machine learning inference on desktop and edge platforms using Google's LiteRT runtime.">
+      
+      
+      
+        <link rel="canonical" href="https://vladimirvivien.github.io/litert-go/production-cookbook/">
+      
+      
+        <link rel="prev" href="../low-level/">
+      
+      
+        <link rel="next" href="../examples/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Production Cookbook - litert-go</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Plus+Jakarta+Sans:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Plus Jakarta Sans";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#production-cookbook" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="litert-go" class="md-header__button md-logo" aria-label="litert-go" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            litert-go
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Production Cookbook
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/vladimirvivien/litert-go" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    vladimirvivien/litert-go
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Getting started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../pipeline/" class="md-tabs__link">
+          
+  
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../examples/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Examples
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../troubleshooting/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Troubleshooting
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="litert-go" class="md-nav__button md-logo" aria-label="litert-go" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    litert-go
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/vladimirvivien/litert-go" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    vladimirvivien/litert-go
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial-image-classification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Image Classification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial-object-detection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Object Detection & Video
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial-audio-dsp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audio DSP & Log-Mel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial-embeddings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector Embeddings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-and-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine & Runner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vision-audio-tensor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision, Audio & Tensor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../accelerators-and-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Accelerators & Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../low-level/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Low-Level API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Production Cookbook
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Production Cookbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#production-readiness-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Production Readiness Checklist
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-concurrent-serving-architecture-runnerpool-nethttp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Concurrent Serving Architecture (RunnerPool + net/http)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Concurrent Serving Architecture (RunnerPool + net/http)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#thread-pool-sizing-guide" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thread &amp; Pool Sizing Guide
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#backpressure-deadlines-status-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backpressure, Deadlines &amp; Status Mapping
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graceful-shutdown-lifo-drain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graceful Shutdown &amp; LIFO Drain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binding-high-level-pipelines-to-a-pool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Binding High-Level Pipelines to a Pool
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-offline-container-deployment-packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Offline &amp; Container Deployment Packaging
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Offline &amp; Container Deployment Packaging">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-staging-footprint-litert-250" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime Staging Footprint (LiteRT 2.5.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multi-stage-dockerfile-pattern" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multi-Stage Dockerfile Pattern
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#air-gapped-mirrors-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Air-Gapped Mirrors &amp; Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-cold-start-optimization-compilation-cache-warming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Cold-Start Optimization &amp; Compilation Cache Warming
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Cold-Start Optimization &amp; Compilation Cache Warming">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#accelerator-cache-configuration-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accelerator Cache Configuration Matrix
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#warm-every-pool-slot-before-serving-traffic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Warm Every Pool Slot Before Serving Traffic
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-observability-leak-gates-startup-capability-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Observability, Leak Gates &amp; Startup Capability Checks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Observability, Leak Gates &amp; Startup Capability Checks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-handle-leak-gate-tags-litertprofile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native Handle Leak Gate (-tags litertprofile)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#startup-hardware-delegation-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Startup Hardware &amp; Delegation Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structured-native-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Structured Native Diagnostics
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-reproducible-latency-throughput-benchmarking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Reproducible Latency &amp; Throughput Benchmarking
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Reproducible Latency &amp; Throughput Benchmarking">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#methodology-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Methodology Checklist
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#zero-allocation-hot-loop-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zero-Allocation Hot-Loop Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#production-readiness-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Production Readiness Checklist
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-concurrent-serving-architecture-runnerpool-nethttp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Concurrent Serving Architecture (RunnerPool + net/http)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Concurrent Serving Architecture (RunnerPool + net/http)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#thread-pool-sizing-guide" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thread &amp; Pool Sizing Guide
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#backpressure-deadlines-status-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backpressure, Deadlines &amp; Status Mapping
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graceful-shutdown-lifo-drain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graceful Shutdown &amp; LIFO Drain
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binding-high-level-pipelines-to-a-pool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Binding High-Level Pipelines to a Pool
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-offline-container-deployment-packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Offline &amp; Container Deployment Packaging
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Offline &amp; Container Deployment Packaging">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-staging-footprint-litert-250" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime Staging Footprint (LiteRT 2.5.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multi-stage-dockerfile-pattern" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multi-Stage Dockerfile Pattern
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#air-gapped-mirrors-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Air-Gapped Mirrors &amp; Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-cold-start-optimization-compilation-cache-warming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Cold-Start Optimization &amp; Compilation Cache Warming
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Cold-Start Optimization &amp; Compilation Cache Warming">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#accelerator-cache-configuration-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accelerator Cache Configuration Matrix
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#warm-every-pool-slot-before-serving-traffic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Warm Every Pool Slot Before Serving Traffic
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-observability-leak-gates-startup-capability-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Observability, Leak Gates &amp; Startup Capability Checks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Observability, Leak Gates &amp; Startup Capability Checks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-handle-leak-gate-tags-litertprofile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native Handle Leak Gate (-tags litertprofile)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#startup-hardware-delegation-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Startup Hardware &amp; Delegation Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structured-native-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Structured Native Diagnostics
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-reproducible-latency-throughput-benchmarking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Reproducible Latency &amp; Throughput Benchmarking
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Reproducible Latency &amp; Throughput Benchmarking">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#methodology-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Methodology Checklist
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#zero-allocation-hot-loop-verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zero-Allocation Hot-Loop Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="production-cookbook">Production Cookbook<a class="headerlink" href="#production-cookbook" title="Permanent link">&para;</a></h1>
+<p>This guide covers deploying, sizing, packaging, warming, observing, and benchmarking <code>litert-go</code> services in production. For domain-specific model logic, see the step-by-step tutorials for <a href="../tutorial-image-classification/">Image Classification</a>, <a href="../tutorial-object-detection/">Object Detection &amp; Video</a>, <a href="../tutorial-audio-dsp/">Audio DSP &amp; Log-Mel</a>, and <a href="../tutorial-embeddings/">Vector Embeddings</a>.</p>
+<hr />
+<h2 id="production-readiness-checklist">Production Readiness Checklist<a class="headerlink" href="#production-readiness-checklist" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Concern</th>
+<th style="text-align: left;"><code>litert-go</code> Mechanism</th>
+<th style="text-align: left;">Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Concurrent requests</td>
+<td style="text-align: left;"><code>eng.NewRunnerPool(size)</code> sharing one <code>Model</code> and <code>Environment</code></td>
+<td style="text-align: left;"><a href="#1-concurrent-serving-architecture-runnerpool-nethttp">Concurrent Serving Architecture</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">CPU thread contention</td>
+<td style="text-align: left;">Size <code>poolSize * NumThreads &lt;= runtime.GOMAXPROCS(0)</code></td>
+<td style="text-align: left;"><a href="#thread-pool-sizing-guide">Thread &amp; Pool Sizing</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Backpressure &amp; deadlines</td>
+<td style="text-align: left;"><code>http.MaxBytesReader</code> + <code>context.WithTimeout</code> into <code>pool.Do</code> / <code>Runner.Run</code></td>
+<td style="text-align: left;"><a href="#backpressure-deadlines-status-mapping">Backpressure, Deadlines &amp; Status Mapping</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Clean teardown</td>
+<td style="text-align: left;"><code>signal.NotifyContext</code> → <code>http.Server.Shutdown</code> → <code>pool.Close()</code> → <code>eng.Close()</code></td>
+<td style="text-align: left;"><a href="#graceful-shutdown-lifo-drain">Graceful Shutdown &amp; LIFO Drain</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Air-gapped / container deploys</td>
+<td style="text-align: left;">Multi-stage <code>Dockerfile</code> pre-staging <code>examples/libfetch</code> and <code>examples/modelfetch -sha256</code></td>
+<td style="text-align: left;"><a href="#2-offline-container-deployment-packaging">Offline &amp; Container Packaging</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Cold-start latency</td>
+<td style="text-align: left;">Persistent <code>WithCacheDir</code>, GPU/CPU/CoreAI cache options, and full-pool warmup</td>
+<td style="text-align: left;"><a href="#3-cold-start-optimization-compilation-cache-warming">Cold-Start &amp; Cache Warming</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Native memory leaks &amp; fallback</td>
+<td style="text-align: left;"><code>-tags litertprofile</code>, startup <code>Accelerators()</code> + <code>DelegationMetrics()</code>, <code>cm.Errors()</code></td>
+<td style="text-align: left;"><a href="#4-observability-leak-gates-startup-capability-checks">Observability &amp; Leak Gates</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Reproducible performance</td>
+<td style="text-align: left;"><code>examples/benchmark</code>, <code>go test -bench -benchmem</code>, <code>benchstat</code></td>
+<td style="text-align: left;"><a href="#5-reproducible-latency-throughput-benchmarking">Benchmarking Methodology</a></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1-concurrent-serving-architecture-runnerpool-nethttp">1. Concurrent Serving Architecture (<code>RunnerPool</code> + <code>net/http</code>)<a class="headerlink" href="#1-concurrent-serving-architecture-runnerpool-nethttp" title="Permanent link">&para;</a></h2>
+<p>A single <code>*litert.Runner</code> or <code>*litert.CompiledModel</code> wraps mutable native interpreter state and must execute on only one goroutine at a time. Never share a single <code>Runner</code> across concurrent HTTP handlers.</p>
+<p>Instead, open one <code>*litert.Engine</code> per model and construct a fixed-size <code>*litert.RunnerPool</code>. Each slot compiles an independent interpreter while sharing the parent <code>Engine</code>'s <code>Environment</code> and in-memory <code>Model</code> flatbuffer weights, avoiding redundant weight copies in RAM.</p>
+<p>See <a href="https://github.com/vladimirvivien/litert-go/tree/main/examples/serve-http"><code>examples/serve-http</code></a> for a complete, tested standard-library <code>net/http</code> implementation.</p>
+<h3 id="thread-pool-sizing-guide">Thread &amp; Pool Sizing Guide<a class="headerlink" href="#thread-pool-sizing-guide" title="Permanent link">&para;</a></h3>
+<p>Keep total XNNPACK worker threads bounded by available CPU cores so concurrent requests do not thrash scheduler queues:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>poolSize * NumThreads &lt;= runtime.GOMAXPROCS(0)
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Environment</th>
+<th style="text-align: center;"><code>GOMAXPROCS</code></th>
+<th style="text-align: left;">Low-Latency Profile (fewer parallel calls, faster per-call)</th>
+<th style="text-align: left;">High-Throughput Profile (more concurrency, lower contention)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">4-vCPU container</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: left;"><code>pool=1, threads=4</code> or <code>pool=2, threads=2</code></td>
+<td style="text-align: left;"><code>pool=4, threads=1</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">8-core edge node</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: left;"><code>pool=2, threads=4</code></td>
+<td style="text-align: left;"><code>pool=4, threads=2</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">16-vCPU server</td>
+<td style="text-align: center;">16</td>
+<td style="text-align: left;"><code>pool=4, threads=4</code></td>
+<td style="text-align: left;"><code>pool=8, threads=2</code></td>
+</tr>
+</tbody>
+</table>
+<p>Tips:</p>
+<ul>
+<li>Start with <code>pool = max(1, GOMAXPROCS/2)</code> and <code>threads = max(1, GOMAXPROCS/pool)</code> (the default auto-sizing logic in <code>examples/serve-http</code>).</li>
+<li>For <strong>GPU-accelerated</strong> services, keep <code>pool</code> small (<code>1</code>–<code>2</code> slots) unless benchmarking proves concurrent queues improve throughput; most discrete and mobile GPUs saturate a single queue quickly and duplicate VRAM allocations per slot.</li>
+<li>Remember that each pool slot allocates its own input/output tensors and scratch arena; inspect RSS after warming every slot when planning container memory limits.</li>
+</ul>
+<h3 id="backpressure-deadlines-status-mapping">Backpressure, Deadlines &amp; Status Mapping<a class="headerlink" href="#backpressure-deadlines-status-mapping" title="Permanent link">&para;</a></h3>
+<p>Bound request size before decoding JSON or images, and wrap every inference call in a request-scoped <code>context.WithTimeout</code> so cancellation covers both waiting for an available pool slot and native inference execution (<code>LiteRtSetCompiledModelCancellationFunction</code>):</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nx">r</span><span class="p">.</span><span class="nx">Body</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">http</span><span class="p">.</span><span class="nx">MaxBytesReader</span><span class="p">(</span><span class="nx">w</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">Body</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="o">&lt;&lt;</span><span class="mi">20</span><span class="p">)</span><span class="w"> </span><span class="c1">// 1 MiB cap</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nx">reqCtx</span><span class="p">,</span><span class="w"> </span><span class="nx">cancel</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">context</span><span class="p">.</span><span class="nx">WithTimeout</span><span class="p">(</span><span class="nx">r</span><span class="p">.</span><span class="nx">Context</span><span class="p">(),</span><span class="w"> </span><span class="mi">5</span><span class="o">*</span><span class="nx">time</span><span class="p">.</span><span class="nx">Second</span><span class="p">)</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="k">defer</span><span class="w"> </span><span class="nx">cancel</span><span class="p">()</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="nx">out</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nb">make</span><span class="p">([]</span><span class="kt">float32</span><span class="p">,</span><span class="w"> </span><span class="nx">outputLen</span><span class="p">)</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">pool</span><span class="p">.</span><span class="nx">Do</span><span class="p">(</span><span class="nx">reqCtx</span><span class="p">,</span><span class="w"> </span><span class="kd">func</span><span class="p">(</span><span class="nx">runner</span><span class="w"> </span><span class="o">*</span><span class="nx">litert</span><span class="p">.</span><span class="nx">Runner</span><span class="p">)</span><span class="w"> </span><span class="kt">error</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="nx">wErr</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">runner</span><span class="p">.</span><span class="nx">Input</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="nx">WriteSlice</span><span class="p">(</span><span class="nx">values</span><span class="p">);</span><span class="w"> </span><span class="nx">wErr</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="nx">wErr</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="nx">rErr</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">runner</span><span class="p">.</span><span class="nx">Run</span><span class="p">(</span><span class="nx">reqCtx</span><span class="p">);</span><span class="w"> </span><span class="nx">rErr</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="nx">rErr</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">runner</span><span class="p">.</span><span class="nx">Output</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="nx">ReadSliceInto</span><span class="p">(</span><span class="nx">out</span><span class="p">)</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="p">})</span>
+</span></code></pre></div>
+<p>Map runtime errors to clear HTTP status codes so upstream proxies and clients can retry or shed load accurately:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Error Condition</th>
+<th style="text-align: left;">Recommended HTTP Status</th>
+<th style="text-align: left;">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Invalid JSON, unknown field, wrong tensor length</td>
+<td style="text-align: left;"><code>400 Bad Request</code></td>
+<td style="text-align: left;">Reject immediately before acquiring a pool slot</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>*http.MaxBytesError</code></td>
+<td style="text-align: left;"><code>413 Request Entity Too Large</code></td>
+<td style="text-align: left;">Reject oversized payloads before allocating input slices</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>context.Canceled</code> or <code>litert.ErrCancelled</code></td>
+<td style="text-align: left;"><code>408 Request Timeout</code> (or <code>499</code>)</td>
+<td style="text-align: left;">Client disconnected; pool slot returned cleanly</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>context.DeadlineExceeded</code></td>
+<td style="text-align: left;"><code>504 Gateway Timeout</code></td>
+<td style="text-align: left;">Request timed out waiting for a slot or executing inference</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>litert.ErrClosed</code></td>
+<td style="text-align: left;"><code>503 Service Unavailable</code></td>
+<td style="text-align: left;">Service draining during shutdown</td>
+</tr>
+<tr>
+<td style="text-align: left;">Other runtime failure</td>
+<td style="text-align: left;"><code>500 Internal Server Error</code></td>
+<td style="text-align: left;">Log full <code>*litert.Error</code> details (<code>Op</code>, <code>Status</code>, <code>Msg</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="graceful-shutdown-lifo-drain">Graceful Shutdown &amp; LIFO Drain<a class="headerlink" href="#graceful-shutdown-lifo-drain" title="Permanent link">&para;</a></h3>
+<p>Stop accepting new connections before closing native handles so in-flight <code>pool.Do</code> calls finish cleanly:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">stop</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">signal</span><span class="p">.</span><span class="nx">NotifyContext</span><span class="p">(</span><span class="nx">context</span><span class="p">.</span><span class="nx">Background</span><span class="p">(),</span><span class="w"> </span><span class="nx">os</span><span class="p">.</span><span class="nx">Interrupt</span><span class="p">,</span><span class="w"> </span><span class="nx">syscall</span><span class="p">.</span><span class="nx">SIGTERM</span><span class="p">)</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">defer</span><span class="w"> </span><span class="nx">stop</span><span class="p">()</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="o">&lt;-</span><span class="nx">ctx</span><span class="p">.</span><span class="nx">Done</span><span class="p">()</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="nx">shutdownCtx</span><span class="p">,</span><span class="w"> </span><span class="nx">cancel</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">context</span><span class="p">.</span><span class="nx">WithTimeout</span><span class="p">(</span><span class="nx">context</span><span class="p">.</span><span class="nx">Background</span><span class="p">(),</span><span class="w"> </span><span class="mi">10</span><span class="o">*</span><span class="nx">time</span><span class="p">.</span><span class="nx">Second</span><span class="p">)</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="k">defer</span><span class="w"> </span><span class="nx">cancel</span><span class="p">()</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="nx">_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">httpSrv</span><span class="p">.</span><span class="nx">Shutdown</span><span class="p">(</span><span class="nx">shutdownCtx</span><span class="p">)</span><span class="w"> </span><span class="c1">// 1. Drain HTTP handlers first.</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="nx">_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">pool</span><span class="p">.</span><span class="nx">Close</span><span class="p">()</span><span class="w">                  </span><span class="c1">// 2. Close pool slots.</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="nx">_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">eng</span><span class="p">.</span><span class="nx">Close</span><span class="p">()</span><span class="w">                   </span><span class="c1">// 3. Close model and environment.</span>
+</span></code></pre></div>
+<p><em>(Note: <code>eng.Close()</code> also drains and closes derived pools automatically, but closing <code>pool</code> explicitly before <code>eng</code> keeps teardown order explicit and easier to audit.)</em></p>
+<h3 id="binding-high-level-pipelines-to-a-pool">Binding High-Level Pipelines to a Pool<a class="headerlink" href="#binding-high-level-pipelines-to-a-pool" title="Permanent link">&para;</a></h3>
+<p>For image, video, audio, or embedding HTTP endpoints, pass <code>*litert.RunnerPool</code> directly to <code>pipeline.New</code> so preprocessing, inference, and postprocessing run concurrently without managing raw tensor buffers:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">classify</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">pipeline</span><span class="p">.</span><span class="nx">New</span><span class="p">(</span><span class="nx">pool</span><span class="p">,</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span><span class="nx">pipeline</span><span class="p">.</span><span class="nx">Image</span><span class="p">(</span><span class="nx">pipeline</span><span class="p">.</span><span class="nx">Resize</span><span class="p">(</span><span class="nx">vision</span><span class="p">.</span><span class="nx">ResizeCenterCrop</span><span class="p">)),</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nx">pipeline</span><span class="p">.</span><span class="nx">Scores</span><span class="p">(</span><span class="nx">pipeline</span><span class="p">.</span><span class="nx">TopK</span><span class="p">(</span><span class="mi">5</span><span class="p">)),</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="p">)</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">}</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="nx">preds</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">classify</span><span class="p">.</span><span class="nx">Run</span><span class="p">(</span><span class="nx">reqCtx</span><span class="p">,</span><span class="w"> </span><span class="nx">img</span><span class="p">)</span>
+</span></code></pre></div>
+<hr />
+<h2 id="2-offline-container-deployment-packaging">2. Offline &amp; Container Deployment Packaging<a class="headerlink" href="#2-offline-container-deployment-packaging" title="Permanent link">&para;</a></h2>
+<p>Do not rely on runtime downloads from GCS or Hugging Face inside production containers. Pre-stage pinned, checksum-verified artifacts during the image build and run completely offline via <code>LITERT_LIB</code>.</p>
+<h3 id="runtime-staging-footprint-litert-250">Runtime Staging Footprint (LiteRT <code>2.5.0</code>)<a class="headerlink" href="#runtime-staging-footprint-litert-250" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Staging Mode</th>
+<th style="text-align: left;">CLI / API Option</th>
+<th style="text-align: left;">Approx. Size</th>
+<th style="text-align: left;">When to Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">CPU-only core</td>
+<td style="text-align: left;"><code>libfetch -gpu=false</code> / <code>libfetch.WithGPUSupport(false)</code></td>
+<td style="text-align: left;">~9.5 MB (<code>linux_x86_64</code>)</td>
+<td style="text-align: left;">Minimal cloud CPU microservices (skips GPU libs and Windows DXC DLLs)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Core + GPU (default)</td>
+<td style="text-align: left;"><code>libfetch</code> (default)</td>
+<td style="text-align: left;">~28 MB (<code>linux_x86_64</code>), ~19 MB (<code>macos_arm64</code>), ~49 MB (<code>windows_x86_64</code>)</td>
+<td style="text-align: left;">Desktop apps, GPU-enabled containers, automatic CPU fallback</td>
+</tr>
+<tr>
+<td style="text-align: left;">Core + GPU + Vendor NPU</td>
+<td style="text-align: left;"><code>libfetch -vendor &lt;name&gt;</code> / <code>libfetch.WithVendor(...)</code></td>
+<td style="text-align: left;">+1–234 MB (depends on vendor)</td>
+<td style="text-align: left;">Targeted NPU hosts (e.g., <code>intel_openvino</code>, <code>qualcomm</code>, <code>nvidia</code>, <code>apple_coreai</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="multi-stage-dockerfile-pattern">Multi-Stage <code>Dockerfile</code> Pattern<a class="headerlink" href="#multi-stage-dockerfile-pattern" title="Permanent link">&para;</a></h3>
+<p>Official Linux <code>libLiteRt.so</code> prebuilts link against <code>glibc</code> (<code>libstdc++</code>/<code>libm</code>/<code>libc</code>), so use a <code>glibc</code>-based runtime image such as <code>debian:bookworm-slim</code> rather than <code>scratch</code> or Alpine (<code>musl</code>).</p>
+<div class="language-dockerfile highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">FROM</span><span class="w"> </span><span class="s">golang:1.27-bookworm</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="s">builder</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">WORKDIR</span><span class="w"> </span><span class="s">/src</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="k">COPY</span><span class="w"> </span>go.mod<span class="w"> </span>go.sum<span class="w"> </span>./
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="k">RUN</span><span class="w"> </span>go<span class="w"> </span>mod<span class="w"> </span>download
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">COPY</span><span class="w"> </span>.<span class="w"> </span>.
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c"># Compile portable CGO_ENABLED=0 server binary.</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="k">RUN</span><span class="w"> </span><span class="nv">CGO_ENABLED</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>go<span class="w"> </span>build<span class="w"> </span>-trimpath<span class="w"> </span>-o<span class="w"> </span>/out/serve-http<span class="w"> </span>./examples/serve-http
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="c"># Stage pinned LiteRT 2.5.0 CPU-only runtime (drop -gpu=false to include GPU delegate).</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="k">RUN</span><span class="w"> </span>go<span class="w"> </span>run<span class="w"> </span>./examples/libfetch<span class="w"> </span>-dir<span class="w"> </span>/out/litert<span class="w"> </span>-version<span class="w"> </span><span class="m">2</span>.5.0<span class="w"> </span>-gpu<span class="o">=</span>false
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="c"># Stage pinned .tflite model verified by SHA-256.</span>
+</span><span id="__span-4-14"><a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="k">ARG</span><span class="w"> </span><span class="nv">MODEL_REF</span><span class="o">=</span><span class="s2">"owner/repo/model.tflite"</span>
+</span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="k">ARG</span><span class="w"> </span><span class="nv">MODEL_SHA256</span><span class="o">=</span><span class="s2">"&lt;expected-64-hex-sha256&gt;"</span>
+</span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="k">RUN</span><span class="w"> </span>go<span class="w"> </span>run<span class="w"> </span>./examples/modelfetch<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">    </span>-model<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">MODEL_REF</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">    </span>-dir<span class="w"> </span>/out/models<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="w">    </span>-filename<span class="w"> </span>model.tflite<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="w">    </span>-sha256<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">MODEL_SHA256</span><span class="si">}</span><span class="s2">"</span>
+</span><span id="__span-4-21"><a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a>
+</span><span id="__span-4-22"><a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="k">FROM</span><span class="w"> </span><span class="s">debian:bookworm-slim</span>
+</span><span id="__span-4-23"><a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="k">RUN</span><span class="w"> </span>apt-get<span class="w"> </span>update<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>--no-install-recommends<span class="w"> </span>ca-certificates<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-24"><a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="w">    </span><span class="o">&amp;&amp;</span><span class="w"> </span>rm<span class="w"> </span>-rf<span class="w"> </span>/var/lib/apt/lists/*<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-4-25"><a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="w">    </span><span class="o">&amp;&amp;</span><span class="w"> </span>useradd<span class="w"> </span>--system<span class="w"> </span>--uid<span class="w"> </span><span class="m">10001</span><span class="w"> </span>--no-create-home<span class="w"> </span>app
+</span><span id="__span-4-26"><a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a>
+</span><span id="__span-4-27"><a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>builder<span class="w"> </span>/out/serve-http<span class="w"> </span>/usr/local/bin/serve-http
+</span><span id="__span-4-28"><a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>builder<span class="w"> </span>/out/litert<span class="w"> </span>/opt/litert
+</span><span id="__span-4-29"><a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="k">COPY</span><span class="w"> </span>--from<span class="o">=</span>builder<span class="w"> </span>/out/models<span class="w"> </span>/opt/models
+</span><span id="__span-4-30"><a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a>
+</span><span id="__span-4-31"><a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a><span class="k">ENV</span><span class="w"> </span><span class="nv">LITERT_LIB</span><span class="o">=</span>/opt/litert
+</span><span id="__span-4-32"><a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="k">USER</span><span class="w"> </span><span class="s">app</span>
+</span><span id="__span-4-33"><a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="k">EXPOSE</span><span class="w"> </span><span class="s">8080</span>
+</span><span id="__span-4-34"><a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a><span class="k">ENTRYPOINT</span><span class="w"> </span><span class="p">[</span><span class="s2">"/usr/local/bin/serve-http"</span><span class="p">,</span><span class="w"> </span><span class="s2">"-addr"</span><span class="p">,</span><span class="w"> </span><span class="s2">":8080"</span><span class="p">,</span><span class="w"> </span><span class="s2">"-model"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/opt/models/model.tflite"</span><span class="p">]</span>
+</span></code></pre></div>
+<p><em>(For GPU containers, omit <code>-gpu=false</code> and install the host's Vulkan ICD/userspace runtime libraries such as <code>libvulkan1</code>, <code>libglvnd0</code>, and vendor ICD drivers; see <a href="../accelerators-and-performance/">Accelerators &amp; Performance</a>.)</em></p>
+<h3 id="air-gapped-mirrors-verification">Air-Gapped Mirrors &amp; Verification<a class="headerlink" href="#air-gapped-mirrors-verification" title="Permanent link">&para;</a></h3>
+<p>For strictly air-gapped networks, mirror both the LiteRT archive and <code>.tflite</code> model on an internal HTTPS artifact host and pin SHA-256 digests:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>go<span class="w"> </span>run<span class="w"> </span>./examples/libfetch<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span>-url<span class="w"> </span>https://artifacts.example.com/litert/litert-2.5.0-linux_x86_64.tar.gz<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span>-sha256<span class="w"> </span><span class="s2">"&lt;archive-sha256&gt;"</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span>-dir<span class="w"> </span>/opt/litert
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>go<span class="w"> </span>run<span class="w"> </span>./examples/modelfetch<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span>-model<span class="w"> </span>https://artifacts.example.com/models/model.tflite<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">  </span>-sha256<span class="w"> </span><span class="s2">"&lt;model-sha256&gt;"</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span>-dir<span class="w"> </span>/opt/models<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span>-filename<span class="w"> </span>model.tflite
+</span></code></pre></div>
+<p>In Go code, <code>libfetch.Fetch</code> and <code>modelfetch.Fetch</code> validate cached files offline before attempting any network connection; if the directory already holds the verified target and requested tiers, startup succeeds with zero outbound traffic.</p>
+<hr />
+<h2 id="3-cold-start-optimization-compilation-cache-warming">3. Cold-Start Optimization &amp; Compilation Cache Warming<a class="headerlink" href="#3-cold-start-optimization-compilation-cache-warming" title="Permanent link">&para;</a></h2>
+<p>First-run model compilation, shader generation, and XNNPACK weight packing dominate cold-start latency—especially on GPU and NPU delegates.</p>
+<h3 id="accelerator-cache-configuration-matrix">Accelerator Cache Configuration Matrix<a class="headerlink" href="#accelerator-cache-configuration-matrix" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Accelerator</th>
+<th style="text-align: left;">Go Options</th>
+<th style="text-align: left;">What Gets Cached</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Common / compiler plugin</td>
+<td style="text-align: left;"><code>litert.WithCacheDir(dir)</code></td>
+<td style="text-align: left;">LiteRT environment-level compiled cache artifacts</td>
+</tr>
+<tr>
+<td style="text-align: left;">CPU (XNNPACK)</td>
+<td style="text-align: left;"><code>litert.CPUOptions{WeightCachePath: "/var/cache/litert/xnnpack.bin"}</code></td>
+<td style="text-align: left;">Packed constant weights across restarts (do not combine with <code>WeightCacheFileDesc</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;">GPU (WebGPU / OpenCL / Metal)</td>
+<td style="text-align: left;"><code>litert.GPUOptions{SerializationDir: dir, ModelCacheKey: "model-v1", SerializeProgramCache: new(true)}</code></td>
+<td style="text-align: left;">Compiled GPU shader/program binaries (<code>CacheCompiledProgramsOnly: new(true)</code> skips extra weight copies)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Apple CoreAI</td>
+<td style="text-align: left;"><code>litert.AppleCoreAIOptions{ModelCacheDir: dir, KeepModelCache: new(true)}</code></td>
+<td style="text-align: left;">CoreAI specialized compiled model cache</td>
+</tr>
+</tbody>
+</table>
+<p>Mount the cache directory on a persistent volume keyed by model version and runtime version (invalidate when upgrading either <code>.tflite</code> weights or <code>libLiteRt</code>).</p>
+<h3 id="warm-every-pool-slot-before-serving-traffic">Warm Every Pool Slot Before Serving Traffic<a class="headerlink" href="#warm-every-pool-slot-before-serving-traffic" title="Permanent link">&para;</a></h3>
+<p>Warming a single request through <code>pool.Do</code> only exercises one slot. To eliminate tail-latency spikes on the first <code>N</code> concurrent requests, acquire all slots once, run a single dummy inference per slot, and release them before opening the listener or marking readiness probes healthy:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kd">func</span><span class="w"> </span><span class="nx">warmPool</span><span class="p">(</span><span class="nx">ctx</span><span class="w"> </span><span class="nx">context</span><span class="p">.</span><span class="nx">Context</span><span class="p">,</span><span class="w"> </span><span class="nx">pool</span><span class="w"> </span><span class="o">*</span><span class="nx">litert</span><span class="p">.</span><span class="nx">RunnerPool</span><span class="p">,</span><span class="w"> </span><span class="nx">poolSize</span><span class="p">,</span><span class="w"> </span><span class="nx">inputLen</span><span class="w"> </span><span class="kt">int</span><span class="p">)</span><span class="w"> </span><span class="kt">error</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">    </span><span class="nx">runners</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nb">make</span><span class="p">([]</span><span class="o">*</span><span class="nx">litert</span><span class="p">.</span><span class="nx">Runner</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nx">poolSize</span><span class="p">)</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="k">defer</span><span class="w"> </span><span class="kd">func</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">        </span><span class="k">for</span><span class="w"> </span><span class="nx">_</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="k">range</span><span class="w"> </span><span class="nx">runners</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">            </span><span class="nx">pool</span><span class="p">.</span><span class="nx">Release</span><span class="p">(</span><span class="nx">r</span><span class="p">)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="p">}()</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nx">zeroIn</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nb">make</span><span class="p">([]</span><span class="kt">float32</span><span class="p">,</span><span class="w"> </span><span class="nx">inputLen</span><span class="p">)</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="k">range</span><span class="w"> </span><span class="nx">poolSize</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">        </span><span class="nx">r</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">pool</span><span class="p">.</span><span class="nx">Acquire</span><span class="p">(</span><span class="nx">ctx</span><span class="p">)</span>
+</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">            </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
+</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="w">        </span><span class="nx">runners</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">append</span><span class="p">(</span><span class="nx">runners</span><span class="p">,</span><span class="w"> </span><span class="nx">r</span><span class="p">)</span>
+</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">Input</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="nx">WriteSlice</span><span class="p">(</span><span class="nx">zeroIn</span><span class="p">);</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="w">            </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
+</span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-6-19"><a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="w">        </span><span class="k">if</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">Run</span><span class="p">(</span><span class="nx">ctx</span><span class="p">);</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-20"><a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="w">            </span><span class="k">return</span><span class="w"> </span><span class="nx">err</span>
+</span><span id="__span-6-21"><a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-6-22"><a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-6-23"><a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="kc">nil</span>
+</span><span id="__span-6-24"><a id="__codelineno-6-24" name="__codelineno-6-24" href="#__codelineno-6-24"></a><span class="p">}</span>
+</span></code></pre></div>
+<hr />
+<h2 id="4-observability-leak-gates-startup-capability-checks">4. Observability, Leak Gates &amp; Startup Capability Checks<a class="headerlink" href="#4-observability-leak-gates-startup-capability-checks" title="Permanent link">&para;</a></h2>
+<h3 id="native-handle-leak-gate-tags-litertprofile">Native Handle Leak Gate (<code>-tags litertprofile</code>)<a class="headerlink" href="#native-handle-leak-gate-tags-litertprofile" title="Permanent link">&para;</a></h3>
+<p>Build staging binaries and integration test runs with <code>-tags litertprofile</code> to enable <code>litert.HandleProfile()</code>, a zero-overhead-when-disabled <code>*pprof.Profile</code> registered under:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>github.com/vladimirvivien/litert-go/pkg/litert.Handles
+</span></code></pre></div>
+<p>Track leaks in three places:</p>
+<ol>
+<li><strong>Automated tests:</strong> Capture <code>before := prof.Count()</code> at test start and assert <code>prof.Count() == before</code> in <code>t.Cleanup</code> (see <code>TestLiveServeHTTPConcurrentAndShutdown</code> in <code>examples/serve-http/main_test.go</code>).</li>
+<li><strong>Health endpoints:</strong> Expose <code>prof.Count()</code> on <code>/healthz</code> in staging (as <code>examples/serve-http</code> does via <code>live_handles</code>) to spot monotonic growth during soak tests.</li>
+<li><strong>Stack traces:</strong> Expose <code>net/http/pprof</code> on an internal debug listener and fetch <code>/debug/pprof/github.com/vladimirvivien/litert-go/pkg/litert.Handles?debug=1</code> to pinpoint unclosed <code>Engine</code>, <code>Runner</code>, <code>TensorBuffer</code>, <code>Options</code>, or <code>Event</code> allocations.</li>
+</ol>
+<h3 id="startup-hardware-delegation-verification">Startup Hardware &amp; Delegation Verification<a class="headerlink" href="#startup-hardware-delegation-verification" title="Permanent link">&para;</a></h3>
+<p>When requesting <code>litert.AccelGPU | litert.AccelCPU</code>, LiteRT transparently falls back to CPU if no GPU driver/ICD is visible or if an op is unsupported. Log runtime capabilities and delegation ratios at startup so silent fallback never goes unnoticed:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">if</span><span class="w"> </span><span class="nx">abi</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">litert</span><span class="p">.</span><span class="nx">RuntimeABIVersion</span><span class="p">();</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span><span class="nx">log</span><span class="p">.</span><span class="nx">Printf</span><span class="p">(</span><span class="s">"litert abi=%s"</span><span class="p">,</span><span class="w"> </span><span class="nx">abi</span><span class="p">)</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="p">}</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="k">if</span><span class="w"> </span><span class="nx">accels</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">eng</span><span class="p">.</span><span class="nx">Accelerators</span><span class="p">();</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="nx">_</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="k">range</span><span class="w"> </span><span class="nx">accels</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">        </span><span class="nx">log</span><span class="p">.</span><span class="nx">Printf</span><span class="p">(</span><span class="s">"accelerator: %s"</span><span class="p">,</span><span class="w"> </span><span class="nx">a</span><span class="p">.</span><span class="nx">String</span><span class="p">())</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="p">}</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="nx">cm</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">eng</span><span class="p">.</span><span class="nx">CompiledModel</span><span class="p">()</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="nx">full</span><span class="p">,</span><span class="w"> </span><span class="nx">_</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">cm</span><span class="p">.</span><span class="nx">FullyAccelerated</span><span class="p">()</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="nx">nonCPU</span><span class="p">,</span><span class="w"> </span><span class="nx">_</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">cm</span><span class="p">.</span><span class="nx">NonCPUFullyAccelerated</span><span class="p">()</span>
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="k">if</span><span class="w"> </span><span class="nx">dm</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">cm</span><span class="p">.</span><span class="nx">DelegationMetrics</span><span class="p">();</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="w">    </span><span class="nx">log</span><span class="p">.</span><span class="nx">Printf</span><span class="p">(</span><span class="s">"delegation: fully=%v nonCPU=%v totalNodes=%d accels=%+v"</span><span class="p">,</span>
+</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="w">        </span><span class="nx">full</span><span class="p">,</span><span class="w"> </span><span class="nx">nonCPU</span><span class="p">,</span><span class="w"> </span><span class="nx">dm</span><span class="p">.</span><span class="nx">TotalNodeCount</span><span class="p">,</span><span class="w"> </span><span class="nx">dm</span><span class="p">.</span><span class="nx">Accelerators</span><span class="p">)</span>
+</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="p">}</span>
+</span></code></pre></div>
+<h3 id="structured-native-diagnostics">Structured Native Diagnostics<a class="headerlink" href="#structured-native-diagnostics" title="Permanent link">&para;</a></h3>
+<p>By default, LiteRT writes C++ warnings and delegate errors directly to <code>stderr</code>. To capture native messages programmatically (for structured JSON logs or error responses), opt into buffered error reporting on <code>Compile</code> / <code>Open</code>:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nx">litert</span><span class="p">.</span><span class="nx">WithRuntimeOptions</span><span class="p">(</span><span class="nx">litert</span><span class="p">.</span><span class="nx">RuntimeOptions</span><span class="p">{</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">    </span><span class="nx">ErrorReporterMode</span><span class="p">:</span><span class="w"> </span><span class="nb">new</span><span class="p">(</span><span class="nx">litert</span><span class="p">.</span><span class="nx">ErrorReporterBuffer</span><span class="p">),</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="p">})</span>
+</span></code></pre></div>
+<p>Then read and clear buffered diagnostics after a failed compile or run:</p>
+<div class="language-go highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">if</span><span class="w"> </span><span class="nx">msg</span><span class="p">,</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">eng</span><span class="p">.</span><span class="nx">CompiledModel</span><span class="p">().</span><span class="nx">Errors</span><span class="p">();</span><span class="w"> </span><span class="nx">err</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nx">msg</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="s">""</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">    </span><span class="nx">log</span><span class="p">.</span><span class="nx">Printf</span><span class="p">(</span><span class="s">"litert native error: %s"</span><span class="p">,</span><span class="w"> </span><span class="nx">msg</span><span class="p">)</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="nx">_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">eng</span><span class="p">.</span><span class="nx">CompiledModel</span><span class="p">().</span><span class="nx">ClearErrors</span><span class="p">()</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="p">}</span>
+</span></code></pre></div>
+<hr />
+<h2 id="5-reproducible-latency-throughput-benchmarking">5. Reproducible Latency &amp; Throughput Benchmarking<a class="headerlink" href="#5-reproducible-latency-throughput-benchmarking" title="Permanent link">&para;</a></h2>
+<h3 id="methodology-checklist">Methodology Checklist<a class="headerlink" href="#methodology-checklist" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Pin runtime and hardware:</strong> Record Go version, LiteRT version/ABI, <code>GOOS/GOARCH</code>, CPU core count (<code>GOMAXPROCS</code>), GPU adapter/driver string, and <code>-threads</code>.</li>
+<li><strong>Separate warm-up from steady-state:</strong> Always discard initial compilation/shader warm-up iterations (<code>-warmup 5</code> minimum; higher for GPU cold runs).</li>
+<li><strong>Report distributions, not single averages:</strong> Record <code>min</code>, <code>p50</code>, <code>mean</code>, <code>p95</code>, <code>max</code>, <code>inf/sec</code>, and <code>DelegatedNodeCount / TotalNodeCount</code>.</li>
+<li><strong>Compare apples-to-apples:</strong> Use identical <code>.tflite</code> weights, input shapes, and cache state (note whether measuring cold vs. warm runs).</li>
+</ol>
+<p>Run <a href="https://github.com/vladimirvivien/litert-go/tree/main/examples/benchmark"><code>examples/benchmark</code></a> for end-to-end model latency comparisons:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># CPU baseline (4 XNNPACK threads)</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="nv">LITERT_LIB</span><span class="o">=</span>/opt/litert<span class="w"> </span>go<span class="w"> </span>run<span class="w"> </span>./examples/benchmark<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span>-model<span class="w"> </span>/opt/models/model.tflite<span class="w"> </span>-warmup<span class="w"> </span><span class="m">5</span><span class="w"> </span>-iters<span class="w"> </span><span class="m">100</span><span class="w"> </span>-threads<span class="w"> </span><span class="m">4</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="c1"># GPU delegate comparison</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nv">LITERT_LIB</span><span class="o">=</span>/opt/litert<span class="w"> </span>go<span class="w"> </span>run<span class="w"> </span>./examples/benchmark<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">  </span>-model<span class="w"> </span>/opt/models/model.tflite<span class="w"> </span>-warmup<span class="w"> </span><span class="m">5</span><span class="w"> </span>-iters<span class="w"> </span><span class="m">100</span><span class="w"> </span>-gpu
+</span></code></pre></div>
+<h3 id="zero-allocation-hot-loop-verification">Zero-Allocation Hot-Loop Verification<a class="headerlink" href="#zero-allocation-hot-loop-verification" title="Permanent link">&para;</a></h3>
+<p>Run the package microbenchmarks with <code>-benchmem</code> to confirm hot-path calls (<code>Runner.Run</code>, <code>ViewWrite</code>, <code>ReadSliceInto</code>) stay allocation-free (<code>0 B/op</code>, <code>0 allocs/op</code>) across upgrades:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="nv">LITERT_LIB</span><span class="o">=</span>/opt/litert<span class="w"> </span>go<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-run<span class="o">=</span><span class="s1">'^$'</span><span class="w"> </span>-bench<span class="o">=</span>.<span class="w"> </span>-benchmem<span class="w"> </span>-count<span class="o">=</span><span class="m">5</span><span class="w"> </span>./pkg/litert/...<span class="w"> </span>./pkg/pipeline/...<span class="w"> </span>&gt;<span class="w"> </span>bench-new.txt
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>benchstat<span class="w"> </span>bench-old.txt<span class="w"> </span>bench-new.txt
+</span></code></pre></div>
+<p>For end-to-end serving load tests, benchmark <code>examples/serve-http</code> with concurrency matching your target <code>pool</code> size and confirm <code>live_handles</code> stays flat across sustained load and returns to <code>0</code> after graceful shutdown.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../low-level/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Low-Level API">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Low-Level API
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../examples/" class="md-footer__link md-footer__link--next" aria-label="Next: Examples">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Examples
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Apache-2.0 License · litert-go
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/vladimirvivien/litert-go" target="_blank" rel="noopener" title="litert-go on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://pkg.go.dev/github.com/vladimirvivien/litert-go/pkg/litert" target="_blank" rel="noopener" title="Go API Reference on pkg.go.dev" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M400.1 194.8c-10.9 2.8-19.9 4.3-29.1 7.6-7.3 1.9-14.7 3.9-23.2 6.1l-.6.1c-4.2 1.2-4.6 1.3-8.5-3.2-4.7-5.3-8.1-8.7-14.6-11.9-19.7-9.6-38.7-6.8-56.4 4.7-21.2 13.7-32.1 34-31.8 59.2.3 25 17.4 45.5 41.2 48.9 22 2.8 39.8-4.6 53.8-20.5 2.1-2.6 4-5.3 6.1-8.3.8-1 1.5-2.1 2.3-3.3h-60.1c-6.5 0-8.1-4-5.9-9.3 4-9.7 11.5-25.9 15.9-34 .9-1.8 3.1-5.8 6.9-5.8h101.1c4.5-13.4 11.8-26.9 21.6-39.7 22.7-29.9 49.3-45.5 87.2-52 31.8-5.6 61.7-2.5 88.9 15.9 24.6 16.8 39.8 39.6 43.9 69.5 5.3 42.1-6.9 76.3-36.7 105.6-19.7 20.9-44.9 34-73.9 39.9-5.6 1-11.1 1.5-16.5 2-2.9.2-5.7.5-8.5.8-28.3-.6-54.2-8.7-76-27.4-15.3-13.3-25.9-29.6-31.1-48.5-3.7 7.3-8 14.4-14 21.1-21.6 29.6-50.9 48-87.9 52.9-30.6 4.1-58.9-1.8-83.9-20.5-23-17.5-36.1-40.5-39.5-69.2-4.1-34 5.9-65.4 26.4-91.3 22.2-29 51.5-47.4 87.3-53.9 29.3-6.2 57.3-1.9 82.6 15.3 16.5 10.9 28.3 25.8 36.1 43.9 1.9 2.8.6 4.4-3.1 5.3m-351.8 5.6c-1.3 0-1.6-.6-.9-1.6l6.6-8.4c.6-.9 2.2-1.5 3.4-1.5h111.3c1.2 0 1.5.9.9 1.8l-5.3 8.1c-.6 1-2.2 1.9-3.1 1.9l-112.8-.3zM1.2 229.1c-1.2 0-1.6-.7-.9-1.6l6.5-8.4c.6-.9 2.2-1.6 3.4-1.6h142.1c1.2 0 1.8 1 1.5 1.9l-2.5 7.5c-.3 1.2-1.5 1.9-2.8 1.9zm74.5 26.8c-.6.9-.3 1.8.9 1.8l68 .3c.9 0 2.2-.9 2.2-2.1l.6-7.5c0-1.3-.6-2.2-1.9-2.2H83.2c-1.2 0-2.5.9-3.1 1.9zm501.5-18c-.2-2.6-.3-4.8-.7-7-5.6-30.8-34-48.3-63.6-41.4-29 6.5-47.7 24.9-54.5 54.2-5.6 24.3 6.2 48.9 28.6 58.9 17.2 7.5 34.3 6.6 50.8-1.9 24.6-13.6 38-32.7 39.6-59.5-.1-1.2-.1-2.3-.2-3.3"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "navigation.instant", "navigation.instant.progress", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate", "content.tabs.link", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
