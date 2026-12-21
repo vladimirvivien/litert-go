@@ -369,6 +369,33 @@ func (r *Runner) ParsedMetadata() (*ModelMetadata, error) {
 	return r.model.ParsedMetadata()
 }
 
+// SetDispatchAnnotation sets an NPU/delegate dispatch annotation on r's
+// bound signature.
+func (r *Runner) SetDispatchAnnotation(key, value string) error {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return ErrClosed
+	}
+	return r.cm.SetDispatchAnnotation(r.sig.Index(), key, value)
+}
+
+// DispatchAnnotation looks up an NPU/delegate dispatch annotation on r's
+// bound signature.
+func (r *Runner) DispatchAnnotation(key string) (string, bool, error) {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return "", false, ErrClosed
+	}
+	return r.cm.DispatchAnnotation(r.sig.Index(), key)
+}
+
+// RemoveDispatchAnnotation removes an NPU/delegate dispatch annotation from
+// r's bound signature.
+func (r *Runner) RemoveDispatchAnnotation(key string) error {
+	if r == nil || r.closed.Load() || !r.cm.valid() {
+		return ErrClosed
+	}
+	return r.cm.RemoveDispatchAnnotation(r.sig.Index(), key)
+}
+
 // Close unpins the runner's argument slots (and closes buffers if owned).
 // Pooled Runners owned by a RunnerPool cannot be closed directly and return
 // ErrInvalidArgument; return them with RunnerPool.Release instead.

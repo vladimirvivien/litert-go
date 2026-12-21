@@ -564,6 +564,57 @@ func (e *Engine) Accelerators() ([]AcceleratorInfo, error) {
 	return e.env.Accelerators()
 }
 
+// SetDispatchAnnotation sets an NPU/delegate dispatch annotation on the
+// selected signature (defaulting to the primary signature).
+func (e *Engine) SetDispatchAnnotation(key, value string, opts ...SignatureOption) error {
+	if !e.valid() {
+		return ErrClosed
+	}
+	var sel sigSelector
+	for _, o := range opts {
+		o.applySig(&sel)
+	}
+	sig, err := e.cm.resolveSignature("Engine.SetDispatchAnnotation", sel)
+	if err != nil {
+		return err
+	}
+	return e.cm.SetDispatchAnnotation(sig.Index(), key, value)
+}
+
+// DispatchAnnotation looks up an NPU/delegate dispatch annotation on the
+// selected signature (defaulting to the primary signature).
+func (e *Engine) DispatchAnnotation(key string, opts ...SignatureOption) (string, bool, error) {
+	if !e.valid() {
+		return "", false, ErrClosed
+	}
+	var sel sigSelector
+	for _, o := range opts {
+		o.applySig(&sel)
+	}
+	sig, err := e.cm.resolveSignature("Engine.DispatchAnnotation", sel)
+	if err != nil {
+		return "", false, err
+	}
+	return e.cm.DispatchAnnotation(sig.Index(), key)
+}
+
+// RemoveDispatchAnnotation removes an NPU/delegate dispatch annotation from the
+// selected signature (defaulting to the primary signature).
+func (e *Engine) RemoveDispatchAnnotation(key string, opts ...SignatureOption) error {
+	if !e.valid() {
+		return ErrClosed
+	}
+	var sel sigSelector
+	for _, o := range opts {
+		o.applySig(&sel)
+	}
+	sig, err := e.cm.resolveSignature("Engine.RemoveDispatchAnnotation", sel)
+	if err != nil {
+		return err
+	}
+	return e.cm.RemoveDispatchAnnotation(sig.Index(), key)
+}
+
 // Run executes inference once against named inputs (including shaped
 // tensor.Tensor[T] values and dynamic shape overrides via WithInputShapes) and
 // returns decoded outputs with resolved post-inference shapes.
