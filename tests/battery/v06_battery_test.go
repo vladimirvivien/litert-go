@@ -187,3 +187,111 @@ func TestBatteryV06ConcurrencyFallbackAndCPUKernelModes(t *testing.T) {
 		}
 	}
 }
+
+type batteryAddKernel struct{}
+
+func (batteryAddKernel) Init([]byte) error { return nil }
+func (batteryAddKernel) OutputLayouts(inputs []litert.Layout) ([]litert.Layout, error) {
+	return []litert.Layout{inputs[0].Clone()}, nil
+}
+func (batteryAddKernel) Run(inputs, outputs []*litert.TensorBuffer) error {
+	a, err := inputs[0].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	b, err := inputs[1].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	return outputs[0].ViewWrite(func(dst []float32) error {
+		for i := range a {
+			dst[i] = a[i] + b[i]
+		}
+		return nil
+	})
+}
+func (batteryAddKernel) Close() error { return nil }
+
+func TestBatteryV06CustomOpConcurrencyAndChaining(t *testing.T) {
+	libDir := requireBatteryRuntime(t)
+	assertNoLeakedHandles(t)
+
+	ctx := context.Background()
+	customPath := testdataFixture(t, "simple_model_custom_op.tflite")
+	eng, err := litert.Open(ctx, customPath,
+		litert.WithLibDir(libDir),
+		litert.WithCustomOpKernel("MyCustomOp", 1, batteryAddKernel{}),
+	)
+	if err != nil {
+		t.Fatalf("litert.Open custom op: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	pool, err := eng.NewRunnerPool(2)
+	if err != nil {
+		t.Fatalf("NewRunnerPool: %v", err)
+	}
+	defer func() { _ = pool.Close() }()
+
+	sig := eng.DefaultSignature()
+	names := sig.InputNames()
+	n, _ := sig.Inputs()[0].Type.NumElements()
+	in0 := make([]float32, n)
+	in1 := make([]float32, n)
+	for i := range n {
+		in0[i] = float32(i)
+		in1[i] = 5.0
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for w := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for range 4 {
+				out, rErr := pool.Run(ctx, litert.Inputs{names[0]: in0, names[1]: in1})
+				if rErr != nil {
+					errs <- fmt.Errorf("worker %d: %w", id, rErr)
+					return
+				}
+				got, sErr := out.FirstSlice[float32]()
+				if sErr != nil || len(got) != n || math.Abs(float64(got[0]-5.0)) > 1e-5 {
+					errs <- fmt.Errorf("worker %d bad output: len=%d err=%v", id, len(got), sErr)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+
+	// Verify CopyBuffer + HostMemoryAddr + Offset on managed host buffers.
+	env := eng.Environment()
+	tt := litert.TensorType{ElementType: litert.ElementFloat32, Shape: sig.Inputs()[0].Type.Shape}
+	src, err := litert.NewManagedBuffer(env, litert.BufferHostMemory, tt, uint64(n*4))
+	if err != nil {
+		t.Fatalf("NewManagedBuffer src: %v", err)
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := litert.NewManagedBuffer(env, litert.BufferHostMemory, tt, uint64(n*4))
+	if err != nil {
+		t.Fatalf("NewManagedBuffer dst: %v", err)
+	}
+	defer func() { _ = dst.Close() }()
+	if wErr := src.WriteSlice(in0); wErr != nil {
+		t.Fatalf("src.WriteSlice: %v", wErr)
+	}
+	if cErr := litert.CopyBuffer(dst, src); cErr != nil {
+		t.Fatalf("CopyBuffer: %v", cErr)
+	}
+	if addr, aErr := dst.HostMemoryAddr(); aErr != nil || addr == 0 {
+		t.Fatalf("dst.HostMemoryAddr = (%#x, %v)", addr, aErr)
+	}
+	if off, oErr := dst.Offset(); oErr != nil || off != 0 {
+		t.Fatalf("dst.Offset = (%d, %v)", off, oErr)
+	}
+}

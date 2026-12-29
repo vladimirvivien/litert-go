@@ -211,3 +211,171 @@ func TestE2EModularRuntimeCapabilitiesAndOptions(t *testing.T) {
 		t.Fatalf("examples/inspect output missing %q:\n%s", "Accelerators:", outStr)
 	}
 }
+
+type e2eAddKernel struct{}
+
+func (e2eAddKernel) Init([]byte) error { return nil }
+func (e2eAddKernel) OutputLayouts(inputs []litert.Layout) ([]litert.Layout, error) {
+	return []litert.Layout{inputs[0].Clone()}, nil
+}
+func (e2eAddKernel) Run(inputs, outputs []*litert.TensorBuffer) error {
+	a, err := inputs[0].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	b, err := inputs[1].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	return outputs[0].ViewWrite(func(dst []float32) error {
+		for i := range a {
+			dst[i] = a[i] + b[i]
+		}
+		return nil
+	})
+}
+func (e2eAddKernel) Close() error { return nil }
+
+func TestE2EObservabilityEventsCustomOpAndChaining(t *testing.T) {
+	libDir := requireE2ERuntime(t)
+	assertNoLeakedHandles(t)
+
+	ctx := context.Background()
+	l2Path := testdataFixture(t, "simple_l2_norm.tflite")
+
+	// 1. Metrics, profiler events & dispatch annotations.
+	eng, err := litert.Open(ctx, l2Path,
+		litert.WithLibDir(libDir),
+		litert.WithRuntimeOptions(litert.RuntimeOptions{EnableProfiling: new(true)}),
+	)
+	if err != nil {
+		t.Fatalf("litert.Open: %v", err)
+	}
+	cm := eng.CompiledModel()
+	if sErr := eng.SetDispatchAnnotation("stage", "e2e"); sErr != nil {
+		t.Fatalf("SetDispatchAnnotation: %v", sErr)
+	}
+	if val, ok, gErr := eng.DispatchAnnotation("stage"); gErr != nil || !ok || val != "e2e" {
+		t.Fatalf("DispatchAnnotation = (%q, %v, %v)", val, ok, gErr)
+	}
+	if rErr := eng.RemoveDispatchAnnotation("stage"); rErr != nil {
+		t.Fatalf("RemoveDispatchAnnotation: %v", rErr)
+	}
+	prof, err := cm.Profiler()
+	if err != nil {
+		t.Fatalf("Profiler: %v", err)
+	}
+	_ = prof.Start()
+	_ = cm.StartMetricsCollection(0)
+	inName := eng.DefaultSignature().InputNames()[0]
+	inData := make([]float32, 768)
+	for i := range inData {
+		inData[i] = 1.0
+	}
+	if _, runErr := eng.Run(ctx, litert.Inputs{inName: inData}); runErr != nil {
+		t.Fatalf("eng.Run: %v", runErr)
+	}
+	_, _ = cm.StopMetricsCollection()
+	_ = prof.Stop()
+	if _, evErr := prof.Events(); evErr != nil {
+		t.Fatalf("prof.Events: %v", evErr)
+	}
+	if closeErr := eng.Close(); closeErr != nil {
+		t.Fatalf("eng.Close: %v", closeErr)
+	}
+
+	// 2. Custom operator kernel execution.
+	customPath := testdataFixture(t, "simple_model_custom_op.tflite")
+	cEng, err := litert.Open(ctx, customPath,
+		litert.WithLibDir(libDir),
+		litert.WithCustomOpKernel("MyCustomOp", 1, e2eAddKernel{}),
+	)
+	if err != nil {
+		t.Fatalf("litert.Open custom op: %v", err)
+	}
+	cSig := cEng.DefaultSignature()
+	n, _ := cSig.Inputs()[0].Type.NumElements()
+	a := make([]float32, n)
+	b := make([]float32, n)
+	for i := range n {
+		a[i] = float32(i)
+		b[i] = 3.0
+	}
+	cOut, err := cEng.Run(ctx, litert.Inputs{cSig.InputNames()[0]: a, cSig.InputNames()[1]: b})
+	if err != nil {
+		_ = cEng.Close()
+		t.Fatalf("custom op Run: %v", err)
+	}
+	got, err := cOut.FirstSlice[float32]()
+	_ = cEng.Close()
+	if err != nil || len(got) != n || math.Abs(float64(got[n-1]-(a[n-1]+3.0))) > 1e-5 {
+		t.Fatalf("custom op output mismatch: len=%d err=%v", len(got), err)
+	}
+
+	// 3. Two-stage buffer chaining + CloneTo.
+	env, err := litert.NewEnvironment()
+	if err != nil {
+		t.Fatalf("NewEnvironment: %v", err)
+	}
+	defer func() { _ = env.Close() }()
+	model, err := litert.OpenModelFromFile(env, l2Path)
+	if err != nil {
+		t.Fatalf("OpenModelFromFile: %v", err)
+	}
+	defer func() { _ = model.Close() }()
+	opts, err := litert.NewOptions(litert.AccelCPU)
+	if err != nil {
+		t.Fatalf("NewOptions: %v", err)
+	}
+	defer func() { _ = opts.Close() }()
+	stageA, err := litert.Compile(env, model, opts)
+	if err != nil {
+		t.Fatalf("Compile stageA: %v", err)
+	}
+	defer func() { _ = stageA.Close() }()
+	stageB, err := litert.Compile(env, model, opts)
+	if err != nil {
+		t.Fatalf("Compile stageB: %v", err)
+	}
+	defer func() { _ = stageB.Close() }()
+
+	inA, _ := stageA.CreateInputBuffers(0)
+	mid, _ := stageA.CreateOutputBuffers(0)
+	outB, _ := stageB.CreateOutputBuffers(0)
+	defer func() {
+		for _, buf := range inA {
+			_ = buf.Close()
+		}
+		for _, buf := range mid {
+			_ = buf.Close()
+		}
+		for _, buf := range outB {
+			_ = buf.Close()
+		}
+	}()
+	if wErr := inA[0].WriteSlice(inData); wErr != nil {
+		t.Fatalf("inA.WriteSlice: %v", wErr)
+	}
+	if rErr := stageA.Run(ctx, 0, inA, mid); rErr != nil {
+		t.Fatalf("stageA.Run: %v", rErr)
+	}
+	if rErr := stageB.Run(ctx, 0, mid, outB); rErr != nil {
+		t.Fatalf("stageB.Run: %v", rErr)
+	}
+	cloned, err := outB[0].CloneTo(env, litert.BufferHostMemory)
+	if err != nil {
+		t.Fatalf("CloneTo: %v", err)
+	}
+	defer func() { _ = cloned.Close() }()
+	res, err := cloned.ReadSlice[float32]()
+	if err != nil || len(res) != 768 {
+		t.Fatalf("cloned.ReadSlice: len=%d err=%v", len(res), err)
+	}
+	var sumSq float64
+	for _, v := range res {
+		sumSq += float64(v) * float64(v)
+	}
+	if math.Abs(sumSq-1.0) > 1e-3 {
+		t.Fatalf("chained norm^2 = %v, want ~1.0", sumSq)
+	}
+}
