@@ -165,6 +165,16 @@ if async {
 
 Check completion without blocking via `has, err := ob.HasEvent()` and `ev, err := ob.Event(); signaled, err := ev.IsSignaled()`. Clear stale events manually with `ob.ClearEvent()`.
 
+Caller-managed events can also be created directly when synchronizing custom or external GPU/NPU workflows:
+
+* `litert.NewManagedEvent(env, typ)` — creates a caller-owned event (`EventTypeSyncFenceFD`, `EventTypeOpenCL`, `EventTypeEGLSyncFence`, `EventTypeEGLNativeSyncFence`, or `EventTypeCustom`).
+* `litert.NewEventFromSyncFenceFD(env, fd, ownsFD)` — wraps a POSIX sync fence descriptor (returns `ErrUnsupported` on Windows).
+* `litert.NewEventFromOpenCL(env, clEvent)` and `litert.NewEventFromEGLSync(env, eglSync)` — wrap external GPU synchronization handles.
+* Inspect or trigger events with `ev.Type()`, `ev.Signal()`, `ev.Wait(timeout)`, `ev.IsSignaled()`, `ev.SyncFenceFD()` / `ev.DupFD()` (Unix), `ev.OpenCLEvent()`, `ev.EGLSync()`, and `ev.CustomNativeEvent()`.
+* **Ownership safety:** `ev.Close()` destroys only caller-owned events and is a safe no-op for borrowed events returned by `buf.Event()`. Calling `buf.SetEvent(ev)` transfers ownership from the caller to `buf`, after which `ev.Close()` is a safe no-op and `ev` stays valid as a borrowed view until `buf.ClearEvent()` or `buf.Close()`.
+
+Backends that do not implement managed events or sync fences for a requested `EventType` return `ErrUnsupported`.
+
 To attach per-invocation runtime options without recompiling, pass an optional `*litert.Options` handle to `cm.RunWithOptions(ctx, sigIdx, inBufs, outBufs, runOpts)` or `cm.RunAsyncWithOptions(ctx, sigIdx, inBufs, outBufs, runOpts)`.
 
 ---
