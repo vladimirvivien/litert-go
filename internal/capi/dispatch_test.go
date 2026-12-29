@@ -89,6 +89,7 @@ func TestRuntimeTableSlotsInvariants(t *testing.T) {
 		"LiteRtDupFdEvent":                            133,
 		"LiteRtDestroyEvent":                          134,
 		"LiteRtCreateMetrics":                         137,
+		"LiteRtAddCustomOpKernelOption":               157,
 		"LiteRtGetNumMetrics":                         138,
 		"LiteRtGetMetric":                             139,
 		"LiteRtDestroyMetrics":                        140,

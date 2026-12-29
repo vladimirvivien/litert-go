@@ -33,6 +33,8 @@ const (
 	MemoryUsageSize = 24
 	// ProfiledEventDataSize is sizeof(ProfiledEventData) in bytes on 64-bit targets.
 	ProfiledEventDataSize = 104
+	// CustomOpKernelSize is sizeof(LiteRtCustomOpKernel) in bytes on 64-bit targets.
+	CustomOpKernelSize = 32
 )
 
 // LiteRtAnyType discriminators from litert_any.h.
@@ -267,6 +269,14 @@ type RawProfiledEventData struct {
 	Metadata2        uint64
 	Source           int32
 	_                int32
+}
+
+// RawCustomOpKernel matches LiteRtCustomOpKernel (32 bytes on 64-bit targets).
+type RawCustomOpKernel struct {
+	Init             uintptr
+	GetOutputLayouts uintptr
+	Run              uintptr
+	Destroy          uintptr
 }
 
 // GoStringFromAddr copies a NUL-terminated C string at addr into a Go string,

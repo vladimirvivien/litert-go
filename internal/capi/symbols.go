@@ -29,6 +29,7 @@ type Symbols struct {
 	AddOpaqueOptions               *LazyFun
 	CreateOpaqueOptions            *LazyFun
 	DestroyOpaqueOptions           *LazyFun
+	AddCustomOpKernelOption        *LazyFun
 	AddExternalTensorBinding       *LazyFun
 
 	// Model, Signature, Subgraph, Tensor, Metadata
@@ -214,6 +215,7 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		AddOpaqueOptions:               fn("LiteRtAddOpaqueOptions", s32, ptr, ptr),
 		CreateOpaqueOptions:            fn("LiteRtCreateOpaqueOptions", s32, ptr, ptr, ptr, ptr),
 		DestroyOpaqueOptions:           fn("LiteRtDestroyOpaqueOptions", void, ptr),
+		AddCustomOpKernelOption:        fn("LiteRtAddCustomOpKernelOption", s32, ptr, ptr, s32, ptr, ptr),
 		AddExternalTensorBinding:       fn("LiteRtAddExternalTensorBinding", s32, ptr, ptr, ptr, ptr, s32),
 
 		CreateModelFromFile:             fn("LiteRtCreateModelFromFile", s32, ptr, ptr, ptr),

@@ -150,6 +150,7 @@ var runtimeTableSlots = map[string]int{
 	"LiteRtSetOptionsHardwareAccelerators":                       153,
 	"LiteRtGetOptionsHardwareAccelerators":                       154,
 	"LiteRtAddOpaqueOptions":                                     155,
+	"LiteRtAddCustomOpKernelOption":                              157,
 	"LiteRtAddExternalTensorBinding":                             158,
 	"LiteRtEnvironmentSupportsFP16":                              162,
 	"LiteRtCreateModelFromFd":                                    163,
@@ -239,6 +240,12 @@ func PrepAddr(name string, addr uintptr, ret *ffi.Type, args ...*ffi.Type) (ffi.
 		return ffi.Fun{}, fmt.Errorf("%s: error preparing function: %s", name, status)
 	}
 	return f, nil
+}
+
+// AddrToPointer converts a non-Go C address (outside the Go heap) into an
+// unsafe.Pointer for reading or writing C-owned callback buffers.
+func AddrToPointer(addr uintptr) unsafe.Pointer {
+	return cAddrToPointer(addr)
 }
 
 // cAddrToPointer converts the address of an exported static C object (outside

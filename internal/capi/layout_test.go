@@ -228,3 +228,17 @@ func TestMetricAndProfilerEventLayouts(t *testing.T) {
 		t.Fatalf("none decode returned non-zero value")
 	}
 }
+
+func TestCustomOpKernelLayout(t *testing.T) {
+	if got := unsafe.Sizeof(RawCustomOpKernel{}); got != CustomOpKernelSize {
+		t.Fatalf("sizeof(RawCustomOpKernel) = %d, want %d", got, CustomOpKernelSize)
+	}
+	var k RawCustomOpKernel
+	if unsafe.Offsetof(k.Init) != 0 ||
+		unsafe.Offsetof(k.GetOutputLayouts) != 8 ||
+		unsafe.Offsetof(k.Run) != 16 ||
+		unsafe.Offsetof(k.Destroy) != 24 {
+		t.Fatalf("unexpected RawCustomOpKernel offsets: init=%d layouts=%d run=%d destroy=%d",
+			unsafe.Offsetof(k.Init), unsafe.Offsetof(k.GetOutputLayouts), unsafe.Offsetof(k.Run), unsafe.Offsetof(k.Destroy))
+	}
+}
