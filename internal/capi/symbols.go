@@ -135,10 +135,23 @@ type Symbols struct {
 	ClearTensorBuffer                            *LazyFun
 	HasTensorBufferEvent                         *LazyFun
 	GetTensorBufferEvent                         *LazyFun
+	SetTensorBufferEvent                         *LazyFun
 	ClearTensorBufferEvent                       *LazyFun
 	DestroyTensorBuffer                          *LazyFun
+	CreateEventFromSyncFenceFd                   *LazyFun
+	CreateEventFromOpenClEvent                   *LazyFun
+	CreateEventFromEglSyncFence                  *LazyFun
+	CreateManagedEvent                           *LazyFun
+	GetEventEventType                            *LazyFun
+	GetEventSyncFenceFd                          *LazyFun
+	GetEventOpenClEvent                          *LazyFun
+	GetEventEglSync                              *LazyFun
+	GetEventCustomNativeEvent                    *LazyFun
 	WaitEvent                                    *LazyFun
+	SignalEvent                                  *LazyFun
 	IsEventSignaled                              *LazyFun
+	DupFdEvent                                   *LazyFun
+	DestroyEvent                                 *LazyFun
 }
 
 // BindingMode reports whether s resolves symbols through kLiteRtRuntimeBuiltin
@@ -302,9 +315,22 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		ClearTensorBuffer:                            fn("LiteRtClearTensorBuffer", s32, ptr),
 		HasTensorBufferEvent:                         fn("LiteRtHasTensorBufferEvent", s32, ptr, ptr),
 		GetTensorBufferEvent:                         fn("LiteRtGetTensorBufferEvent", s32, ptr, ptr),
+		SetTensorBufferEvent:                         fn("LiteRtSetTensorBufferEvent", s32, ptr, ptr),
 		ClearTensorBufferEvent:                       fn("LiteRtClearTensorBufferEvent", s32, ptr),
 		DestroyTensorBuffer:                          fn("LiteRtDestroyTensorBuffer", void, ptr),
+		CreateEventFromSyncFenceFd:                   fn("LiteRtCreateEventFromSyncFenceFd", s32, ptr, s32, u8, ptr),
+		CreateEventFromOpenClEvent:                   fn("LiteRtCreateEventFromOpenClEvent", s32, ptr, ptr, ptr),
+		CreateEventFromEglSyncFence:                  fn("LiteRtCreateEventFromEglSyncFence", s32, ptr, ptr, ptr),
+		CreateManagedEvent:                           fn("LiteRtCreateManagedEvent", s32, ptr, s32, ptr),
+		GetEventEventType:                            fn("LiteRtGetEventEventType", s32, ptr, ptr),
+		GetEventSyncFenceFd:                          fn("LiteRtGetEventSyncFenceFd", s32, ptr, ptr),
+		GetEventOpenClEvent:                          fn("LiteRtGetEventOpenClEvent", s32, ptr, ptr),
+		GetEventEglSync:                              fn("LiteRtGetEventEglSync", s32, ptr, ptr),
+		GetEventCustomNativeEvent:                    fn("LiteRtGetEventCustomNativeEvent", s32, ptr, ptr),
 		WaitEvent:                                    fn("LiteRtWaitEvent", s32, ptr, s64),
+		SignalEvent:                                  fn("LiteRtSignalEvent", s32, ptr),
 		IsEventSignaled:                              fn("LiteRtIsEventSignaled", s32, ptr, ptr),
+		DupFdEvent:                                   fn("LiteRtDupFdEvent", s32, ptr, ptr),
+		DestroyEvent:                                 fn("LiteRtDestroyEvent", void, ptr),
 	}
 }
