@@ -209,6 +209,44 @@ if err == nil && msg != "" {
 
 ---
 
+## Custom Operator Kernels
+
+Implement `litert.CustomOpKernel` to run `.tflite` graphs containing custom operators in Go without CGO. Register the kernel via `litert.WithCustomOpKernel(name, version, kernel)` (for `Open`, `OpenBytes`, `OpenFD`, and `Engine.NewRunnerPool`) or `opts.AddCustomOpKernel(name, version, kernel)` on low-level `*litert.Options`:
+
+```go
+type addKernel struct{}
+
+func (addKernel) Init([]byte) error { return nil }
+func (addKernel) OutputLayouts(inputs []litert.Layout) ([]litert.Layout, error) {
+	return []litert.Layout{inputs[0].Clone()}, nil
+}
+func (addKernel) Run(inputs, outputs []*litert.TensorBuffer) error {
+	a, err := inputs[0].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	b, err := inputs[1].ReadSlice[float32]()
+	if err != nil {
+		return err
+	}
+	return outputs[0].ViewWrite(func(dst []float32) error {
+		for i := range a {
+			dst[i] = a[i] + b[i]
+		}
+		return nil
+	})
+}
+func (addKernel) Close() error { return nil }
+
+eng, err := litert.Open(ctx, "simple_model_custom_op.tflite",
+	litert.WithCustomOpKernel("MyCustomOp", 1, addKernel{}),
+)
+```
+
+Callbacks dispatch through a refcounted handle registry (no raw Go pointers are passed to C), and `TensorBuffer` views passed to `Run` are borrowed for the duration of the call — never retain them after `Run` returns. When sharing a single `CustomOpKernel` across a `RunnerPool`, ensure its methods are goroutine-safe.
+
+---
+
 ## Run the Repository Example
 
 Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `CreateInputBuffers`/`CreateOutputBuffers`, `ViewWrite`/`ViewRead`, and `RunAsync`:
