@@ -396,3 +396,16 @@ LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -run='^$' -bench=. -benchmem ./pkg
 ```
 
 When sizing a concurrent `eng.NewRunnerPool(size)` for CPU execution, set `WithPoolCompileOptions(litert.WithCPUOptions(litert.CPUOptions{NumThreads: k}))` such that `size * k <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+
+---
+
+## Shared GPU Contexts & Multi-Model Chaining
+
+When integrating LiteRT inference into an existing WebGPU, Metal, OpenCL, OpenGL/EGL, or Vulkan rendering/compute pipeline, pass caller-owned handles at environment creation with `litert.EnvPtrOption`:
+
+- WebGPU: `EnvWebGPUDevice`, `EnvWebGPUQueue`, `EnvWebGPUInstance`, optional `EnvWebGPUFlushCallback`.
+- Metal: `EnvMetalDevice`, `EnvMetalCommandQueue`.
+- OpenCL / EGL: `EnvOpenCLDeviceID`, `EnvOpenCLPlatformID`, `EnvOpenCLContext`, `EnvOpenCLCommandQueue`, `EnvEGLDisplay`, `EnvEGLContext`.
+- Vulkan (experimental): `EnvVulkanEnvironment`, `EnvVulkanInstance`, `EnvVulkanPhysicalDevice`, `EnvVulkanDevice`, `EnvVulkanQueue`, and `EnvIntOption(EnvVulkanQueueFamilyIndex, idx)`.
+
+Keep external GPU contexts alive until the `Environment` and all derived handles are closed. For multi-stage pipelines sharing an `Environment`, pass Stage A's output `*TensorBuffer` directly into Stage B's input without host round-trips, and use `buf.CloneTo(env, litert.BufferHostMemory)` or `litert.CopyBuffer(dst, src)` when explicit transfers are needed. See [Low-Level API](low-level.md) for the complete external buffer interop reference.

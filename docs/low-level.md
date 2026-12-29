@@ -247,6 +247,19 @@ Callbacks dispatch through a refcounted handle registry (no raw Go pointers are 
 
 ---
 
+## External Hardware Buffers, Shared GPU Contexts & Device-Resident Chaining
+
+Share caller-managed external GPU device/queue handles with a LiteRT `Environment` using `litert.EnvPtrOption(tag, ptr)` (`EnvOpenCL*`, `EnvEGL*`, `EnvWebGPU*`, `EnvMetal*`, `EnvVulkan*`; `EnvVulkanQueueFamilyIndex` uses `EnvIntOption`). Callers retain ownership of external device/queue handles and **must** keep them alive until the `Environment` and every `Model`, `CompiledModel`, and `TensorBuffer` derived from it are closed.
+
+Wrap or inspect external zero-copy hardware buffers directly on desktop and edge platforms (non-matching OS backends return `ErrUnsupported`):
+
+- **Constructors:** `NewDMABufBuffer` (Linux), `NewWebGPUBuffer`, `NewWebGPUTexture`, `NewMetalBuffer` (Darwin), `NewOpenCLBuffer`, `NewGLBuffer`, `NewGLTexture`, and `NewCustomHandleBuffer`.
+- **Getters:** `buf.HostMemoryAddr()`, `buf.Offset()`, `buf.DMABuf()` (Linux), `buf.WebGPUBuffer()`, `buf.MetalMemory()` (Darwin), `buf.OpenCLMemory()`, `buf.GLBuffer()`, `buf.GLTexture()`, `buf.VulkanMemory()`, and `buf.CustomHandle()`.
+
+To chain two compiled models sharing an `Environment` without host readback, pass Model A's accelerator-resident output `*TensorBuffer` directly as Model B's input buffer, synchronize with `RunAsync` / `Wait(-1)` (or attach a caller-managed `Event` via `SetEvent`), and read back only at the final stage. Use `litert.CopyBuffer(dst, src)` for zero-intermediate-allocation buffer copies and `buf.CloneTo(env, target)` for explicit host/device buffer transfers.
+
+---
+
 ## Run the Repository Example
 
 Run [`examples/low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go) against `testdata/simple_add_dynamic_shape.tflite` to exercise `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `OutputLayouts`, `CreateInputBuffers`/`CreateOutputBuffers`, `ViewWrite`/`ViewRead`, and `RunAsync`:
