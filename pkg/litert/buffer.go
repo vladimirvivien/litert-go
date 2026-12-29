@@ -61,11 +61,13 @@ func (r *pinnedHostRef) release() {
 	}
 }
 
-// TensorBuffer owns a native LiteRtTensorBuffer handle.
+// TensorBuffer owns a native LiteRtTensorBuffer handle (or borrows one
+// transiently during a CustomOpKernel.Run callback).
 type TensorBuffer struct {
 	syms     *capi.Symbols
 	handle   uintptr
 	hostRef  *pinnedHostRef
+	borrowed bool
 	closed   atomic.Bool
 	eventGen atomic.Uint64
 
@@ -264,8 +266,9 @@ func (b *TensorBuffer) Duplicate() (*TensorBuffer, error) {
 }
 
 // Close destroys the native tensor buffer reference and releases any host pin.
+// For borrowed views passed into CustomOpKernel.Run, Close is a safe no-op.
 func (b *TensorBuffer) Close() error {
-	if b == nil {
+	if b == nil || b.borrowed {
 		return nil
 	}
 	b.lockMu.Lock()

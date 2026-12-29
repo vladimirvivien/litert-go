@@ -23,6 +23,7 @@ type CompiledModel struct {
 	sigs             []*Signature
 	defaultSig       *Signature
 	externalPins     []*pinnedHostRef
+	customOps        []*customOpEntry
 	resizedSigs      map[int]bool
 	everResized      map[int]bool
 	pin              runtime.Pinner
@@ -103,8 +104,10 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 		return nil, err
 	}
 	var externalPins []*pinnedHostRef
+	var customOps []*customOpEntry
 	if opts != nil {
 		externalPins = opts.retainExternalPinsLocked()
+		customOps = opts.retainCustomOpsLocked()
 	}
 	unlock()
 
@@ -114,6 +117,7 @@ func Compile(env *Environment, model *Model, opts *Options) (*CompiledModel, err
 		env:          env,
 		model:        model,
 		externalPins: externalPins,
+		customOps:    customOps,
 	}
 	trackHandle(cm)
 
@@ -207,6 +211,10 @@ func (c *CompiledModel) Close() error {
 		ref.release()
 	}
 	c.externalPins = nil
+	for _, entry := range c.customOps {
+		entry.release()
+	}
+	c.customOps = nil
 	return err
 }
 

@@ -35,6 +35,7 @@ type Options struct {
 	pin          runtime.Pinner
 	retained     [][]byte
 	externalPins []*pinnedHostRef
+	customOps    []*customOpEntry
 	accel        atomic.Int32
 	closed       atomic.Bool
 }
@@ -258,6 +259,8 @@ func (o *Options) Close() error {
 	syms := o.syms
 	extPins := o.externalPins
 	o.externalPins = nil
+	customOps := o.customOps
+	o.customOps = nil
 	o.mu.Unlock()
 
 	untrackHandle(o)
@@ -277,6 +280,9 @@ func (o *Options) Close() error {
 
 	for _, ref := range extPins {
 		ref.release()
+	}
+	for _, entry := range customOps {
+		entry.release()
 	}
 	return err
 }

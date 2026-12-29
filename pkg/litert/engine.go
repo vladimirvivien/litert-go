@@ -18,6 +18,12 @@ type externalBinding struct {
 	data          []byte
 }
 
+type customOpSpec struct {
+	name    string
+	version int
+	kernel  CustomOpKernel
+}
+
 type openConfig struct {
 	libDir               string
 	accel                Accelerator
@@ -46,11 +52,13 @@ type openConfig struct {
 	dispatchLibDir       string
 	compilerPluginLibDir string
 	externalBindings     []externalBinding
+	customOps            []customOpSpec
 }
 
 func (c openConfig) clone() openConfig {
 	c.envOpts = slices.Clone(c.envOpts)
 	c.externalBindings = slices.Clone(c.externalBindings)
+	c.customOps = slices.Clone(c.customOps)
 	c.gpuOpts.ExternalTensorPatterns = slices.Clone(c.gpuOpts.ExternalTensorPatterns)
 	c.gpuOpts.BufferStorageTensorPatterns = slices.Clone(c.gpuOpts.BufferStorageTensorPatterns)
 	c.runtimeOpts.SelectedSignatures = slices.Clone(c.runtimeOpts.SelectedSignatures)
@@ -205,6 +213,19 @@ func WithExternalTensorBinding(signatureName, tensorName string, data []byte) Co
 			signatureName: signatureName,
 			tensorName:    tensorName,
 			data:          data,
+		})
+	})
+}
+
+// WithCustomOpKernel registers a Go-backed custom operator kernel for name and
+// version during model compilation (including Open, OpenBytes, OpenFD, and
+// Engine.NewRunnerPool).
+func WithCustomOpKernel(name string, version int, kernel CustomOpKernel) CompileOption {
+	return compileOptionFunc(func(c *openConfig) {
+		c.customOps = append(c.customOps, customOpSpec{
+			name:    name,
+			version: version,
+			kernel:  kernel,
 		})
 	})
 }
@@ -416,6 +437,12 @@ func buildCompileOptions(syms *capi.Symbols, cfg *openConfig) (*Options, error) 
 	}
 	for _, eb := range cfg.externalBindings {
 		if addErr := o.AddExternalTensorBinding(eb.signatureName, eb.tensorName, eb.data); addErr != nil {
+			_ = o.Close()
+			return nil, addErr
+		}
+	}
+	for _, op := range cfg.customOps {
+		if addErr := o.AddCustomOpKernel(op.name, op.version, op.kernel); addErr != nil {
 			_ = o.Close()
 			return nil, addErr
 		}
