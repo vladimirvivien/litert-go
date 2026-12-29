@@ -17,12 +17,30 @@ type EnvOptionTag int32
 const (
 	EnvCompilerPluginLibraryDir     EnvOptionTag = 0
 	EnvDispatchLibraryDir           EnvOptionTag = 1
+	EnvOpenCLDeviceID               EnvOptionTag = 2
+	EnvOpenCLPlatformID             EnvOptionTag = 3
+	EnvOpenCLContext                EnvOptionTag = 4
+	EnvOpenCLCommandQueue           EnvOptionTag = 5
+	EnvEGLDisplay                   EnvOptionTag = 6
+	EnvEGLContext                   EnvOptionTag = 7
+	EnvWebGPUDevice                 EnvOptionTag = 8
+	EnvWebGPUQueue                  EnvOptionTag = 9
+	EnvMetalDevice                  EnvOptionTag = 10
+	EnvMetalCommandQueue            EnvOptionTag = 11
+	EnvVulkanEnvironment            EnvOptionTag = 12
 	EnvCompilerCacheDir             EnvOptionTag = 18
+	EnvWebGPUInstance               EnvOptionTag = 19
 	EnvRuntimeLibraryDir            EnvOptionTag = 22
 	EnvAutoRegisterAccelerators     EnvOptionTag = 24
 	EnvMinLoggerSeverity            EnvOptionTag = 25
 	EnvCompilerCacheMaxConfigsModel EnvOptionTag = 26
 	EnvCompilerCacheMaxTotalSize    EnvOptionTag = 27
+	EnvWebGPUFlushCallback          EnvOptionTag = 29
+	EnvVulkanInstance               EnvOptionTag = 32
+	EnvVulkanPhysicalDevice         EnvOptionTag = 33
+	EnvVulkanDevice                 EnvOptionTag = 34
+	EnvVulkanQueue                  EnvOptionTag = 35
+	EnvVulkanQueueFamilyIndex       EnvOptionTag = 36
 )
 
 // EnvOption configures Environment creation.
@@ -31,6 +49,7 @@ type EnvOption struct {
 	StrVal  string
 	IntVal  int64
 	BoolVal bool
+	PtrVal  uintptr
 	Kind    EnvOptionKind
 }
 
@@ -41,6 +60,7 @@ const (
 	EnvKindString EnvOptionKind = iota
 	EnvKindInt
 	EnvKindBool
+	EnvKindPtr
 )
 
 // EnvStringOption builds a string-valued environment option.
@@ -56,6 +76,15 @@ func EnvIntOption(tag EnvOptionTag, value int64) EnvOption {
 // EnvBoolOption builds a boolean-valued environment option.
 func EnvBoolOption(tag EnvOptionTag, value bool) EnvOption {
 	return EnvOption{Tag: tag, BoolVal: value, Kind: EnvKindBool}
+}
+
+// EnvPtrOption builds a pointer-valued (AnyTypeVoidPtr) environment option for
+// sharing caller-managed external GPU device/queue/context handles. Callers
+// retain ownership and must keep the underlying native handles alive until the
+// Environment and every Model, CompiledModel, and TensorBuffer derived from it
+// are closed.
+func EnvPtrOption(tag EnvOptionTag, ptr uintptr) EnvOption {
+	return EnvOption{Tag: tag, PtrVal: ptr, Kind: EnvKindPtr}
 }
 
 // Environment owns a native LiteRtEnvironment handle and any pinned option
@@ -177,6 +206,9 @@ func serializeEnvOptions(pin *runtime.Pinner, opts []EnvOption) ([]capi.EnvOptio
 			if o.BoolVal {
 				v.IntVal = 1
 			}
+		case EnvKindPtr:
+			v.AnyType = capi.AnyTypeVoidPtr
+			v.PtrAddr = o.PtrVal
 		default:
 			return nil, nil, &Error{
 				Op:       "EnvOption",

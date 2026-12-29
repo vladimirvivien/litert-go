@@ -55,7 +55,12 @@ func TestLiveManagedEventAndBufferAttachment(t *testing.T) {
 		}
 		defer func() { _ = model.Close() }()
 
-		cm, cErr := Compile(env, model, nil)
+		opts, oErr := NewOptions(AccelCPU)
+		if oErr != nil {
+			t.Fatalf("NewOptions: %v", oErr)
+		}
+		defer func() { _ = opts.Close() }()
+		cm, cErr := Compile(env, model, opts)
 		if cErr != nil {
 			t.Fatalf("Compile: %v", cErr)
 		}
