@@ -153,11 +153,13 @@ func EncodeRankedTensorTypeLayout(elementType int32, l Layout) ([]byte, error) {
 
 // EnvOptionValue carries a single serialized LiteRtEnvOption entry. String
 // pointers must already point to pinned NUL-terminated bytes retained by the caller.
+// When AnyType is AnyTypeVoidPtr and PtrVal is nil, PtrAddr is serialized instead.
 type EnvOptionValue struct {
 	Tag     int32
 	AnyType int32
 	IntVal  int64
 	PtrVal  unsafe.Pointer
+	PtrAddr uintptr
 }
 
 // EncodeEnvOptions writes options into a contiguous C LiteRtEnvOption array.
@@ -173,8 +175,14 @@ func EncodeEnvOptions(opts []EnvOptionValue) ([]byte, error) {
 		switch o.AnyType {
 		case AnyTypeInt, AnyTypeBool:
 			binary.LittleEndian.PutUint64(buf[base+16:base+24], uint64(o.IntVal))
-		case AnyTypeString, AnyTypeVoidPtr:
+		case AnyTypeString:
 			binary.LittleEndian.PutUint64(buf[base+16:base+24], uint64(uintptr(o.PtrVal)))
+		case AnyTypeVoidPtr:
+			addr := o.PtrAddr
+			if o.PtrVal != nil {
+				addr = uintptr(o.PtrVal)
+			}
+			binary.LittleEndian.PutUint64(buf[base+16:base+24], uint64(addr))
 		default:
 			return nil, fmt.Errorf("capi: unsupported env option AnyType %d", o.AnyType)
 		}

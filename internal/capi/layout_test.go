@@ -92,12 +92,22 @@ func TestEncodeEnvOptions(t *testing.T) {
 	buf, err := EncodeEnvOptions([]EnvOptionValue{
 		{Tag: 18, AnyType: AnyTypeString, PtrVal: unsafe.Pointer(&cs[0])},
 		{Tag: 25, AnyType: AnyTypeInt, IntVal: 3},
+		{Tag: 8, AnyType: AnyTypeVoidPtr, PtrAddr: 0xDEADBEEF},
 	})
 	if err != nil {
 		t.Fatalf("EncodeEnvOptions: %v", err)
 	}
-	if len(buf) != 2*EnvOptionSize {
-		t.Fatalf("len = %d, want %d", len(buf), 2*EnvOptionSize)
+	if len(buf) != 3*EnvOptionSize {
+		t.Fatalf("len = %d, want %d", len(buf), 3*EnvOptionSize)
+	}
+	if got := int32(binary.LittleEndian.Uint32(buf[48:52])); got != 8 {
+		t.Fatalf("tag[2] = %d, want 8", got)
+	}
+	if got := int32(binary.LittleEndian.Uint32(buf[56:60])); got != AnyTypeVoidPtr {
+		t.Fatalf("type[2] = %d, want %d", got, AnyTypeVoidPtr)
+	}
+	if got := binary.LittleEndian.Uint64(buf[64:72]); got != 0xDEADBEEF {
+		t.Fatalf("ptrAddr[2] = %#x, want 0xDEADBEEF", got)
 	}
 	if got := int32(binary.LittleEndian.Uint32(buf[0:4])); got != 18 {
 		t.Fatalf("tag[0] = %d, want 18", got)

@@ -126,11 +126,29 @@ type Symbols struct {
 	CreateManagedTensorBuffer                    *LazyFun
 	CreateManagedTensorBufferFromRequirements    *LazyFun
 	CreateTensorBufferFromHostMemory             *LazyFun
+	GetTensorBufferHostMemory                    *LazyFun
+	CreateTensorBufferFromDmaBufBuffer           *LazyFun
+	GetTensorBufferDmaBufBuffer                  *LazyFun
+	CreateTensorBufferFromOpenClMemory           *LazyFun
+	GetTensorBufferOpenClMemory                  *LazyFun
+	CreateTensorBufferFromCustomHandle           *LazyFun
+	GetTensorBufferCustomTensorBufferHandle      *LazyFun
+	CreateTensorBufferFromGlBuffer               *LazyFun
+	GetTensorBufferGlBuffer                      *LazyFun
+	CreateTensorBufferFromGlTexture              *LazyFun
+	GetTensorBufferGlTexture                     *LazyFun
+	CreateTensorBufferFromWebGpuBuffer           *LazyFun
+	GetTensorBufferWebGpuBuffer                  *LazyFun
+	CreateTensorBufferFromWebGpuTexture          *LazyFun
+	CreateTensorBufferFromMetalMemory            *LazyFun
+	GetTensorBufferMetalMemory                   *LazyFun
+	GetTensorBufferVulkanMemory                  *LazyFun
 	DuplicateTensorBuffer                        *LazyFun
 	GetTensorBufferType                          *LazyFun
 	GetTensorBufferTensorType                    *LazyFun
 	GetTensorBufferSize                          *LazyFun
 	GetTensorBufferPackedSize                    *LazyFun
+	GetTensorBufferOffset                        *LazyFun
 	LockTensorBuffer                             *LazyFun
 	UnlockTensorBuffer                           *LazyFun
 	ClearTensorBuffer                            *LazyFun
@@ -188,6 +206,7 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		return NewLazyFun(prep, name, ret, args...)
 	}
 	s32 := &ffi.TypeSint32
+	u32 := &ffi.TypeUint32
 	u64 := &ffi.TypeUint64
 	s64 := &ffi.TypeSint64
 	u8 := &ffi.TypeUint8
@@ -307,11 +326,29 @@ func NewSymbols(prep PrepFunc) *Symbols {
 		CreateManagedTensorBuffer:                    fn("LiteRtCreateManagedTensorBuffer", s32, ptr, s32, ptr, u64, ptr),
 		CreateManagedTensorBufferFromRequirements:    fn("LiteRtCreateManagedTensorBufferFromRequirements", s32, ptr, ptr, ptr, ptr),
 		CreateTensorBufferFromHostMemory:             fn("LiteRtCreateTensorBufferFromHostMemory", s32, ptr, ptr, u64, ptr, ptr),
+		GetTensorBufferHostMemory:                    fn("LiteRtGetTensorBufferHostMemory", s32, ptr, ptr),
+		CreateTensorBufferFromDmaBufBuffer:           fn("LiteRtCreateTensorBufferFromDmaBufBuffer", s32, ptr, ptr, s32, u64, u64, ptr, ptr),
+		GetTensorBufferDmaBufBuffer:                  fn("LiteRtGetTensorBufferDmaBufBuffer", s32, ptr, ptr, ptr),
+		CreateTensorBufferFromOpenClMemory:           fn("LiteRtCreateTensorBufferFromOpenClMemory", s32, ptr, ptr, s32, ptr, u64, ptr, ptr),
+		GetTensorBufferOpenClMemory:                  fn("LiteRtGetTensorBufferOpenClMemory", s32, ptr, ptr),
+		CreateTensorBufferFromCustomHandle:           fn("LiteRtCreateTensorBufferFromCustomHandle", s32, ptr, ptr, s32, ptr, u64, ptr),
+		GetTensorBufferCustomTensorBufferHandle:      fn("LiteRtGetTensorBufferCustomTensorBufferHandle", s32, ptr, ptr),
+		CreateTensorBufferFromGlBuffer:               fn("LiteRtCreateTensorBufferFromGlBuffer", s32, ptr, ptr, u32, u32, u64, u64, ptr, ptr),
+		GetTensorBufferGlBuffer:                      fn("LiteRtGetTensorBufferGlBuffer", s32, ptr, ptr, ptr, ptr, ptr),
+		CreateTensorBufferFromGlTexture:              fn("LiteRtCreateTensorBufferFromGlTexture", s32, ptr, ptr, u32, u32, u32, u64, s32, ptr, ptr),
+		GetTensorBufferGlTexture:                     fn("LiteRtGetTensorBufferGlTexture", s32, ptr, ptr, ptr, ptr, ptr, ptr),
+		CreateTensorBufferFromWebGpuBuffer:           fn("LiteRtCreateTensorBufferFromWebGpuBuffer", s32, ptr, ptr, s32, ptr, u64, ptr, ptr),
+		GetTensorBufferWebGpuBuffer:                  fn("LiteRtGetTensorBufferWebGpuBuffer", s32, ptr, ptr),
+		CreateTensorBufferFromWebGpuTexture:          fn("LiteRtCreateTensorBufferFromWebGpuTexture", s32, ptr, ptr, ptr, u64, ptr, ptr),
+		CreateTensorBufferFromMetalMemory:            fn("LiteRtCreateTensorBufferFromMetalMemory", s32, ptr, ptr, s32, ptr, u64, ptr, ptr),
+		GetTensorBufferMetalMemory:                   fn("LiteRtGetTensorBufferMetalMemory", s32, ptr, ptr),
+		GetTensorBufferVulkanMemory:                  fn("LiteRtGetTensorBufferVulkanMemory", s32, ptr, ptr),
 		DuplicateTensorBuffer:                        fn("LiteRtDuplicateTensorBuffer", s32, ptr),
 		GetTensorBufferType:                          fn("LiteRtGetTensorBufferType", s32, ptr, ptr),
 		GetTensorBufferTensorType:                    fn("LiteRtGetTensorBufferTensorType", s32, ptr, ptr),
 		GetTensorBufferSize:                          fn("LiteRtGetTensorBufferSize", s32, ptr, ptr),
 		GetTensorBufferPackedSize:                    fn("LiteRtGetTensorBufferPackedSize", s32, ptr, ptr),
+		GetTensorBufferOffset:                        fn("LiteRtGetTensorBufferOffset", s32, ptr, ptr),
 		LockTensorBuffer:                             fn("LiteRtLockTensorBuffer", s32, ptr, ptr, s32),
 		UnlockTensorBuffer:                           fn("LiteRtUnlockTensorBuffer", s32, ptr),
 		ClearTensorBuffer:                            fn("LiteRtClearTensorBuffer", s32, ptr),
