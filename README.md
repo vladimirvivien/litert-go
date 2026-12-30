@@ -138,7 +138,7 @@ Built-in `.tflite` metadata and trailing ZIP archives can be inspected directly 
 | `pkg/loader` | Cross-platform shared library discovery (`LITERT_LIB`) and Windows DLL path configuration |
 | `pkg/libfetch` | Streaming MD5/SHA-256 verified downloader for LiteRT prebuilt runtimes (modular core + GPU default staging, opt-in vendor NPU plugins via `WithGPUSupport`/`WithVendor`, custom HTTP(S) URLs, and DXC) |
 | `pkg/modelfetch` | Cached, resumable `.tflite` model downloader for Hugging Face (`owner/repo/model.tflite`) and HTTP(S) URLs |
-| `pkg/litert` | `Engine`, `Runner`, `RunnerPool`, `HostBuffer[T]`, `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Outputs`, metadata |
+| `pkg/litert` | `Engine`, `Runner`, `RunnerPool`, `HostBuffer[T]`, `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Event`, `CustomOpKernel`, `Profiler`, `Metric`, chaining, metadata |
 | `pkg/pipeline` | Declarative, metadata-driven `Pipeline[In, Out]` with functional options over `Engine`, `Runner`, and `RunnerPool` |
 | `pkg/tensor` | `Shape` descriptors, `Float16`/`BFloat16`, shaped `Tensor[T]`, `uint8`/`int8` quantization, `Softmax`, `Argmax`, `TopK`, `L2Normalize`, `CosineSimilarity`, `NMS` |
 | `pkg/vision` | JPEG/PNG decode, raw RGB/RGBA/YCbCr420 video adapters, zero-copy `Preprocess*Into`, grayscale/resize/letterbox/center-crop, `CropBox`, Top-K/detection/mask helpers |
@@ -166,7 +166,7 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 | [`examples/quickstart`](./examples/quickstart/README.md) | Stages the LiteRT runtime with `libfetch.Fetch`, opens `testdata/simple_l2_norm.tflite`, and runs one-shot `Engine.Run` (`outputs.FirstSlice[float32]()`) |
 | [`examples/libfetch`](./examples/libfetch/README.md) | Downloads verified LiteRT shared libraries from GCS releases or a custom HTTP(S) URL |
 | [`examples/modelfetch`](./examples/modelfetch/README.md) | Downloads and caches `.tflite` models from Hugging Face (`owner/repo/model.tflite`) or direct HTTP(S) URLs |
-| [`examples/inspect`](./examples/inspect/README.md) | Prints runtime ABI version, signatures, tensor specs, quantization, `TFLITE_METADATA` (`ContentProperties`), and associated files |
+| [`examples/inspect`](./examples/inspect/README.md) | Prints runtime ABI version, registered accelerators, signatures, tensor specs, quantization, `TFLITE_METADATA` (`ContentProperties`), and associated files |
 | [`examples/embed`](./examples/embed/README.md) | Runs two one-shot `Engine.Run` embedding inferences and computes cosine similarity |
 | [`examples/video-frames`](./examples/video-frames/README.md) | Streams raw RGB frames via `Runner`, `buf.ViewWrite` (`Preprocess*Into`), and `ReadSliceInto` |
 | [`examples/bert-qa`](./examples/bert-qa/README.md) | Multi-tensor (`input_ids`, `input_mask`, `segment_ids`) sliding-window QA over files or HTTP URLs with MobileBERT QA |
@@ -174,6 +174,9 @@ See [examples/README.md](./examples/README.md) for setup instructions, flags, an
 | [`examples/low-level`](./examples/low-level/README.md) | Drives `Environment`, `Model`, `CompiledModel`, dynamic resizing, `ViewRead`/`ViewWrite`, and `RunAsync` |
 | [`examples/benchmark`](./examples/benchmark/README.md) | Measures warm-up + p50/mean/p95 inference latency and delegation metrics |
 | [`examples/serve-http`](./examples/serve-http/README.md) | Concurrent stdlib `net/http` inference server with `RunnerPool`, timeouts, warmup, `/healthz`, and graceful shutdown |
+| [`examples/custom-op`](./examples/custom-op/README.md) | Registers a Go-backed `CustomOpKernel` (`MyCustomOp` v1) across `Engine.Run` and concurrent `RunnerPool` execution |
+| [`examples/model-chain`](./examples/model-chain/README.md) | Chains two compiled models over a shared `Environment` with `RunAsync`, HW buffer inspection, `Event` checks, `CloneTo`, and `CopyBuffer` |
+| [`examples/observability`](./examples/observability/README.md) | Demonstrates `Accelerators()`, `DelegationMetrics()`, structured metrics, per-event & standalone `Profiler`, and dispatch annotations |
 
 ## Verification & Benchmarks
 
@@ -200,8 +203,8 @@ LITERT_LIB="$PWD/.cache/litert-2.5.0" go test -run='^$' -bench=. -benchmem ./pkg
 * [Engine & Runner](https://vladimirvivien.github.io/litert-go/engine-and-runner/) — `Engine.Run`, zero-allocation `Runner`, zero-copy host buffers, and cancellation
 * [Vision, Audio & Tensor](https://vladimirvivien.github.io/litert-go/vision-audio-tensor/) — Stdlib image/video adapters, WAV/log-mel extraction, quantization, and NMS
 * [Accelerators & Performance](https://vladimirvivien.github.io/litert-go/accelerators-and-performance/) — CPU XNNPACK, GPU delegates, program caches, delegation metrics, and benchmarks
-* [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, and LIFO lifetimes
-* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 17 CLI programs and committed `.tflite` test fixtures
+* [Low-Level API](https://vladimirvivien.github.io/litert-go/low-level/) — `Environment`, `Model`, `CompiledModel`, `TensorBuffer`, async events, custom op kernels, external HW buffers, chaining, and LIFO lifetimes
+* [Examples Gallery](https://vladimirvivien.github.io/litert-go/examples/) — All 20 CLI programs and 6 committed `.tflite` test fixtures
 * [Production Cookbook](https://vladimirvivien.github.io/litert-go/production-cookbook/) — Concurrent serving, pool sizing, offline container packaging, cache warming, leak checks, and benchmarking
 * [Troubleshooting](https://vladimirvivien.github.io/litert-go/troubleshooting/) — Runtime loading, 64-byte alignment, dynamic shapes, and GPU delegate fixes
 

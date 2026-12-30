@@ -261,6 +261,7 @@ go run ./examples/inspect -model testdata/simple_l2_norm.tflite
 
 ```text
 LiteRT ABI: 1.7.0
+Accelerators: GPU WebGPU (GPU, v1.0.0), CpuAccelerator (CPU, v1.0.0)
 Model: testdata/simple_l2_norm.tflite
 
 Signature [0] <placeholder signature>(arg0: f32[1, 768]) -> (tfl.l2_normalization: f32[1, 768]):

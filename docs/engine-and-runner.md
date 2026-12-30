@@ -47,12 +47,13 @@ When using `litert.OpenBytes(ctx, modelBytes, opts...)`, LiteRT pins `modelBytes
 | `WithQualcommOptions(cfg)` | Configures Qualcomm vendor plugin options (`QualcommOptions`). |
 | `WithMediaTekOptions(cfg)` | Configures MediaTek vendor plugin options (`MediaTekOptions`). |
 | `WithGoogleTensorOptions(cfg)` | Configures Google Tensor vendor plugin options (`GoogleTensorOptions`). |
-| `WithEnvOptions(opts...)` | Appends raw `EnvOption` pairs onto the `Environment`. |
+| `WithEnvOptions(opts...)` | Appends raw `EnvOption` pairs onto the `Environment` (including `EnvPtrOption` for caller-owned external GPU device/queue handles). |
 | `WithLogSeverity(sev)` | Sets minimum native log level (`LogVerbose`, `LogInfo`, `LogWarning`, `LogError`, `LogFatal`, `LogNone`). |
 | `WithCacheDir(dir)` | Sets `EnvCompilerCacheDir` for compiled runtime caches. |
 | `WithDispatchLibraryDir(dir)` | Sets `EnvDispatchLibraryDir` for vendor NPU dispatch library discovery. |
 | `WithCompilerPluginLibraryDir(dir)` | Sets `EnvCompilerPluginLibraryDir` for vendor NPU compiler plugin discovery. |
 | `WithExternalTensorBinding(sig, tensor, data)` | Binds caller-owned host bytes directly to a tensor across compilation (`Engine` and `RunnerPool`). |
+| `WithCustomOpKernel(name, version, kernel)` | Registers a Go-backed `CustomOpKernel` across compilation (`Engine`, `RunnerPool`, `OpenBytes`, `OpenFD`). |
 
 On Unix platforms, `litert.OpenFD(ctx, fd, offset, size, opts...)` loads a model slice directly from an open file descriptor without keeping the Go descriptor open after construction (`ErrUnsupported` on Windows).
 
@@ -75,6 +76,7 @@ for _, in := range sig.Inputs() {
 
 * `eng.Signatures()` returns every signature defined in the model.
 * `eng.Accelerators()` returns the hardware accelerators registered in the engine's `Environment` (`[]AcceleratorInfo`, with `HardwareSupport` plus optional `Name` and `Version`).
+* `eng.SetDispatchAnnotation(key, value, opts...)`, `eng.DispatchAnnotation(key, opts...)`, and `eng.RemoveDispatchAnnotation(key, opts...)` (and the corresponding methods on `Runner`) manage per-signature NPU/delegate dispatch hints.
 * `eng.Signature(key)` looks up a named signature (returning `ErrNotFound` if absent).
 * `eng.DefaultSignature()` returns signature `0` or synthesizes one from the main subgraph for classic signatureless `.tflite` models.
 * `sig.InputNames()` / `sig.OutputNames()` return ordered tensor names, `sig.Input(i)` / `sig.Output(i)` look up by index, and `sig.InputSpec(name)` / `sig.OutputSpec(name)` look up by name.
@@ -285,7 +287,7 @@ outputs, err := pool.Run(ctx, litert.Inputs{"x": shapedInput})
 ```
 
 * Use `Acquire`/`Release` or `Do` on statically shaped (or pre-configured `WithInputShapes`) pools for zero-allocation execution. For dynamic-shape pools, pass per-call `litert.WithInputShape` / `litert.WithInputShapes` options to `pool.Do(ctx, fn, opts...)` or `pool.Run(ctx, inputs, opts...)`.
-* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithCompilerOptions`, `WithAppleCoreAIOptions`, `WithIntelOpenVINOOptions`, `WithQualcommOptions`, `WithMediaTekOptions`, `WithGoogleTensorOptions`, `WithExternalTensorBinding`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
+* `WithPoolCompileOptions` accepts `litert.CompileOption` values (`WithAccelerator`, `WithCPUOptions`, `WithGPUOptions`, `WithRuntimeOptions`, `WithCompilerOptions`, `WithAppleCoreAIOptions`, `WithIntelOpenVINOOptions`, `WithQualcommOptions`, `WithMediaTekOptions`, `WithGoogleTensorOptions`, `WithExternalTensorBinding`, `WithCustomOpKernel`). When setting per-slot CPU thread counts, size `poolSize * NumThreads <= runtime.GOMAXPROCS(0)` to avoid XNNPACK thread-pool oversubscription.
 * Calling `eng.Close()` cleanly drains and closes all active `RunnerPool` instances derived from `eng`.
 
 ---
@@ -318,7 +320,7 @@ Both `Engine.Run`, `RunnerPool.Run`, `CompiledModel.Run`, `CompiledModel.RunAsyn
 
 Calling `runner.Run(context.Background())` skips callback registration and introduces zero allocations.
 
-Build or test with `-tags litertprofile` to enable `litert.HandleProfile()`, a `*pprof.Profile` tracking every live native handle (`Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Runner`, `RunnerPool`, `Options`, `Event`) with allocation stack traces for leak detection (zero overhead in default builds).
+Build or test with `-tags litertprofile` to enable `litert.HandleProfile()`, a `*pprof.Profile` tracking every live native handle (`Environment`, `Model`, `CompiledModel`, `TensorBuffer`, `Runner`, `RunnerPool`, `Options`, `Event`, and standalone `Profiler`) with allocation stack traces for leak detection (zero overhead in default builds).
 
 ---
 

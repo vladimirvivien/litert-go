@@ -30,10 +30,11 @@ Every handle owns native memory or pinned Go buffers and exposes `Close()`. Clos
 Runner -> TensorBuffer -> CompiledModel -> Options -> Model -> Environment
 ```
 
-* `Options` can close immediately after `Compile(env, model, opts)` returns; any external tensor bindings registered via `opts.AddExternalTensorBinding(sig, tensor, data)` automatically keep their host memory pinned until `CompiledModel.Close()`.
+* `Options` can close immediately after `Compile(env, model, opts)` returns; any external tensor bindings registered via `opts.AddExternalTensorBinding(sig, tensor, data)` and custom operator kernels registered via `opts.AddCustomOpKernel(name, version, kernel)` automatically keep their pinned memory and registry entries alive until `CompiledModel.Close()`.
 * `OpenModelFromBuffer(env, data)` pins `data` via `runtime.Pinner` until `model.Close()`. Do not mutate `data` while the model is open.
 * `NewHostBuffer(tensorType, data)` and `AllocHostBuffer[T](dims...)` pin backing Go memory until the buffer and all handles returned by `buf.Duplicate()` are closed.
-* `buf.Event()` returns a borrowed `*Event` owned by `buf`; do not close it independently.
+* `Event.Close()` destroys only caller-owned events (`NewManagedEvent`, `NewEventFrom*`) and is a safe no-op for borrowed events returned by `buf.Event()`. Calling `buf.SetEvent(ev)` transfers ownership from caller to `buf`, after which `ev.Close()` is a safe no-op.
+* External GPU handles supplied via `EnvPtrOption` are caller-owned and must outlive `Environment` and every handle derived from it.
 
 ---
 
@@ -207,6 +208,8 @@ if err == nil && msg != "" {
 - **Per-event profiling:** Enable `RuntimeOptions{EnableProfiling: new(true)}`, then call `prof.Events()` to inspect structured `[]litert.ProfiledEvent` records (`Tag`, `Type`, `StartTimestampUS`, `ElapsedTimeUS`, `BeginMemUsage`/`EndMemUsage`, `Source`). Use `litert.NewProfiler(size)` with `defer prof.Close()` and `prof.SummaryFor(cm)` for standalone caller-owned profilers.
 - **Dispatch annotations:** Call `SetDispatchAnnotation`, `DispatchAnnotation`, and `RemoveDispatchAnnotation` on `CompiledModel`, `Engine`, or `Runner` to manage per-signature key-value hints for NPU delegates.
 
+See the runnable demo in [`examples/observability`](https://github.com/vladimirvivien/litert-go/tree/main/examples/observability).
+
 ---
 
 ## Custom Operator Kernels
@@ -243,7 +246,7 @@ eng, err := litert.Open(ctx, "simple_model_custom_op.tflite",
 )
 ```
 
-Callbacks dispatch through a refcounted handle registry (no raw Go pointers are passed to C), and `TensorBuffer` views passed to `Run` are borrowed for the duration of the call — never retain them after `Run` returns. When sharing a single `CustomOpKernel` across a `RunnerPool`, ensure its methods are goroutine-safe.
+Callbacks dispatch through a refcounted handle registry (no raw Go pointers are passed to C), and `TensorBuffer` views passed to `Run` are borrowed for the duration of the call — never retain them after `Run` returns. When sharing a single `CustomOpKernel` across a `RunnerPool`, ensure its methods are goroutine-safe. See the runnable demo in [`examples/custom-op`](https://github.com/vladimirvivien/litert-go/tree/main/examples/custom-op).
 
 ---
 
@@ -256,7 +259,34 @@ Wrap or inspect external zero-copy hardware buffers directly on desktop and edge
 - **Constructors:** `NewDMABufBuffer` (Linux), `NewWebGPUBuffer`, `NewWebGPUTexture`, `NewMetalBuffer` (Darwin), `NewOpenCLBuffer`, `NewGLBuffer`, `NewGLTexture`, and `NewCustomHandleBuffer`.
 - **Getters:** `buf.HostMemoryAddr()`, `buf.Offset()`, `buf.DMABuf()` (Linux), `buf.WebGPUBuffer()`, `buf.MetalMemory()` (Darwin), `buf.OpenCLMemory()`, `buf.GLBuffer()`, `buf.GLTexture()`, `buf.VulkanMemory()`, and `buf.CustomHandle()`.
 
-To chain two compiled models sharing an `Environment` without host readback, pass Model A's accelerator-resident output `*TensorBuffer` directly as Model B's input buffer, synchronize with `RunAsync` / `Wait(-1)` (or attach a caller-managed `Event` via `SetEvent`), and read back only at the final stage. Use `litert.CopyBuffer(dst, src)` for zero-intermediate-allocation buffer copies and `buf.CloneTo(env, target)` for explicit host/device buffer transfers.
+To chain two compiled models sharing an `Environment` without host readback, pass Model A's accelerator-resident output `*TensorBuffer` directly as Model B's input buffer, synchronize with `RunAsync` / `Wait(-1)` (or attach a caller-managed `Event` via `SetEvent`), and read back only at the final stage. Use `litert.CopyBuffer(dst, src)` for zero-intermediate-allocation buffer copies and `buf.CloneTo(env, target)` for explicit host/device buffer transfers:
+
+```go
+env, _ := litert.NewEnvironment()
+defer func() { _ = env.Close() }()
+model, _ := litert.OpenModelFromFile(env, "testdata/simple_add_dynamic_shape.tflite")
+defer func() { _ = model.Close() }()
+
+opts, _ := litert.NewOptions(litert.AccelGPU)
+stageA, _ := litert.Compile(env, model, opts)
+stageB, _ := litert.Compile(env, model, opts)
+_ = opts.Close()
+defer func() {
+	_ = stageB.Close()
+	_ = stageA.Close()
+}()
+
+mid, _ := stageA.CreateOutputBuffers(0)
+asyncA, _ := stageA.RunAsync(ctx, 0, inA, mid)
+asyncB, _ := stageB.RunAsync(ctx, 0, []*litert.TensorBuffer{mid[0], bias}, outB)
+if asyncA || asyncB {
+	_ = outB[0].Wait(-1)
+}
+hostOut, _ := outB[0].CloneTo(env, litert.BufferHostMemory)
+defer func() { _ = hostOut.Close() }()
+```
+
+See the runnable demo in [`examples/model-chain`](https://github.com/vladimirvivien/litert-go/tree/main/examples/model-chain).
 
 ---
 

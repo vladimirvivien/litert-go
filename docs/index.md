@@ -242,7 +242,7 @@ Build portable CLI tools, edge services, IoT appliances, and desktop media appli
 
     ---
 
-    Drop down directly to environments, compiled models, dynamic shape resizing, multi-tensor inputs (such as extractive question answering), and true asynchronous execution for specialized model architectures.
+    Drop down directly to environments, compiled models, dynamic shape resizing, Go-backed custom operator kernels, structured metrics and profiling, caller-managed async events, external hardware buffers, and multi-model chaining.
 
     [:octicons-arrow-right-24: Low-level API](low-level.md)
 
@@ -301,7 +301,7 @@ Choose the path that matches where you want to start.
 
     ---
 
-    Browse 17 ready-to-run CLI programs spanning high-level pipelines, concurrent HTTP serving, image similarity, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
+    Browse 20 ready-to-run CLI programs spanning high-level pipelines, concurrent HTTP serving, custom operator kernels, multi-model chaining, runtime observability, image similarity, video tagging, extractive QA, runtime/model staging, zero-copy memory, low-level runtime control, and benchmarking.
 
     [:octicons-arrow-right-24: Examples gallery](examples.md)
 

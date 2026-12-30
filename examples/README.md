@@ -1,6 +1,6 @@
 # litert-go Examples
 
-Seventeen runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, concurrent HTTP serving, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.5.0+`.
+Twenty runnable CLI programs under `examples/` demonstrate high-level declarative pipelines (`pkg/pipeline`), direct `Engine` / `Runner` execution, concurrent HTTP serving, Go-backed custom operator kernels, multi-model device-resident chaining, runtime observability/metrics/profiling, runtime and model fetchers (`pkg/libfetch`, `pkg/modelfetch`), zero-copy host buffers, low-level runtime control, video annotation, question answering, and benchmarking with LiteRT `2.5.0+`.
 
 ## Running examples
 
@@ -49,7 +49,7 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 | Example | API surface exercised | Source |
 | :--- | :--- | :--- |
 | [quickstart](./quickstart/README.md) | `libfetch.Fetch`, `litert.Open`, `RuntimeABIVersion`, `Engine.Run`, `outputs.FirstSlice[float32]()` | [main.go](./quickstart/main.go) |
-| [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Signatures`, quantization, `ParsedMetadata` (`ContentProperties`, `ScoreThresholding`), `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
+| [inspect](./inspect/README.md) | `RuntimeABIVersion`, `Accelerators`, `Signatures`, quantization, `ParsedMetadata` (`ContentProperties`, `ScoreThresholding`), `ReadAssociatedFiles` | [main.go](./inspect/main.go) |
 | [embed](./embed/README.md) | `Engine.Run`, `outputs.FirstSlice[float32]()`, `tensor.L2Normalize`, `tensor.CosineSimilarity` | [main.go](./embed/main.go) |
 | [video-frames](./video-frames/README.md) | `Engine.NewRunner`, `buf.ViewWrite`, `Preprocess*Into` (`InterpBilinear`), `buf.ReadSliceInto` | [main.go](./video-frames/main.go) |
 | [bert-qa](./bert-qa/README.md) | WordPiece tokenization, sliding windows, HTTP/file `-src`, named tensor binding on `litert.Runner`, `meta.AssociatedFileByType` | [main.go](./bert-qa/main.go) |
@@ -57,6 +57,9 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 | [low-level](./low-level/README.md) | `Init`, `NewEnvironment`, `Compile`, `ResizeInputNonStrict`, `buf.ViewRead`/`buf.ViewWrite`, `RunAsync` | [main.go](./low-level/main.go) |
 | [benchmark](./benchmark/README.md) | `Engine.NewRunner`, warmup and p50/mean/p95 latency, `FullyAccelerated`, `DelegationMetrics` | [main.go](./benchmark/main.go) |
 | [serve-http](./serve-http/README.md) | Concurrent `net/http` server, `Engine.NewRunnerPool`, `pool.Do`, slot warmup, `context.WithTimeout`, `HandleProfile`, graceful shutdown | [main.go](./serve-http/main.go) |
+| [custom-op](./custom-op/README.md) | `CustomOpKernel`, `WithCustomOpKernel`, borrowed `TensorBuffer` views, concurrent `RunnerPool`, callback counts | [main.go](./custom-op/main.go) |
+| [model-chain](./model-chain/README.md) | Two-stage `Compile` chaining, `RunAsync`, `Event` ownership, `HostMemoryAddr`/`Offset`/`WebGPUBuffer`, `CloneTo`, `CopyBuffer` | [main.go](./model-chain/main.go) |
+| [observability](./observability/README.md) | `Accelerators`, `DelegationMetrics`, `StartMetricsCollection`/`StopMetricsCollection`, `Profiler.Events`, `NewProfiler`, dispatch annotations | [main.go](./observability/main.go) |
 
 ## Runtime & Model Fetchers
 
@@ -67,15 +70,16 @@ These programs demonstrate direct `Engine`, `Runner`, `HostBuffer`, low-level `C
 
 ## Included test fixtures
 
-Five `<2 KB` `.tflite` models live in [testdata/](../testdata/README.md) for local smoke runs and tests.
+Six `<2 KB` `.tflite` models live in [testdata/](../testdata/README.md) for local smoke runs and tests.
 
 | Fixture | Purpose |
 | :--- | :--- |
 | `testdata/simple_l2_norm.tflite` | Static `[1, 768]` `float32` L2-normalization graph |
 | `testdata/reverse_signature_model.tflite` | Multi-input (`x`, `y`) and multi-output (`sum`, `prod`) signature dispatch |
-| `testdata/simple_add_dynamic_shape.tflite` | Dynamic-shape addition graph for `WithInputShapes` and `ResizeInputNonStrict` |
+| `testdata/simple_add_dynamic_shape.tflite` | Dynamic-shape addition graph for `WithInputShapes`, `ResizeInputNonStrict`, and two-stage chaining |
 | `testdata/simple_quantized_ops.tflite` | Quantized `int16` arithmetic |
 | `testdata/mul_quant.tflite` | Quantized multiplication graph |
+| `testdata/simple_model_custom_op.tflite` | Custom operator graph (`MyCustomOp` v1) for `CustomOpKernel` execution |
 
 ## Build verification
 

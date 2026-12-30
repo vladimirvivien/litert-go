@@ -292,6 +292,15 @@ func TestE2EExampleCLIs(t *testing.T) {
 	t.Run("inspect", func(t *testing.T) {
 		buildAndRun(t, "examples/inspect", []string{"-lib", libDir, "-model", "testdata/simple_add_dynamic_shape.tflite"}, "Signature [0]")
 	})
+	t.Run("custom-op", func(t *testing.T) {
+		buildAndRun(t, "examples/custom-op", []string{"-lib", libDir}, "RunnerPool (4 concurrent runs): verified")
+	})
+	t.Run("model-chain", func(t *testing.T) {
+		buildAndRun(t, "examples/model-chain", []string{"-lib", libDir}, "Chained output (stageA + bias): [111 122 133 144]")
+	})
+	t.Run("observability", func(t *testing.T) {
+		buildAndRun(t, "examples/observability", []string{"-lib", libDir}, "Standalone profiler: ok")
+	})
 
 	if testing.Short() {
 		return

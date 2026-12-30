@@ -1,6 +1,6 @@
 # Examples Gallery
 
-`litert-go` includes **17 runnable CLI programs** under [`examples/`](https://github.com/vladimirvivien/litert-go/blob/main/examples/README.md) plus **5 compact `.tflite` test fixtures** under `testdata/` covering high-level `pkg/pipeline` workflows, direct `Engine` / `Runner` execution, concurrent HTTP serving, runtime and model fetchers, zero-copy host buffers, low-level runtime control, and benchmarking. Each program ships with a dedicated `README.md` covering prerequisites, flags, and example output.
+`litert-go` includes **20 runnable CLI programs** under [`examples/`](https://github.com/vladimirvivien/litert-go/blob/main/examples/README.md) plus **6 compact `.tflite` test fixtures** under `testdata/` covering high-level `pkg/pipeline` workflows, direct `Engine` / `Runner` execution, concurrent HTTP serving, Go-backed custom operator kernels, two-stage model chaining, structured metrics/profiling/dispatch annotations, runtime and model fetchers, zero-copy host buffers, low-level runtime control, and benchmarking. Each program ships with a dedicated `README.md` covering prerequisites, flags, and example output.
 
 ---
 
@@ -53,7 +53,7 @@ Use these programs when you want direct control over `Engine`, `Runner`, `HostBu
 | Example | What It Demonstrates | Command |
 |---|---|---|
 | [`quickstart`](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/quickstart/main.go)) | Minimal one-shot `.tflite` execution staging the runtime via `libfetch.Fetch` and checking ABI version | `go run ./examples/quickstart` |
-| [`inspect`](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/main.go)) | Inspects model signatures, tensor shapes, quantization params, embedded `TFLITE_METADATA`, and ZIP assets | `go run ./examples/inspect -model testdata/simple_l2_norm.tflite` |
+| [`inspect`](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/inspect/main.go)) | Inspects runtime ABI, registered accelerators, signatures, shapes, quantization params, `TFLITE_METADATA`, and ZIP assets | `go run ./examples/inspect -model testdata/simple_l2_norm.tflite` |
 | [`embed`](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/embed/main.go)) | Executes two one-shot embeddings and computes their normalized cosine similarity directly | `go run ./examples/embed -model testdata/simple_l2_norm.tflite` |
 | [`video-frames`](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/video-frames/main.go)) | Streams synthetic raw RGB frames through `Runner`, `buf.ViewWrite` (`Preprocess*Into`), and `ReadSliceInto` without pipelines | `go run ./examples/video-frames -model path/to/mobilenet.tflite -width 640 -height 480 -frames 30` |
 | [`bert-qa`](https://github.com/vladimirvivien/litert-go/blob/main/examples/bert-qa/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/bert-qa/main.go)) | WordPiece tokenizes local files or URLs and extracts answers via sliding-window MobileBERT QA inference | `go run ./examples/bert-qa -model path/to/mobilebert_qa.tflite -src examples/bert-qa/samples/tech.txt -q "Who is the chief architect?"` |
@@ -61,6 +61,9 @@ Use these programs when you want direct control over `Engine`, `Runner`, `HostBu
 | [`low-level`](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/low-level/main.go)) | Drives `Environment`, `Model`, `CompiledModel`, dynamic shape resizing, mapped buffer views, and async execution directly | `go run ./examples/low-level` |
 | [`benchmark`](https://github.com/vladimirvivien/litert-go/blob/main/examples/benchmark/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/benchmark/main.go)) | Benchmarks warm-up and percentile latency (`min`/`p50`/`mean`/`p95`/`max`) plus accelerator delegation metrics | `go run ./examples/benchmark -model testdata/simple_l2_norm.tflite -warmup 5 -iters 1000` |
 | [`serve-http`](https://github.com/vladimirvivien/litert-go/blob/main/examples/serve-http/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/serve-http/main.go)) | Serves concurrent `POST /infer` and `GET /healthz` requests via `RunnerPool`, warmup, timeouts, and graceful shutdown | `go run ./examples/serve-http -addr :8080` |
+| [`custom-op`](https://github.com/vladimirvivien/litert-go/blob/main/examples/custom-op/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/custom-op/main.go)) | Registers a Go-backed `CustomOpKernel` (`MyCustomOp` v1) and runs it via `Engine.Run` and a concurrent `RunnerPool` | `go run ./examples/custom-op` |
+| [`model-chain`](https://github.com/vladimirvivien/litert-go/blob/main/examples/model-chain/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/model-chain/main.go)) | Chains two compiled models over a shared `Environment` with `RunAsync`, buffer handle inspection, `Event` checks, `CloneTo`, and `CopyBuffer` | `go run ./examples/model-chain [-gpu]` |
+| [`observability`](https://github.com/vladimirvivien/litert-go/blob/main/examples/observability/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/observability/main.go)) | Showcases `Accelerators`, `DelegationMetrics`, structured metrics, per-event & standalone `Profiler`, and dispatch annotations | `go run -tags litertprofile ./examples/observability` |
 | [`libfetch`](https://github.com/vladimirvivien/litert-go/blob/main/examples/libfetch/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/libfetch/main.go)) | Prefetches and verifies LiteRT shared libraries from GCS releases or a custom HTTP(S) URL | `go run ./examples/libfetch -dir .cache/litert-latest -version latest` |
 | [`modelfetch`](https://github.com/vladimirvivien/litert-go/blob/main/examples/modelfetch/README.md) ([source](https://github.com/vladimirvivien/litert-go/blob/main/examples/modelfetch/main.go)) | Downloads and caches `.tflite` models from Hugging Face (`owner/repo/model.tflite`) or direct HTTP(S) URLs | `go run ./examples/modelfetch -model owner/repo/model.tflite` |
 
@@ -68,12 +71,13 @@ Use these programs when you want direct control over `Engine`, `Runner`, `HostBu
 
 ## Included `.tflite` Test Fixtures
 
-Five compact `<2 KB` models live under [`testdata/`](https://github.com/vladimirvivien/litert-go/tree/main/testdata) for immediate testing:
+Six compact `<2 KB` models live under [`testdata/`](https://github.com/vladimirvivien/litert-go/tree/main/testdata) for immediate testing:
 
 | Fixture | Purpose |
 |---|---|
 | `simple_l2_norm.tflite` | Static `[1, 768]` float32 L2 normalization model |
 | `reverse_signature_model.tflite` | Multi-input (`x`, `y`) and multi-output (`sum`, `prod`) signature dispatch |
-| `simple_add_dynamic_shape.tflite` | Dynamic-shape addition model for `WithInputShapes` and `ResizeInputNonStrict` |
+| `simple_add_dynamic_shape.tflite` | Dynamic-shape addition model for `WithInputShapes`, `ResizeInputNonStrict`, and two-stage chaining |
 | `simple_quantized_ops.tflite` | Quantized `int16` arithmetic |
 | `mul_quant.tflite` | Quantized multiplication graph |
+| `simple_model_custom_op.tflite` | Custom operator graph (`MyCustomOp` v1) for `CustomOpKernel` execution |

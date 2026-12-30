@@ -137,3 +137,33 @@ When using the low-level API, call `cm.ResizeInput` (or `cm.ResizeInputNonStrict
 **Cause.** The native logger defaults below `LogError` unless overridden at `Environment` creation.
 
 **Fix.** Pass `litert.WithLogSeverity(litert.LogWarning)` or `litert.WithLogSeverity(litert.LogError)` (or `litert.LogNone`) to `litert.Open` / `litert.OpenBytes`, or set `EnvIntOption(EnvMinLoggerSeverity, int64(LogWarning))` in `NewEnvironment`.
+
+---
+
+## `ErrUnsupported` on Platform-Specific FD, Event, or Hardware Buffer APIs
+
+**Symptom.** Calls to `OpenFD`, `NewEventFromSyncFenceFD`, `Event.SyncFenceFD`, `Event.DupFD`, `NewDMABufBuffer`, `TensorBuffer.DMABuf`, `NewMetalBuffer`, `TensorBuffer.MetalMemory`, or `NewManagedEvent` return errors wrapping `litert.ErrUnsupported`.
+
+**Cause.** Those APIs map directly to OS- or backend-specific native primitives (POSIX file descriptors for `OpenFD`/`SyncFenceFD`, Linux for `DMA-BUF`, Darwin/Apple Silicon for `Metal`, and GPU/NPU delegates for managed sync events).
+
+**Fix.** Guard OS-specific calls by platform (`OpenBytes` is portable across all OSes; use `BufferHostMemory` when DMA-BUF/Metal handles are unavailable) and treat `ErrUnsupported` on `NewManagedEvent` as a signal that the active backend does not support that event type.
+
+---
+
+## `ErrClosed` When Using `TensorBuffer` Outside `CustomOpKernel.Run`
+
+**Symptom.** Reading or writing a `*TensorBuffer` passed to `CustomOpKernel.Run` fails with `litert.ErrClosed` after the callback returns.
+
+**Cause.** LiteRT owns those native buffers only for the duration of the kernel invocation, so `litert-go` invalidates the borrowed Go wrappers immediately when `Run` returns.
+
+**Fix.** Read or copy any needed tensor values into Go-owned slices inside `Run`, and never retain the borrowed `*TensorBuffer` arguments across calls.
+
+---
+
+## Teardown Crash with Shared External GPU Contexts (`EnvPtrOption`)
+
+**Symptom.** Process crashes or driver errors occur during shutdown when using `EnvPtrOption` (WebGPU, Metal, OpenCL, EGL, or Vulkan handles).
+
+**Cause.** The caller destroyed the external GPU device, queue, or context before closing `Environment` and every `Model`, `CompiledModel`, and `TensorBuffer` derived from it.
+
+**Fix.** Keep caller-owned external GPU handles alive until `TensorBuffer.Close()`, `CompiledModel.Close()`, `Model.Close()`, and `Environment.Close()` have all returned.

@@ -254,7 +254,17 @@ Track leaks in three places:
 
 1. **Automated tests:** Capture `before := prof.Count()` at test start and assert `prof.Count() == before` in `t.Cleanup` (see `TestLiveServeHTTPConcurrentAndShutdown` in `examples/serve-http/main_test.go`).
 2. **Health endpoints:** Expose `prof.Count()` on `/healthz` in staging (as `examples/serve-http` does via `live_handles`) to spot monotonic growth during soak tests.
-3. **Stack traces:** Expose `net/http/pprof` on an internal debug listener and fetch `/debug/pprof/github.com/vladimirvivien/litert-go/pkg/litert.Handles?debug=1` to pinpoint unclosed `Engine`, `Runner`, `TensorBuffer`, `Options`, or `Event` allocations.
+3. **Stack traces:** Expose `net/http/pprof` on an internal debug listener and fetch `/debug/pprof/github.com/vladimirvivien/litert-go/pkg/litert.Handles?debug=1` to pinpoint unclosed `Engine`, `Runner`, `TensorBuffer`, `Options`, `Event`, or standalone `Profiler` allocations.
+
+### Structured Metrics, Per-Event Profiling & Dispatch Annotations
+
+For latency breakdowns and delegate telemetry beyond `DelegationMetrics()`:
+
+- Enable `RuntimeOptions{EnableProfiling: new(true)}` and call `prof.Events()` to collect per-event records (`Tag`, `Type`, `Source`, `ElapsedTimeUS`, `BeginMemUsage`/`EndMemUsage`). Use `litert.NewProfiler(size)` with `defer prof.Close()` for standalone profiling buffers.
+- Wrap inference calls with `cm.StartMetricsCollection(detailLevel)` and `cm.StopMetricsCollection()` to gather typed hardware metrics (`[]litert.Metric`).
+- Pass per-signature NPU/delegate hints with `SetDispatchAnnotation` / `DispatchAnnotation` / `RemoveDispatchAnnotation`.
+
+See [`examples/observability`](https://github.com/vladimirvivien/litert-go/tree/main/examples/observability) for a runnable end-to-end demonstration.
 
 ### Startup Hardware & Delegation Verification
 

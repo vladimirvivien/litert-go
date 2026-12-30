@@ -379,6 +379,8 @@ if val, ok, err := eng.DispatchAnnotation("accelerator"); err == nil && ok {
 _ = eng.RemoveDispatchAnnotation("accelerator")
 ```
 
+See [`examples/observability`](https://github.com/vladimirvivien/litert-go/tree/main/examples/observability) for a complete runnable program covering `Accelerators()`, `DelegationMetrics()`, `StartMetricsCollection`/`StopMetricsCollection`, `Profiler.Events()`, standalone `NewProfiler`, and dispatch annotations.
+
 ### Benchmark Tools & Go Microbenchmarks
 
 Run [`examples/benchmark`](https://github.com/vladimirvivien/litert-go/tree/main/examples/benchmark) to measure warm-up and steady-state `min / p50 / mean / p95 / max` latency on any `.tflite` model:
@@ -408,4 +410,13 @@ When integrating LiteRT inference into an existing WebGPU, Metal, OpenCL, OpenGL
 - OpenCL / EGL: `EnvOpenCLDeviceID`, `EnvOpenCLPlatformID`, `EnvOpenCLContext`, `EnvOpenCLCommandQueue`, `EnvEGLDisplay`, `EnvEGLContext`.
 - Vulkan (experimental): `EnvVulkanEnvironment`, `EnvVulkanInstance`, `EnvVulkanPhysicalDevice`, `EnvVulkanDevice`, `EnvVulkanQueue`, and `EnvIntOption(EnvVulkanQueueFamilyIndex, idx)`.
 
-Keep external GPU contexts alive until the `Environment` and all derived handles are closed. For multi-stage pipelines sharing an `Environment`, pass Stage A's output `*TensorBuffer` directly into Stage B's input without host round-trips, and use `buf.CloneTo(env, litert.BufferHostMemory)` or `litert.CopyBuffer(dst, src)` when explicit transfers are needed. See [Low-Level API](low-level.md) for the complete external buffer interop reference.
+Keep external GPU contexts alive until the `Environment` and all derived handles are closed:
+
+```go
+env, err := litert.NewEnvironment(
+	litert.EnvPtrOption(litert.EnvWebGPUDevice, wgpuDevicePtr),
+	litert.EnvPtrOption(litert.EnvWebGPUQueue, wgpuQueuePtr),
+)
+```
+
+For multi-stage pipelines sharing an `Environment`, pass Stage A's output `*TensorBuffer` directly into Stage B's input without host round-trips, and use `buf.CloneTo(env, litert.BufferHostMemory)` or `litert.CopyBuffer(dst, src)` when explicit transfers are needed. See [`examples/model-chain`](https://github.com/vladimirvivien/litert-go/tree/main/examples/model-chain) and [Low-Level API](low-level.md) for the complete external buffer interop reference.
