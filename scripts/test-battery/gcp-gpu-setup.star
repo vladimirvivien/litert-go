@@ -49,7 +49,19 @@ def main():
     _must_sh(
         sh,
         "Installing build dependencies",
-        "sudo apt-get update -qq && sudo apt-get install -y -qq build-essential make unzip curl ca-certificates gnupg wget pkg-config",
+        "\n".join([
+            "set -euo pipefail",
+            "if ! sudo apt-get update -qq; then",
+            "  echo 'WARN: default GCE Ubuntu mirror failed; falling back to archive.ubuntu.com'",
+            "  for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do",
+            "    if [ -f \"$f\" ]; then",
+            "      sudo sed -i -E 's|https?://[a-z0-9-]+\\.gce\\.archive\\.ubuntu\\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \"$f\"",
+            "    fi",
+            "  done",
+            "  sudo apt-get update -qq",
+            "fi",
+            "sudo apt-get install -y -qq build-essential make unzip curl ca-certificates gnupg wget pkg-config",
+        ]),
     )
 
     _must_sh(
